@@ -60,7 +60,7 @@ func TestLinkset(t *testing.T) {
 			here + " service-desc https://api.example.test/v1/foo.yaml",
 			"https://api.example.test/apis/foo api-catalog " + here,
 		}},
-		{"Empty", `{"linkset": []}`, nil},
+		{"No links", `{"links": []}`, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			links, err := linkset(base, []byte(test.body))
@@ -73,7 +73,6 @@ func TestLinkset(t *testing.T) {
 
 func TestLinksetMalformed(t *testing.T) {
 	for _, test := range []struct{ name, body string }{
-		{"No linkset member", `{"links": []}`},
 		{"Context not an object", `{"linkset": [{}, 1]}`},
 		{"Targets not an array", `{"linkset": [{"item": {}}]}`},
 		{"Anchor not a string", `{"linkset": [{"anchor": 1}]}`},

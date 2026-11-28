@@ -2,7 +2,6 @@ package discover
 
 import (
 	"encoding/json"
-	"errors"
 	"maps"
 	"net/http"
 	"net/url"
@@ -134,10 +133,11 @@ func unquote(s string) string {
 	return value.String()
 }
 
-// linkset parses an application/linkset+json body per [RFC 9264 §4.2]. A missing anchor is base, and relative anchors
-// and hrefs resolve against base. Members beside "linkset" are ignored as extensions ([RFC 9264 §4.2.5]). Go's JSON
-// objects are unordered, so the relations of one context come in name order; contexts and the targets of one
-// relation keep document order. A catalog is fetched to be followed, so any malformed link om follows is an error.
+// linkset parses an application/linkset+json body per [RFC 9264 §4.2]; a document without a "linkset" array has no
+// links. A missing anchor is base, and relative anchors and hrefs resolve against base. Members beside "linkset" are
+// ignored as extensions ([RFC 9264 §4.2.5]). Go's JSON objects are unordered, so the relations of one context come in
+// name order; contexts and the targets of one relation keep document order. A catalog is fetched to be followed, so
+// any malformed link om follows is an error.
 //
 // [RFC 9264 §4.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2
 // [RFC 9264 §4.2.5]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2.5
@@ -147,9 +147,6 @@ func linkset(base *url.URL, body []byte) ([]link, error) {
 	}
 	if err := json.Unmarshal(body, &document); err != nil {
 		return nil, err
-	}
-	if document.Linkset == nil {
-		return nil, errors.New(`no "linkset" array`)
 	}
 	var links []link
 	for _, members := range document.Linkset {
