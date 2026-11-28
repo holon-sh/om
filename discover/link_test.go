@@ -67,9 +67,8 @@ func TestLinkset(t *testing.T) {
 		{"No links", `{"links": []}`, nil},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			links, err := linkset(base, []byte(test.body))
-			if got := render(links); err != nil || !slices.Equal(got, test.want) {
-				t.Fatalf("got %q, %v, want %q", got, err, test.want)
+			if got := render(linkset(base, []byte(test.body))); !slices.Equal(got, test.want) {
+				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})
 	}
@@ -87,7 +86,7 @@ func TestLinksetMalformed(t *testing.T) {
 		{"Title not a string", `{"linkset": [{"item": [{"href": "/x", "title": 1}]}]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if links, err := linkset(base, []byte(test.body)); err == nil {
+			if links := linkset(base, []byte(test.body)); links != nil {
 				t.Fatalf("parsed a malformed linkset: %q", render(links))
 			}
 		})
@@ -119,11 +118,7 @@ func TestLinksetRFC9727(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			links, err := linkset(base, body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := render(links); !slices.Equal(got, test.want) {
+			if got := render(linkset(base, body)); !slices.Equal(got, test.want) {
 				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})

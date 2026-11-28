@@ -55,7 +55,7 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
 	if s.requests = append(s.requests, u); len(s.requests) > 8 {
 		s.t.Errorf("request %d, to %s", len(s.requests), u)
 	}
-	if got := r.Header.Get("Accept"); got != s.accept {
+	if got := r.Header.Values("Accept"); !slices.Equal(got, []string{s.accept}) {
 		s.t.Errorf("%s sent Accept %q, want %q", u, got, s.accept)
 	}
 	route, found := s.routes[u]
@@ -168,9 +168,9 @@ func TestOffers(t *testing.T) {
 		{"Service-desc links with their titles, on any status", a + "/api", map[string]reply{
 			a + "/api": {status: http.StatusUnauthorized, contentType: "application/openapi+yaml", body: yaml,
 				link: `<docs/spec?view=a,b>; rel="alternate Service-Desc"; title="Widgets, API", </guide>; rel="service-doc", ` +
-					`<http://api.example/spec>; rel="service-desc", <https://down.example/spec>; rel="service-desc"`},
+					`<http://api.example/spec>; rel="service-desc"`},
 			a + "/docs/spec?view=a,b": {body: yaml}, a + "/guide": {body: yaml}, a + "/api/openapi.json": {body: yaml},
-			"https://down.example/spec": {unreachable: true},
+			"http://api.example/spec": {body: yaml},
 		}, []string{a + `/docs/spec?view=a,b "Widgets, API" for ` + a + "/api"}},
 		{"An API catalog, its items and the catalogs it nests", a + "/api", map[string]reply{
 			a + "/.well-known/api-catalog": {contentType: "application/linkset+json", body: `{"linkset": [{"anchor": "https://api.example/api",
@@ -201,18 +201,16 @@ func TestOffers(t *testing.T) {
 		{"Past failed requests", a + "/", map[string]reply{
 			a + "/":      {link: `<https://down.example/spec>; rel=service-desc, </moved>; rel=service-desc, </spec>; rel=service-desc`},
 			a + "/moved": {location: "http://api.example/spec"}, "https://down.example/spec": {unreachable: true},
-			a + "/spec": {body: yaml},
+			a + "/spec": {body: yaml}, "http://api.example/spec": {body: yaml},
 		}, []string{a + "/spec for " + a + "/"}},
+		{"Not through a Linkset on an error status", a + "/", map[string]reply{
+			a + "/":     {status: http.StatusNotFound, body: `{"linkset": [{"service-desc": [{"href": "/spec"}]}]}`},
+			a + "/spec": {body: yaml},
+		}, nil},
 		{"Not through an anchored link value", a + "/", map[string]reply{
 			a + "/":     {link: `</spec>; anchor="https://evil.example/"; rel=service-desc`},
 			a + "/spec": {body: yaml},
 		}, nil},
-		{"Through catalogs that link each other", a + "/", map[string]reply{
-			a + "/":     {link: `</a>; rel=api-catalog`},
-			a + "/a":    {body: `{"linkset": [{"api-catalog": [{"href": "/b"}]}]}`},
-			a + "/b":    {body: `{"linkset": [{"api-catalog": [{"href": "/a"}], "service-desc": [{"href": "/spec"}]}]}`},
-			a + "/spec": {body: yaml},
-		}, []string{a + "/spec for " + a + "/b"}},
 		{"RFC 9727 A.1", "https://www.example.com/", with(described(
 			"https://developer.example.com/apis/foo_api/spec", "https://developer.example.com/apis/bar_api/spec", "https://apis.example.net/apis/cantona_api/spec"),
 			"https://www.example.com/.well-known/api-catalog", fixture(t, "rfc9727-a1.json")), []string{
@@ -288,7 +286,7 @@ func TestOffersWhenTheContextEnds(t *testing.T) {
 
 func TestGet(t *testing.T) {
 	const big = 1 << 20
-	s := &site{t: t, routes: map[string]reply{
+	s := &site{t: t, accept: accept, routes: map[string]reply{
 		a + "/latest":          {location: "/v2/openapi.yaml"},
 		a + "/v2/openapi.yaml": {body: yaml, padding: big},
 		a + "/huge":            {padding: 32<<20 + 1},

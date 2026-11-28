@@ -124,18 +124,18 @@ func unquote(s string) string {
 // links. A missing anchor is base, and relative anchors and hrefs resolve against base. A target object's title is
 // its title member ([RFC 9264 §4.2.4.2]). Members beside "linkset" are ignored as extensions ([RFC 9264 §4.2.5]).
 // Go's JSON objects are unordered, so the relations of one context come in name order; contexts and the targets of
-// one relation keep document order. A catalog is fetched to be followed, so any malformed link discovery follows is
-// an error.
+// one relation keep document order. A body that is not a Linkset, or has a malformed link discovery follows, has no
+// links.
 //
 // [RFC 9264 §4.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2
 // [RFC 9264 §4.2.4.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2.4.2
 // [RFC 9264 §4.2.5]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2.5
-func linkset(base *url.URL, body []byte) ([]link, error) {
+func linkset(base *url.URL, body []byte) []link {
 	var document struct {
 		Linkset []map[string]json.RawMessage `json:"linkset"`
 	}
 	if err := json.Unmarshal(body, &document); err != nil {
-		return nil, err
+		return nil
 	}
 	var links []link
 	for _, members := range document.Linkset {
@@ -143,7 +143,7 @@ func linkset(base *url.URL, body []byte) ([]link, error) {
 		if anchor, ok := members["anchor"]; ok {
 			var err error
 			if context, err = reference(base, anchor); err != nil {
-				return nil, err
+				return nil
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(members)) {
@@ -155,18 +155,18 @@ func linkset(base *url.URL, body []byte) ([]link, error) {
 				Title string          `json:"title"`
 			}
 			if err := json.Unmarshal(members[name], &targets); err != nil {
-				return nil, err
+				return nil
 			}
 			for _, target := range targets {
 				href, err := reference(base, target.Href)
 				if err != nil {
-					return nil, err
+					return nil
 				}
 				links = append(links, link{context, href, target.Title})
 			}
 		}
 	}
-	return links, nil
+	return links
 }
 
 // reference resolves the URI reference in the JSON string raw against base; a missing raw is an error.

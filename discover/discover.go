@@ -47,9 +47,10 @@ func Read(reader io.Reader) ([]byte, error) {
 	return data, err
 }
 
-// Get reads the document at target in full, through Read, and returns it with the URL it was served from.
+// Get reads the document at target in full, through Read, and returns it with the URL it was served from. It asks for
+// the representation Offers judged.
 func Get(ctx context.Context, transport http.RoundTripper, target Target) ([]byte, Target, error) {
-	r, err := fetch(ctx, transport, target, "", Read)
+	r, err := fetch(ctx, transport, target, Read)
 	if err == nil && r.status != http.StatusOK {
 		err = fmt.Errorf("%s answered HTTP %d", r.url, r.status)
 	}
@@ -65,13 +66,10 @@ type response struct {
 }
 
 // fetch performs one GET of target through transport, following at most 10 redirects, each to a URL that is itself
-// a valid Target. accept, when non-empty, is sent as the Accept header. A status other than 200 is not an error, and
-// its body is not read; a 200 body is read by read.
-func fetch(ctx context.Context, transport http.RoundTripper, target Target, accept string, read func(io.Reader) ([]byte, error)) (response, error) {
-	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{}}).WithContext(ctx)
-	if accept != "" {
-		req.Header.Set("Accept", accept)
-	}
+// a valid Target, and sending accept. A status other than 200 is not an error, and its body is not read; a 200 body
+// is read by read.
+func fetch(ctx context.Context, transport http.RoundTripper, target Target, read func(io.Reader) ([]byte, error)) (response, error) {
+	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{"Accept": {accept}}}).WithContext(ctx)
 	client := http.Client{
 		Transport: transport,
 		Timeout:   30 * time.Second,
@@ -163,7 +161,7 @@ type crawl struct {
 	requested map[string]bool
 }
 
-// accept asks for an OpenAPI document in one of the [REST API Media Types §2.1] or for the [RFC 9727 §4.2] linkset of
+// accept, the Accept header of every request, asks for an OpenAPI document in one of the [REST API Media Types §2.1] or for the [RFC 9727 §4.2] linkset of
 // an API catalog, before anything else.
 //
 // [REST API Media Types §2.1]: https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-rest-api-mediatypes-09#section-2.1
@@ -173,11 +171,12 @@ const accept = "application/openapi+json, application/openapi+yaml, application/
 // sniff requests u and reads at most 64 KiB of its body. It requests nothing, and reports false, when u is not a
 // Target, was requested before, or the budget is spent or ctx has ended; it reports false too when the request fails.
 func (c *crawl) sniff(u *url.URL) (response, bool) {
-	if !httpsURL(u) || c.requested[u.String()] || len(c.requested) >= budget || c.ctx.Err() != nil {
+	key := u.String()
+	if !httpsURL(u) || c.requested[key] || len(c.requested) >= budget || c.ctx.Err() != nil {
 		return response{}, false
 	}
-	c.requested[u.String()] = true
-	r, err := fetch(c.ctx, c.transport, Target{*u}, accept, func(body io.Reader) ([]byte, error) {
+	c.requested[key] = true
+	r, err := fetch(c.ctx, c.transport, Target{*u}, func(body io.Reader) ([]byte, error) {
 		return io.ReadAll(io.LimitReader(body, 64<<10))
 	})
 	return r, err == nil
@@ -203,9 +202,7 @@ func (r response) describes() bool {
 }
 
 // links is what r links to: its Link header's links, whatever its status, then those of its body when that is a
-// Linkset, whatever its media type. A body that is not one adds no links, as a malformed Link header value adds none.
+// Linkset, whatever its media type.
 func (r response) links() []link {
-	links := linkHeader(r.url.URL(), r.header)
-	listed, _ := linkset(r.url.URL(), r.body)
-	return append(links, listed...)
+	return append(linkHeader(r.url.URL(), r.header), linkset(r.url.URL(), r.body)...)
 }
