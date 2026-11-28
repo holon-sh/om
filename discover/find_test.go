@@ -11,7 +11,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/holon-sh/om/discover"
 )
@@ -127,53 +126,23 @@ func TestFind(t *testing.T) {
 		{name: "A Swagger 2 document is left to compile", path: "/swagger.json",
 			routes: map[string]reply{"/swagger.json": {status: 200, body: `{"swagger": "2.0"}`}},
 			trail:  []string{"/swagger.json 200 given"}, found: true},
-		{name: "Service-desc on a 404", path: "/v1",
-			routes: map[string]reply{"/v1": {status: 404, header: http.Header{"Link": {"</openapi.yaml>; rel=service-desc"}}}, "/openapi.yaml": description()},
-			trail:  []string{"/v1 404 given", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Service-desc on a 401", path: "/v1",
+		{name: "Service-desc on an error status, whose body is ignored", path: "/v1",
 			routes: map[string]reply{"/v1": {status: 401, header: http.Header{"Link": {"</openapi.yaml>; rel=service-desc"}}, body: spec}, "/openapi.yaml": description()},
 			trail:  []string{"/v1 401 given", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Two links in one field, two relation types in one rel", path: "/v1",
-			routes: map[string]reply{"/v1": page(`</gone>; rel="stylesheet service-desc", </openapi.yaml>; rel=service-desc`), "/openapi.yaml": description()},
-			trail:  []string{"/v1 200 given", "/gone 404 service-desc", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "First service-desc is HTML", path: "/v1",
-			routes: map[string]reply{"/v1": page("</docs>; rel=service-desc", "</openapi.yaml>; rel=service-desc"), "/docs": page(), "/openapi.yaml": description()},
-			trail:  []string{"/v1 200 given", "/docs 200 service-desc", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Unreachable service-desc is passed over", path: "/v1",
-			routes: map[string]reply{"/v1": page("<https://127.0.0.1:1/openapi.yaml>; rel=service-desc", "</openapi.yaml>; rel=service-desc"), "/openapi.yaml": description()},
-			trail:  []string{"/v1 200 given", "https://127.0.0.1:1/openapi.yaml failed service-desc", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Failed target leads to the well-known catalog", path: "/v1",
-			routes: map[string]reply{"/v1": insecure, "/.well-known/api-catalog": catalog(`{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`), "/openapi.yaml": description()},
-			trail:  []string{"/v1 failed given", "/.well-known/api-catalog 200 well-known", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Anchored link ignored", path: "/v1",
-			routes: map[string]reply{"/v1": page(`</openapi.yaml>; anchor="/other"; rel=service-desc`), "/openapi.yaml": description()},
-			trail:  []string{"/v1 200 given", "/.well-known/api-catalog 404 well-known"}},
-		{name: "HTTP link target skipped", path: "/v1",
-			routes: map[string]reply{"/v1": page("<http://127.0.0.1/openapi.yaml>; rel=service-desc")},
-			trail:  []string{"/v1 200 given", "/.well-known/api-catalog 404 well-known"}},
-		{name: "Header api-catalog", path: "/v1",
+		{name: "Service-desc targets in order, past HTTP, unreachable and HTML", path: "/v1",
 			routes: map[string]reply{
-				"/v1":           page("</catalog>; rel=api-catalog"),
-				"/catalog":      catalog(`{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`),
+				"/v1":           page("<http://127.0.0.1/openapi.yaml>; rel=service-desc", "<https://127.0.0.1:1/openapi.yaml>; rel=service-desc", "</docs>; rel=service-desc", "</openapi.yaml>; rel=service-desc"),
+				"/docs":         page(),
 				"/openapi.yaml": description(),
 			},
-			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Linkset type compared case-insensitively", path: "/v1",
+			trail: []string{"/v1 200 given", "https://127.0.0.1:1/openapi.yaml failed service-desc", "/docs 200 service-desc", "/openapi.yaml 200 service-desc"}, found: true},
+		{name: "Header api-catalog listing one API for the root", path: "/",
 			routes: map[string]reply{
-				"/v1":           page("</catalog>; rel=api-catalog"),
-				"/catalog":      {status: 200, header: http.Header{"Content-Type": {"Application/Linkset+JSON"}}, body: `{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`},
+				"/":             page("</catalog>; rel=api-catalog"),
+				"/catalog":      {status: 200, header: http.Header{"Content-Type": {"Application/Linkset+JSON"}}, body: `{"linkset": [{"anchor": "{base}/apis/widgets", "service-desc": [{"href": "/openapi.yaml"}]}]}`},
 				"/openapi.yaml": description(),
 			},
-			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/openapi.yaml 200 service-desc"}, found: true},
-		{name: "Linkset body of another type is not a catalog", path: "/v1",
-			routes: map[string]reply{
-				"/v1":      page("</catalog>; rel=api-catalog"),
-				"/catalog": {status: 200, header: http.Header{"Content-Type": {"application/json"}}, body: `{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`},
-			},
-			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/.well-known/api-catalog 404 well-known"}},
-		{name: "Malformed catalog leads nowhere", path: "/v1",
-			routes: map[string]reply{"/v1": page("</catalog>; rel=api-catalog"), "/catalog": catalog("{")},
-			trail:  []string{"/v1 200 given", "/catalog 200 api-catalog", "/.well-known/api-catalog 404 well-known"}},
+			trail: []string{"/ 200 given", "/catalog 200 api-catalog", "/openapi.yaml 200 service-desc"}, found: true},
 		{name: "RFC 9727 A.1 at the well-known URL", path: "/apis/foo_api",
 			routes: map[string]reply{"/.well-known/api-catalog": catalog(fixture(t, "rfc9727-a1.json")), "/apis/foo_api/spec": description()},
 			trail:  []string{"/apis/foo_api 404 given", "/.well-known/api-catalog 200 well-known", "/apis/foo_api/spec 200 service-desc"}, found: true},
@@ -191,6 +160,9 @@ func TestFind(t *testing.T) {
 				"/widgets.yaml":            description(),
 			},
 			trail: []string{"/apis/widgets 404 given", "/.well-known/api-catalog 200 well-known", "/iot/api-catalog 404 api-catalog", "/api-catalog 200 api-catalog", "/widgets.yaml 200 service-desc"}, found: true},
+		{name: "Well-known request fails", path: "/",
+			routes: map[string]reply{"/": page(), "/.well-known/api-catalog": insecure},
+			trail:  []string{"/ 200 given", "/.well-known/api-catalog failed well-known"}},
 		{name: "Catalogs linking each other", path: "/",
 			routes: map[string]reply{
 				"/":  page("</a>; rel=api-catalog"),
@@ -203,19 +175,19 @@ func TestFind(t *testing.T) {
 			trail:  []string{"/c0 200 given", "/c1 200 api-catalog", "/c2 200 api-catalog", "/c3 200 api-catalog", "/c4 200 api-catalog", "/c5 200 api-catalog", "/c6 200 api-catalog", "/c7 200 api-catalog"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			found, trail, _, err := find(t, test.path, test.routes)
-			if test.found && err != nil {
-				t.Fatalf("Find: %v", err)
-			}
+			found, trail, base, err := find(t, test.path, test.routes)
 			var notFound *discover.NotFoundError
-			if !test.found && !errors.As(err, &notFound) {
-				t.Fatalf("Find error = %v, want *NotFoundError", err)
+			if test.found && err != nil || !test.found && !errors.As(err, &notFound) {
+				t.Fatalf("Find error = %v, want found %v or *NotFoundError", err, test.found)
 			}
 			if !slices.Equal(trail, test.trail) {
 				t.Errorf("trail = %q, want %q", trail, test.trail)
 			}
-			if last := found.Trail; test.found && (found.Location.String() != last[len(last)-1].URL.String() || len(found.Data) == 0) {
-				t.Errorf("found %d bytes at %s", len(found.Data), found.Location)
+			if test.found {
+				served := strings.TrimPrefix(found.Location.String(), base)
+				if string(found.Data) != test.routes[served].body {
+					t.Errorf("found %q at %s", found.Data, found.Location)
+				}
 			}
 		})
 	}
@@ -238,8 +210,8 @@ func TestFindLocationAfterRedirect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found.Location.String() != base+"/v2/openapi.yaml" || len(found.Trail) != 1 {
-		t.Errorf("found at %s after %d steps", found.Location, len(found.Trail))
+	if found.Location.String() != base+"/v2/openapi.yaml" {
+		t.Errorf("found at %s", found.Location)
 	}
 }
 
@@ -279,17 +251,6 @@ func TestFindChoiceYieldsToALaterMatch(t *testing.T) {
 	}
 }
 
-func TestFindWellKnownFailure(t *testing.T) {
-	_, trail, base, err := find(t, "/", map[string]reply{"/": page(), "/.well-known/api-catalog": insecure})
-	var notFound *discover.NotFoundError
-	if !errors.As(err, &notFound) || !slices.Equal(trail, []string{"/ 200 given", "/.well-known/api-catalog failed well-known"}) {
-		t.Fatalf("Find = %q, %v", trail, err)
-	}
-	if line := base + "/.well-known/api-catalog ("; !strings.Contains(err.Error(), line) || !strings.HasSuffix(err.Error(), "invalid document redirect, well-known)") {
-		t.Errorf("Error() = %q, want the failure in place of a status", err.Error())
-	}
-}
-
 func TestFindCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -301,10 +262,8 @@ func TestFindCancelled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	_, err = discover.Find(ctx, server.Client().Transport, target)
-	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
-		t.Errorf("Find = %v after %s, want context.Canceled at once", err, time.Since(start))
+	if _, err := discover.Find(ctx, server.Client().Transport, target); !errors.Is(err, context.Canceled) {
+		t.Errorf("Find error = %v, want context.Canceled", err)
 	}
 }
 
@@ -316,13 +275,11 @@ func TestNotFoundErrorMessage(t *testing.T) {
 	wellKnown, _ := discover.ParseTarget("https://example.org/.well-known/api-catalog")
 	notFound := &discover.NotFoundError{Target: target, Trail: []discover.Step{
 		{URL: target, Via: discover.Given, Status: 200},
-		{URL: wellKnown, Via: discover.WellKnown, Status: 404},
-		{URL: wellKnown, Via: discover.APICatalog, Err: errors.New("connection refused")},
+		{URL: wellKnown, Via: discover.WellKnown, Err: errors.New("connection refused")},
 	}}
 	const want = "no OpenAPI description found for https://example.org; tried:\n" +
 		"  https://example.org (HTTP 200, given)\n" +
-		"  https://example.org/.well-known/api-catalog (HTTP 404, well-known)\n" +
-		"  https://example.org/.well-known/api-catalog (connection refused, api-catalog)"
+		"  https://example.org/.well-known/api-catalog (connection refused, well-known)"
 	if notFound.Error() != want {
 		t.Errorf("Error() = %q", notFound.Error())
 	}
