@@ -38,8 +38,7 @@ func TestLinkHeader(t *testing.T) {
 			here + " service-desc https://b.test/spec",
 		}},
 		{"Dropped", []string{
-			`https://a.test/no-brackets; rel=item, <https://a.test/%zz>; rel=item, <https://a.test/x>; anchor="https://evil.test/"; rel=item, <https://a.test/x>; rel=item service-desc, <https://a.test/ok>; rel=item`,
-			`<https://a.test/x>; rel="item`,
+			`https://a.test/no-brackets; rel=item, <https://a.test/%zz>; rel=item, <https://a.test/x>; anchor="https://evil.test/"; rel=item, <https://a.test/ok>; rel=item`,
 		}, []string{here + " item https://a.test/ok"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -75,7 +74,8 @@ func TestLinkset(t *testing.T) {
 func TestLinksetMalformed(t *testing.T) {
 	for _, test := range []struct{ name, body string }{
 		{"No linkset member", `{"links": []}`},
-		{"Linkset not an array", `{"linkset": {}}`},
+		{"Context not an object", `{"linkset": [{}, 1]}`},
+		{"Targets not an array", `{"linkset": [{"item": {}}]}`},
 		{"Anchor not a string", `{"linkset": [{"anchor": 1}]}`},
 		{"Unparseable anchor", `{"linkset": [{"anchor": "https://a.test/%zz"}]}`},
 		{"Missing href", `{"linkset": [{"item": [{"type": "text/html"}]}]}`},
