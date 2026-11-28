@@ -50,13 +50,10 @@ func Read(reader io.Reader) ([]byte, error) {
 // Get is temporary: Find replaces it once discovery lands.
 func Get(ctx context.Context, transport http.RoundTripper, target Target) ([]byte, Target, error) {
 	response, err := fetch(ctx, transport, target, "")
-	if err != nil {
-		return nil, Target{}, err
+	if err == nil && response.status != http.StatusOK {
+		err = fmt.Errorf("document request returned HTTP %d", response.status)
 	}
-	if response.status != http.StatusOK {
-		return nil, Target{}, fmt.Errorf("document request returned HTTP %d", response.status)
-	}
-	return response.body, response.url, nil
+	return response.body, response.url, err
 }
 
 // response is a fetched response. Only a 200 response's body is read, through Read.
@@ -71,10 +68,7 @@ type response struct {
 // a URL that is itself a valid Target. accept, when non-empty, is sent as the Accept header. A
 // status other than 200 is not an error, and its body is not read.
 func fetch(ctx context.Context, transport http.RoundTripper, target Target, accept string) (response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return response{}, err
-	}
+	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{}}).WithContext(ctx)
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
@@ -96,9 +90,7 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, acce
 	// CheckRedirect has held every redirect to the Target rule.
 	fetched := response{url: Target{*resp.Request.URL}, status: resp.StatusCode, header: resp.Header}
 	if fetched.status == http.StatusOK {
-		if fetched.body, err = Read(resp.Body); err != nil {
-			return response{}, err
-		}
+		fetched.body, err = Read(resp.Body)
 	}
-	return fetched, nil
+	return fetched, err
 }
