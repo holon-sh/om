@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"mime"
-	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -84,14 +83,11 @@ type resource struct {
 	description []byte // nil unless the body is an OpenAPI description
 }
 
-// parse reads what discovery needs from a response. Only a 200 response has a body. A body that is not a usable
-// linkset adds no links, as a malformed Link header value adds none.
+// parse reads what discovery needs from a response, trusting fetch to have read a body only for a 200. A body that is
+// not a usable linkset adds no links, as a malformed Link header value adds none.
 func parse(r response) resource {
 	base := r.url.URL()
 	parsed := resource{links: linkHeader(base, r.header)}
-	if r.status != http.StatusOK {
-		return parsed
-	}
 	if isDescription(r.body) {
 		parsed.description = r.body
 	} else if mediaType, _, err := mime.ParseMediaType(r.header.Get("Content-Type")); err == nil && mediaType == linksetType {
