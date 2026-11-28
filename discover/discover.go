@@ -144,19 +144,15 @@ func Find(ctx context.Context, transport http.RoundTripper, target Target) (Desc
 			continue
 		}
 		requested[key] = true
-		step := Step{URL: req.url, Via: req.via}
 		fetched, err := fetch(ctx, transport, req.url, req.via.accept())
 		if ctx.Err() != nil {
 			return Description{}, ctx.Err()
 		}
+		// A failed request does not end discovery; the trail records why it led nowhere.
+		trail = append(trail, Step{URL: req.url, Via: req.via, Status: fetched.status, Err: err})
 		if err != nil {
-			// One unreachable link does not end discovery; the trail records why it led nowhere.
-			step.Err = err
-			trail = append(trail, step)
 			continue
 		}
-		step.Status = fetched.status
-		trail = append(trail, step)
 		r := parse(fetched)
 		if r.description != nil {
 			return Description{Data: r.description, Location: fetched.url.URL(), Trail: trail}, nil

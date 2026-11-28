@@ -89,7 +89,11 @@ func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 		return nil, nil, err
 	}
 	for _, step := range found.Trail[1:] {
-		fmt.Fprintln(os.Stderr, "Found", step.URL, "by", step.Via)
+		if step.Err != nil {
+			fmt.Fprintln(os.Stderr, "Could not request", step.URL, "by", step.Via+":", step.Err)
+		} else {
+			fmt.Fprintln(os.Stderr, "Found", step.URL, "by", step.Via)
+		}
 	}
 	return found.Data, found.Location, nil
 }

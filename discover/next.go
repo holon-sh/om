@@ -67,7 +67,7 @@ type ChoiceError struct {
 func (e *ChoiceError) Error() string {
 	var message strings.Builder
 	if len(e.APIs) == 1 {
-		message.WriteString(e.Target.String() + " is not the API its catalog lists; pass it instead:")
+		fmt.Fprintf(&message, "%s is not the API its catalog lists; pass it instead:", e.Target)
 	} else {
 		fmt.Fprintf(&message, "%s publishes %d APIs; pass one of:", e.Target, len(e.APIs))
 	}

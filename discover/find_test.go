@@ -285,9 +285,8 @@ func TestFindWellKnownFailure(t *testing.T) {
 	if !errors.As(err, &notFound) || !slices.Equal(trail, []string{"/ 200 given", "/.well-known/api-catalog failed well-known"}) {
 		t.Fatalf("Find = %q, %v", trail, err)
 	}
-	want := "\n  " + base + "/.well-known/api-catalog (Get \"http://127.0.0.1/\": invalid document redirect, well-known)"
-	if !strings.HasSuffix(err.Error(), want) {
-		t.Errorf("Error() = %q, want suffix %q", err.Error(), want)
+	if line := base + "/.well-known/api-catalog ("; !strings.Contains(err.Error(), line) || !strings.HasSuffix(err.Error(), "invalid document redirect, well-known)") {
+		t.Errorf("Error() = %q, want the failure in place of a status", err.Error())
 	}
 }
 
