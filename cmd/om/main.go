@@ -4,20 +4,18 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"strconv"
 	"strings"
-	"time"
 
 	mcphttp "github.com/holon-sh/mcp-bridge/http"
 	"github.com/holon-sh/mcp-bridge/proxy"
 	"github.com/holon-sh/om/compile"
+	"github.com/holon-sh/om/discover"
 )
 
 func main() {
@@ -72,8 +70,6 @@ func serve(ctx context.Context, source string) error {
 	return http.Serve(listener, mux)
 }
 
-const documentLimit = 32 << 20
-
 func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 	if !strings.Contains(source, "://") {
 		file, err := os.Open(source)
@@ -81,42 +77,13 @@ func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 			return nil, nil, err
 		}
 		defer file.Close()
-		data, err := readDocument(file)
+		data, err := discover.Read(file)
 		return data, nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
-	if err != nil || !httpsURL(req.URL) {
-		return nil, nil, errors.New("document URL must be HTTPS without credentials or a fragment")
-	}
-	client := http.Client{
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 || !httpsURL(req.URL) {
-				return errors.New("invalid document redirect")
-			}
-			return nil
-		},
-	}
-	response, err := client.Do(req)
+	target, err := discover.ParseTarget(source)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("document request returned HTTP %d", response.StatusCode)
-	}
-	data, err := readDocument(response.Body)
-	return data, response.Request.URL, err
-}
-
-func httpsURL(u *url.URL) bool {
-	return u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
-}
-
-func readDocument(reader io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, documentLimit+1))
-	if len(data) > documentLimit {
-		return nil, errors.New("OpenAPI document exceeds 32 MiB")
-	}
-	return data, err
+	data, location, err := discover.Get(ctx, http.DefaultTransport, target)
+	return data, location.URL(), err
 }
