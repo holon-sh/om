@@ -135,7 +135,7 @@ func Find(ctx context.Context, transport http.RoundTripper, target Target) (Desc
 	queue := []request{{target, Given}, {wellKnown, WellKnown}}
 	requested := map[string]bool{}
 	var trail []Step
-	var choice error
+	var choice *ChoiceError
 	for len(queue) > 0 && len(trail) < budget {
 		req := queue[0]
 		queue = queue[1:]
@@ -157,9 +157,9 @@ func Find(ctx context.Context, transport http.RoundTripper, target Target) (Desc
 		if r.description != nil {
 			return Description{Data: r.description, Location: fetched.url.URL(), Trail: trail}, nil
 		}
-		more, err := next(target, r)
-		if err != nil && choice == nil {
-			choice = err
+		more, c := next(target, r)
+		if choice == nil {
+			choice = c
 		}
 		queue = append(more, queue...)
 	}

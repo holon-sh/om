@@ -90,7 +90,7 @@ func parse(r response) resource {
 	parsed := resource{links: linkHeader(base, r.header)}
 	if isDescription(r.body) {
 		parsed.description = r.body
-	} else if mediaType, _, err := mime.ParseMediaType(r.header.Get("Content-Type")); err == nil && mediaType == linksetType {
+	} else if mediaType, _, _ := mime.ParseMediaType(r.header.Get("Content-Type")); mediaType == linksetType {
 		parsed.catalog, _ = linkset(base, r.body)
 	}
 	return parsed
@@ -115,15 +115,15 @@ func isDescription(body []byte) bool {
 
 // next is the whole policy, with no I/O: the requests r leads to, in order, or a *ChoiceError. r's own service-desc
 // links come first, then what its catalog lists for target, then the catalogs it links to.
-func next(target Target, r resource) ([]request, error) {
+func next(target Target, r resource) ([]request, *ChoiceError) {
 	steps := follow(r.links, serviceDesc, ServiceDesc)
 	chosen, choice := choose(target, r.catalog)
 	steps = append(steps, chosen...)
 	steps = append(steps, follow(r.links, apiCatalog, APICatalog)...)
-	if len(steps) == 0 && choice != nil {
-		return nil, choice
+	if len(steps) > 0 {
+		return steps, nil
 	}
-	return steps, nil
+	return nil, choice
 }
 
 // api is one API a catalog lists: an anchor with service-desc links, or an item target ([RFC 9727 §3.1]).
