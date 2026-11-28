@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -84,16 +85,53 @@ func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	found, err := discover.Find(ctx, http.DefaultTransport, target)
+	chosen, err := choose(target, discover.Offers(ctx, http.DefaultTransport, target))
 	if err != nil {
 		return nil, nil, err
 	}
-	for _, step := range found.Trail[1:] {
-		if step.Err != nil {
-			fmt.Fprintln(os.Stderr, "Could not request", step.URL, "by", step.Via+":", step.Err)
-		} else {
-			fmt.Fprintln(os.Stderr, "Found", step.URL, "by", step.Via)
+	if chosen.String() != target.String() {
+		fmt.Fprintln(os.Stderr, "Found", chosen)
+	}
+	data, at, err := discover.Get(ctx, http.DefaultTransport, chosen)
+	return data, at.URL(), err
+}
+
+// choose is the description to serve for target among the offers it publishes: the first whose API is target, else
+// the only one, else, with none, target itself, for compile to judge. Several offers, none of them for target, are an
+// error listing them.
+func choose(target discover.Target, offers []discover.Offer) (discover.Target, error) {
+	for _, offer := range offers {
+		if offer.API != nil && same(offer.API, target.URL()) {
+			return offer.URL, nil
 		}
 	}
-	return found.Data, found.Location, nil
+	switch len(offers) {
+	case 0:
+		return target, nil
+	case 1:
+		return offers[0].URL, nil
+	}
+	var message strings.Builder
+	fmt.Fprintf(&message, "%s publishes %d OpenAPI descriptions; pass one of:", target, len(offers))
+	for _, offer := range offers {
+		fmt.Fprintf(&message, "\n  %s", offer.URL)
+		if offer.Title != "" {
+			fmt.Fprintf(&message, " (%s)", offer.Title)
+		}
+	}
+	return discover.Target{}, errors.New(message.String())
+}
+
+// same reports whether a and b name the same API: scheme and host compare case-insensitively ([RFC 3986 §6.2.2.1]),
+// and one trailing slash on the path is ignored.
+//
+// [RFC 3986 §6.2.2.1]: https://www.rfc-editor.org/rfc/rfc3986.html#section-6.2.2.1
+func same(a, b *url.URL) bool {
+	normal := func(u *url.URL) string {
+		n := *u
+		n.Scheme, n.Host = strings.ToLower(n.Scheme), strings.ToLower(n.Host)
+		n.Path, n.RawPath = strings.TrimSuffix(n.Path, "/"), strings.TrimSuffix(n.RawPath, "/")
+		return n.String()
+	}
+	return normal(a) == normal(b)
 }

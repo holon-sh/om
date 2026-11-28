@@ -24,7 +24,7 @@ go install github.com/holon-sh/om/cmd/om@latest
 om serve https://example.com/openapi.yaml
 ```
 
-`om serve https://api.example.com` works too when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html).
+`om serve https://api.example.com` works too when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, it tries `openapi.json` and `openapi.yaml` under the URL.
 
 The server listens at `http://127.0.0.1:3000/mcp`; set `HOST` and `PORT` to change that. `om serve` lists any operations it skipped and the environment variables that hold your API credentials. Server variables default to the document's values; override one with `OM_` and its name in upper case.
 
@@ -36,8 +36,9 @@ Compile a document once, store the model, and serve it wherever you need it:
 
 ```go
 target, err := discover.ParseTarget("https://api.example.com")
-found, err := discover.Find(ctx, http.DefaultTransport, target)
-compiled, err := compile.Compile(ctx, found.Data, found.Location)
+offers := discover.Offers(ctx, http.DefaultTransport, target) // every OpenAPI description it publishes
+data, at, err := discover.Get(ctx, http.DefaultTransport, offers[0].URL)
+compiled, err := compile.Compile(ctx, data, at.URL())
 model, err := json.Marshal(compiled.Document)
 
 var served om.Document
