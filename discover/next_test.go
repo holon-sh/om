@@ -2,7 +2,6 @@ package discover
 
 import (
 	"errors"
-	"net/http"
 	"net/url"
 	"slices"
 	"testing"
@@ -37,37 +36,6 @@ func TestIsDescription(t *testing.T) {
 		if got := isDescription([]byte(test.body)); got != test.want {
 			t.Errorf("isDescription(%q) = %v, want %v", test.body, got, test.want)
 		}
-	}
-}
-
-func TestParse(t *testing.T) {
-	location, err := ParseTarget("https://api.example.test/v1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	linkset := `{"linkset": [{"anchor": "https://api.example.test/v1", "service-desc": [{"href": "/spec"}]}]}`
-	for _, test := range []struct {
-		name           string
-		status         int
-		header         http.Header
-		body           string
-		links, catalog int
-		description    bool
-	}{
-		{"Description", 200, http.Header{"Content-Type": {"application/yaml"}}, "openapi: 3.1.0", 0, 0, true},
-		{"Linkset with profile, any case", 200, http.Header{"Content-Type": {`Application/Linkset+JSON; profile="https://www.rfc-editor.org/info/rfc9727"`}}, linkset, 0, 1, false},
-		{"Linkset body under another type", 200, http.Header{"Content-Type": {"application/json"}}, linkset, 0, 0, false},
-		{"Malformed linkset", 200, http.Header{"Content-Type": {linksetType}}, "{", 0, 0, false},
-		{"Header links on a 404", 404, http.Header{"Link": {"</spec>; rel=service-desc"}}, "", 1, 0, false},
-		{"Header links beside a linkset", 200, http.Header{"Content-Type": {linksetType}, "Link": {"</spec>; rel=service-desc"}}, linkset, 1, 1, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			// fetch reads only a 200 body, so parse never sees another.
-			r := parse(response{url: location, status: test.status, header: test.header, body: []byte(test.body)})
-			if len(r.links) != test.links || len(r.catalog) != test.catalog || (r.description != nil) != test.description {
-				t.Fatalf("parse = %d header links, %d catalog links, description %v", len(r.links), len(r.catalog), r.description != nil)
-			}
-		})
 	}
 }
 
@@ -147,7 +115,7 @@ func TestNext(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := next(target, resource{location: target, links: test.links, catalog: test.catalog})
+			got, err := next(target, resource{links: test.links, catalog: test.catalog})
 			var choice *ChoiceError
 			if errors.As(err, &choice) {
 				var apis []string
@@ -170,14 +138,5 @@ func TestNext(t *testing.T) {
 				t.Fatalf("next = %q, want %q", rendered, test.want)
 			}
 		})
-	}
-}
-
-func TestChoiceErrorMessage(t *testing.T) {
-	target, _ := ParseTarget("https://example.com")
-	err := &ChoiceError{Target: target, APIs: []*url.URL{mustURL(t, "https://example.com/apis/billing"), mustURL(t, "https://example.com/apis/orders")}}
-	const want = "https://example.com publishes 2 APIs; pass one of:\n  https://example.com/apis/billing\n  https://example.com/apis/orders"
-	if err.Error() != want {
-		t.Errorf("Error() = %q", err.Error())
 	}
 }

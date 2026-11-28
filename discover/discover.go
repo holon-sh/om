@@ -125,24 +125,20 @@ const requests = 8
 //
 // [RFC 9727 §2]: https://www.rfc-editor.org/rfc/rfc9727.html#section-2
 func Find(ctx context.Context, transport http.RoundTripper, target Target) (Description, error) {
-	wellKnown := Step{URL: Target{url.URL{Scheme: "https", Host: target.url.Host, Path: "/.well-known/api-catalog"}}, Via: WellKnown}
-	queue := []Step{{URL: target, Via: Given}}
+	// Steps a response leads to go on the front of the queue, so the well-known catalog is tried last.
+	wellKnown := Target{url.URL{Scheme: "https", Host: target.url.Host, Path: "/.well-known/api-catalog"}}
+	queue := []Step{{URL: target, Via: Given}, {URL: wellKnown, Via: WellKnown}}
 	requested := map[string]bool{}
 	var trail []Step
 	var choice error
-	for len(trail) < requests {
-		if len(queue) == 0 && !requested[wellKnown.URL.String()] {
-			queue = []Step{wellKnown}
-		}
-		if len(queue) == 0 {
-			break
-		}
+	for len(queue) > 0 && len(trail) < requests {
 		step := queue[0]
 		queue = queue[1:]
-		if requested[step.URL.String()] {
+		key := step.URL.String()
+		if requested[key] {
 			continue
 		}
-		requested[step.URL.String()] = true
+		requested[key] = true
 		fetched, err := fetch(ctx, transport, step.URL, step.Via.accept())
 		if err != nil {
 			return Description{}, fmt.Errorf("%s: %w", step.URL, err)
@@ -151,7 +147,7 @@ func Find(ctx context.Context, transport http.RoundTripper, target Target) (Desc
 		trail = append(trail, step)
 		r := parse(fetched)
 		if r.description != nil {
-			return Description{Data: r.description, Location: r.location.URL(), Trail: trail}, nil
+			return Description{Data: r.description, Location: fetched.url.URL(), Trail: trail}, nil
 		}
 		steps, err := next(target, r)
 		if err != nil && choice == nil {

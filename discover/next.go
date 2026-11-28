@@ -67,7 +67,6 @@ func (e *ChoiceError) Error() string {
 
 // resource is one response, parsed once at the boundary.
 type resource struct {
-	location    Target
 	links       []link // from the Link header, whatever the status
 	catalog     []link // from a 200 linkset body
 	description []byte // nil unless the body is an OpenAPI description
@@ -77,7 +76,7 @@ type resource struct {
 // linkset adds no links, as a malformed Link header value adds none.
 func parse(r response) resource {
 	base := r.url.URL()
-	parsed := resource{location: r.url, links: linkHeader(base, r.header)}
+	parsed := resource{links: linkHeader(base, r.header)}
 	if r.status != http.StatusOK {
 		return parsed
 	}
@@ -89,28 +88,29 @@ func parse(r response) resource {
 	return parsed
 }
 
-// isDescription reports whether body decodes to a mapping with an openapi key, or a swagger key so that compile
-// reports the version itself. It decodes as kin-openapi does: YAML, then JSON for what YAML refuses, such as
-// duplicate keys.
+// isDescription reports whether body is a mapping with an openapi key, or a swagger key so that compile reports the
+// version itself. It decodes as compile does: JSON when the body is valid JSON, YAML otherwise. Only the two keys are
+// decoded.
 func isDescription(body []byte) bool {
-	var root map[string]any
-	if yaml.Unmarshal(body, &root) != nil {
-		root = nil
-		if json.Unmarshal(body, &root) != nil {
-			return false
-		}
+	var root struct {
+		OpenAPI any `json:"openapi" yaml:"openapi"`
+		Swagger any `json:"swagger" yaml:"swagger"`
 	}
-	_, openapi := root["openapi"]
-	_, swagger := root["swagger"]
-	return openapi || swagger
+	var err error
+	if json.Valid(body) {
+		err = json.Unmarshal(body, &root)
+	} else {
+		err = yaml.Unmarshal(body, &root)
+	}
+	return err == nil && (root.OpenAPI != nil || root.Swagger != nil)
 }
 
 // next is the whole policy, with no I/O: the requests r leads to, in order, or a *ChoiceError. r's own service-desc
 // links come first, then what its catalog lists for target, then the catalogs it links to.
 func next(target Target, r resource) ([]Step, error) {
 	steps := follow(r.links, serviceDesc, ServiceDesc)
-	listed, choice := choose(target, r.catalog)
-	steps = append(steps, listed...)
+	chosen, choice := choose(target, r.catalog)
+	steps = append(steps, chosen...)
 	steps = append(steps, follow(r.links, apiCatalog, APICatalog)...)
 	if len(steps) == 0 && choice != nil {
 		return nil, choice
@@ -134,7 +134,8 @@ type api struct {
 // [RFC 9727 §4.3]: https://www.rfc-editor.org/rfc/rfc9727.html#section-4.3
 func choose(target Target, catalog []link) ([]Step, *ChoiceError) {
 	apis := listed(catalog)
-	selected := slices.IndexFunc(apis, func(a api) bool { return same(a.anchor, target.URL()) })
+	anchor := normal(target.URL())
+	selected := slices.IndexFunc(apis, func(a api) bool { return normal(a.anchor) == anchor })
 	if path := target.url.Path; selected < 0 && (path == "" || path == "/") && len(apis) == 1 {
 		selected = 0
 	}
@@ -159,12 +160,15 @@ func choose(target Target, catalog []link) ([]Step, *ChoiceError) {
 // listed is the APIs of catalog in order of first mention.
 func listed(catalog []link) []api {
 	var apis []api
+	index := map[string]int{}
 	add := func(anchor *url.URL) *api {
-		if i := slices.IndexFunc(apis, func(a api) bool { return same(a.anchor, anchor) }); i >= 0 {
-			return &apis[i]
+		i, ok := index[normal(anchor)]
+		if !ok {
+			i = len(apis)
+			index[normal(anchor)] = i
+			apis = append(apis, api{anchor: anchor})
 		}
-		apis = append(apis, api{anchor: anchor})
-		return &apis[len(apis)-1]
+		return &apis[i]
 	}
 	for _, l := range catalog {
 		switch l.rel {
@@ -178,14 +182,10 @@ func listed(catalog []link) []api {
 	return apis
 }
 
-// same reports whether a and b name one API: scheme and host compare case-insensitively ([RFC 3986 §6.2.2.1]), and
-// one trailing slash on the path is ignored.
+// normal is u as an API's identity: scheme and host compare case-insensitively ([RFC 3986 §6.2.2.1]), and one
+// trailing slash on the path is ignored.
 //
 // [RFC 3986 §6.2.2.1]: https://www.rfc-editor.org/rfc/rfc3986.html#section-6.2.2.1
-func same(a, b *url.URL) bool {
-	return normal(a) == normal(b)
-}
-
 func normal(u *url.URL) string {
 	n := *u
 	n.Scheme, n.Host = strings.ToLower(n.Scheme), strings.ToLower(n.Host)

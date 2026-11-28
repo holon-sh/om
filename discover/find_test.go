@@ -143,6 +143,22 @@ func TestFind(t *testing.T) {
 				"/openapi.yaml": description(),
 			},
 			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/openapi.yaml 200 service-desc"}, found: true},
+		{name: "Linkset type compared case-insensitively", path: "/v1",
+			routes: map[string]reply{
+				"/v1":           page("</catalog>; rel=api-catalog"),
+				"/catalog":      {status: 200, header: http.Header{"Content-Type": {"Application/Linkset+JSON"}}, body: `{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`},
+				"/openapi.yaml": description(),
+			},
+			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/openapi.yaml 200 service-desc"}, found: true},
+		{name: "Linkset body of another type is not a catalog", path: "/v1",
+			routes: map[string]reply{
+				"/v1":      page("</catalog>; rel=api-catalog"),
+				"/catalog": {status: 200, header: http.Header{"Content-Type": {"application/json"}}, body: `{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`},
+			},
+			trail: []string{"/v1 200 given", "/catalog 200 api-catalog", "/.well-known/api-catalog 404 well-known"}},
+		{name: "Malformed catalog leads nowhere", path: "/v1",
+			routes: map[string]reply{"/v1": page("</catalog>; rel=api-catalog"), "/catalog": catalog("{")},
+			trail:  []string{"/v1 200 given", "/catalog 200 api-catalog", "/.well-known/api-catalog 404 well-known"}},
 		{name: "RFC 9727 A.1 at the well-known URL", path: "/apis/foo_api",
 			routes: map[string]reply{"/.well-known/api-catalog": catalog(fixture(t, "rfc9727-a1.json")), "/apis/foo_api/spec": description()},
 			trail:  []string{"/apis/foo_api 404 given", "/.well-known/api-catalog 200 well-known", "/apis/foo_api/spec 200 service-desc"}, found: true},
@@ -172,7 +188,7 @@ func TestFind(t *testing.T) {
 			trail:  []string{"/c0 200 given", "/c1 200 api-catalog", "/c2 200 api-catalog", "/c3 200 api-catalog", "/c4 200 api-catalog", "/c5 200 api-catalog", "/c6 200 api-catalog", "/c7 200 api-catalog"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			found, trail, base, err := find(t, test.path, test.routes)
+			found, trail, _, err := find(t, test.path, test.routes)
 			if test.found && err != nil {
 				t.Fatalf("Find: %v", err)
 			}
@@ -183,11 +199,8 @@ func TestFind(t *testing.T) {
 			if !slices.Equal(trail, test.trail) {
 				t.Errorf("trail = %q, want %q", trail, test.trail)
 			}
-			if test.found {
-				last := test.trail[len(test.trail)-1]
-				if want := base + last[:strings.IndexByte(last, ' ')]; found.Location.String() != want || len(found.Data) == 0 {
-					t.Errorf("found %d bytes at %s, want %s", len(found.Data), found.Location, want)
-				}
+			if last := found.Trail; test.found && (found.Location.String() != last[len(last)-1].URL.String() || len(found.Data) == 0) {
+				t.Errorf("found %d bytes at %s", len(found.Data), found.Location)
 			}
 		})
 	}
