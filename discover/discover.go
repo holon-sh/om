@@ -103,23 +103,27 @@ type Offer struct {
 // Offers requests target and what it links to, and returns each OpenAPI description found, in the order found.
 //
 // When target is itself a description, that is the only offer. Otherwise Offers follows, breadth first and in listed
-// order, every service-desc ([RFC 8631 §4.2]), api-catalog ([RFC 9727 §3]) and item ([RFC 9727 §3.1]) link in the
-// Link header of each response and in the body of each 200 response that is a Linkset ([RFC 9264 §4.2]), starting
-// with target's own and then its host's well-known API catalog ([RFC 9727 §2]). A response that is a description is
-// an offer; one that is not is searched for more links. When nothing is found, it tries openapi.json, then
-// openapi.yaml, under target, the entry document names [OAS §4.3] recommends, and the first that is a description is
-// the only offer.
+// order, every service-desc ([RFC 8631 §4.2]), api-catalog ([RFC 9727 §3]) and item ([RFC 9727 §3.1]) link in the Link
+// header of each response and in the body of each 200 response that is a Linkset ([RFC 9264 §4.2]), starting with
+// target's own and then its host's well-known API catalog ([RFC 9727 §2]). A response that is a description is an
+// offer; one that is not is searched for more links, so a catalog's api-catalog links nest catalogs ([RFC 9727 §4.3]).
+// When nothing is found, it tries openapi.json, then openapi.yaml, under target, the entry document names [OAS §4.3]
+// recommends, and the first that is a description is the only offer.
 //
-// A response is a description when its status is 200 and either its media type is an OpenAPI one or its first 64
-// KiB start an OpenAPI 3.x object; no more of a response is read. Offers makes at most 8 requests, none of them twice.
-// A failed request is skipped, so the offers are what was found before ctx ended.
+// A response is a description when its status is 200 and either its media type is an OpenAPI one
+// ([REST API Media Types §2.1]) or its first 64 KiB start an [OpenAPI Object] with a 3.x version; no more of a response
+// is read. Offers makes at most 8 requests, none of them twice. A failed request is skipped, so the offers are what was
+// found before ctx ended.
 //
 // [RFC 8631 §4.2]: https://www.rfc-editor.org/rfc/rfc8631.html#section-4.2
 // [RFC 9727 §3]: https://www.rfc-editor.org/rfc/rfc9727.html#section-3
 // [RFC 9727 §3.1]: https://www.rfc-editor.org/rfc/rfc9727.html#section-3.1
 // [RFC 9264 §4.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2
 // [RFC 9727 §2]: https://www.rfc-editor.org/rfc/rfc9727.html#section-2
+// [RFC 9727 §4.3]: https://www.rfc-editor.org/rfc/rfc9727.html#section-4.3
 // [OAS §4.3]: https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure
+// [REST API Media Types §2.1]: https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-rest-api-mediatypes-09#section-2.1
+// [OpenAPI Object]: https://spec.openapis.org/oas/v3.1.1.html#openapi-object
 func Offers(ctx context.Context, transport http.RoundTripper, target Target) []Offer {
 	c := crawl{ctx: ctx, transport: transport, requested: map[string]bool{}}
 	given, ok := c.sniff(target.URL())
@@ -161,8 +165,8 @@ type crawl struct {
 	requested map[string]bool
 }
 
-// accept, the Accept header of every request, asks for an OpenAPI document in one of the [REST API Media Types §2.1] or for the [RFC 9727 §4.2] linkset of
-// an API catalog, before anything else.
+// accept, the Accept header of every request, asks for an OpenAPI document in one of the [REST API Media Types §2.1]
+// or for the [RFC 9727 §4.2] linkset of an API catalog, before anything else.
 //
 // [REST API Media Types §2.1]: https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-rest-api-mediatypes-09#section-2.1
 // [RFC 9727 §4.2]: https://www.rfc-editor.org/rfc/rfc9727.html#section-4.2
