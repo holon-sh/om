@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -42,18 +43,6 @@ func Read(reader io.Reader) ([]byte, error) {
 		return nil, errors.New("OpenAPI document exceeds 32 MiB")
 	}
 	return data, err
-}
-
-// Get fetches the document at target through transport and returns it with the URL it was
-// served from after redirects. Any status other than 200 is an error.
-//
-// Get is temporary: Find replaces it once discovery lands.
-func Get(ctx context.Context, transport http.RoundTripper, target Target) ([]byte, Target, error) {
-	response, err := fetch(ctx, transport, target, "")
-	if err == nil && response.status != http.StatusOK {
-		err = fmt.Errorf("document request returned HTTP %d", response.status)
-	}
-	return response.body, response.url, err
 }
 
 // response is a fetched response. Only a 200 response's body is read, through Read.
@@ -93,4 +82,81 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, acce
 		fetched.body, err = Read(resp.Body)
 	}
 	return fetched, err
+}
+
+// Description is an OpenAPI description, where it was read from, and the requests that led to it. Data and
+// Location are compile.Compile's arguments.
+type Description struct {
+	Data     []byte
+	Location *url.URL
+	Trail    []Step
+}
+
+// NotFoundError reports that nothing in Trail led to a description.
+type NotFoundError struct {
+	Target Target
+	Trail  []Step
+}
+
+func (e *NotFoundError) Error() string {
+	var message strings.Builder
+	fmt.Fprintf(&message, "no OpenAPI description found for %s; tried:", e.Target)
+	for _, step := range e.Trail {
+		outcome := fmt.Sprintf("HTTP %d", step.Status)
+		if step.Err != nil {
+			outcome = step.Err.Error()
+		}
+		fmt.Fprintf(&message, "\n  %s (%s, %s)", step.URL, outcome, step.Via)
+	}
+	return message.String()
+}
+
+// budget is how many requests one discovery makes at most.
+const budget = 8
+
+// Find requests target and follows what it publishes to a description, depth first, making at most 8 requests and
+// none twice. When nothing is left to follow it asks the target's origin for its API catalog ([RFC 9727 §2]). A
+// request that fails is recorded in the trail and discovery goes on, unless ctx is done, which returns ctx.Err(). A
+// catalog that lists APIs, none of them the target, is a *ChoiceError unless something else leads to a description;
+// otherwise finding none is a *NotFoundError.
+//
+// [RFC 9727 §2]: https://www.rfc-editor.org/rfc/rfc9727.html#section-2
+func Find(ctx context.Context, transport http.RoundTripper, target Target) (Description, error) {
+	// Requests a response leads to go on the front of the queue, so the well-known catalog is tried last.
+	wellKnown := Target{url.URL{Scheme: "https", Host: target.url.Host, Path: "/.well-known/api-catalog"}}
+	queue := []request{{target, Given}, {wellKnown, WellKnown}}
+	requested := map[string]bool{}
+	var trail []Step
+	var choice *ChoiceError
+	for len(queue) > 0 && len(trail) < budget {
+		req := queue[0]
+		queue = queue[1:]
+		key := req.url.String()
+		if requested[key] {
+			continue
+		}
+		requested[key] = true
+		fetched, err := fetch(ctx, transport, req.url, req.via.accept())
+		if ctx.Err() != nil {
+			return Description{}, ctx.Err()
+		}
+		// A failed request does not end discovery; the trail records why it led nowhere.
+		trail = append(trail, Step{URL: req.url, Via: req.via, Status: fetched.status, Err: err})
+		if err != nil {
+			continue
+		}
+		r := parse(fetched)
+		if r.description != nil {
+			return Description{Data: r.description, Location: fetched.url.URL(), Trail: trail}, nil
+		}
+		more, c := next(target, r)
+		if choice == nil {
+			choice = c
+		}
+		queue = append(more, queue...)
+	}
+	if choice != nil {
+		return Description{}, choice
+	}
+	return Description{}, &NotFoundError{Target: target, Trail: trail}
 }
