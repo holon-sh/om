@@ -1,6 +1,7 @@
 package discover_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/holon-sh/om/discover"
 )
@@ -35,6 +37,9 @@ func page(link ...string) reply {
 func catalog(body string) reply {
 	return reply{status: 200, header: http.Header{"Content-Type": {profile}}, body: body}
 }
+
+// insecure redirects to plain HTTP, which fetch refuses.
+var insecure = reply{status: 302, header: http.Header{"Location": {"http://127.0.0.1/"}}}
 
 func description() reply {
 	return reply{status: 200, header: http.Header{"Content-Type": {"application/yaml"}}, body: spec}
@@ -92,7 +97,11 @@ func find(t *testing.T, path string, routes map[string]reply) (discover.Descript
 	var rendered []string
 	for _, step := range trail {
 		requested := strings.TrimPrefix(step.URL.String(), server.URL)
-		rendered = append(rendered, requested+" "+strconv.Itoa(step.Status)+" "+string(step.Via))
+		outcome := strconv.Itoa(step.Status)
+		if step.Err != nil {
+			outcome = "failed"
+		}
+		rendered = append(rendered, requested+" "+outcome+" "+string(step.Via))
 		want := ""
 		if step.Via == discover.APICatalog || step.Via == discover.WellKnown {
 			want = linksetAcc
@@ -130,6 +139,12 @@ func TestFind(t *testing.T) {
 		{name: "First service-desc is HTML", path: "/v1",
 			routes: map[string]reply{"/v1": page("</docs>; rel=service-desc", "</openapi.yaml>; rel=service-desc"), "/docs": page(), "/openapi.yaml": description()},
 			trail:  []string{"/v1 200 given", "/docs 200 service-desc", "/openapi.yaml 200 service-desc"}, found: true},
+		{name: "Unreachable service-desc is passed over", path: "/v1",
+			routes: map[string]reply{"/v1": page("<https://127.0.0.1:1/openapi.yaml>; rel=service-desc", "</openapi.yaml>; rel=service-desc"), "/openapi.yaml": description()},
+			trail:  []string{"/v1 200 given", "https://127.0.0.1:1/openapi.yaml failed service-desc", "/openapi.yaml 200 service-desc"}, found: true},
+		{name: "Failed target leads to the well-known catalog", path: "/v1",
+			routes: map[string]reply{"/v1": insecure, "/.well-known/api-catalog": catalog(`{"linkset": [{"anchor": "{base}/v1", "service-desc": [{"href": "/openapi.yaml"}]}]}`), "/openapi.yaml": description()},
+			trail:  []string{"/v1 failed given", "/.well-known/api-catalog 200 well-known", "/openapi.yaml 200 service-desc"}, found: true},
 		{name: "Anchored link ignored", path: "/v1",
 			routes: map[string]reply{"/v1": page(`</openapi.yaml>; anchor="/other"; rel=service-desc`), "/openapi.yaml": description()},
 			trail:  []string{"/v1 200 given", "/.well-known/api-catalog 404 well-known"}},
@@ -229,18 +244,24 @@ func TestFindLocationAfterRedirect(t *testing.T) {
 }
 
 func TestFindChoice(t *testing.T) {
-	_, _, base, err := find(t, "/", map[string]reply{
-		"/.well-known/api-catalog": catalog(`{"linkset": [
-			{"anchor": "{base}/apis/orders", "service-desc": [{"href": "/orders.yaml"}]},
-			{"anchor": "{base}/apis/billing", "service-desc": [{"href": "/billing.yaml"}]}]}`),
-	})
-	var choice *discover.ChoiceError
-	if !errors.As(err, &choice) {
-		t.Fatalf("Find error = %v, want *ChoiceError", err)
-	}
-	want := base + "/ publishes 2 APIs; pass one of:\n  " + base + "/apis/billing\n  " + base + "/apis/orders"
-	if choice.Error() != want {
-		t.Errorf("Error() = %q, want %q", choice.Error(), want)
+	two := `{"linkset": [
+		{"anchor": "{base}/apis/orders", "service-desc": [{"href": "/orders.yaml"}]},
+		{"anchor": "{base}/apis/billing", "service-desc": [{"href": "/billing.yaml"}]}]}`
+	one := `{"linkset": [{"anchor": "{base}/apis/orders", "service-desc": [{"href": "/orders.yaml"}]}]}`
+	for _, test := range []struct {
+		path, catalog, want string
+	}{
+		{"/", two, "{base}/ publishes 2 APIs; pass one of:\n  {base}/apis/billing\n  {base}/apis/orders"},
+		{"/v1", one, "{base}/v1 is not the API its catalog lists; pass it instead:\n  {base}/apis/orders"},
+	} {
+		_, _, base, err := find(t, test.path, map[string]reply{"/.well-known/api-catalog": catalog(test.catalog)})
+		var choice *discover.ChoiceError
+		if !errors.As(err, &choice) {
+			t.Fatalf("Find(%s) error = %v, want *ChoiceError", test.path, err)
+		}
+		if want := strings.ReplaceAll(test.want, "{base}", base); choice.Error() != want {
+			t.Errorf("Error() = %q, want %q", choice.Error(), want)
+		}
 	}
 }
 
@@ -258,6 +279,36 @@ func TestFindChoiceYieldsToALaterMatch(t *testing.T) {
 	}
 }
 
+func TestFindWellKnownFailure(t *testing.T) {
+	_, trail, base, err := find(t, "/", map[string]reply{"/": page(), "/.well-known/api-catalog": insecure})
+	var notFound *discover.NotFoundError
+	if !errors.As(err, &notFound) || !slices.Equal(trail, []string{"/ 200 given", "/.well-known/api-catalog failed well-known"}) {
+		t.Fatalf("Find = %q, %v", trail, err)
+	}
+	want := "\n  " + base + "/.well-known/api-catalog (Get \"http://127.0.0.1/\": invalid document redirect, well-known)"
+	if !strings.HasSuffix(err.Error(), want) {
+		t.Errorf("Error() = %q, want suffix %q", err.Error(), want)
+	}
+}
+
+func TestFindCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	target, err := discover.ParseTarget(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, err = discover.Find(ctx, server.Client().Transport, target)
+	if !errors.Is(err, context.Canceled) || time.Since(start) > 5*time.Second {
+		t.Errorf("Find = %v after %s, want context.Canceled at once", err, time.Since(start))
+	}
+}
+
 func TestNotFoundErrorMessage(t *testing.T) {
 	target, err := discover.ParseTarget("https://example.org")
 	if err != nil {
@@ -267,10 +318,12 @@ func TestNotFoundErrorMessage(t *testing.T) {
 	notFound := &discover.NotFoundError{Target: target, Trail: []discover.Step{
 		{URL: target, Via: discover.Given, Status: 200},
 		{URL: wellKnown, Via: discover.WellKnown, Status: 404},
+		{URL: wellKnown, Via: discover.APICatalog, Err: errors.New("connection refused")},
 	}}
 	const want = "no OpenAPI description found for https://example.org; tried:\n" +
 		"  https://example.org (HTTP 200, given)\n" +
-		"  https://example.org/.well-known/api-catalog (HTTP 404, well-known)"
+		"  https://example.org/.well-known/api-catalog (HTTP 404, well-known)\n" +
+		"  https://example.org/.well-known/api-catalog (connection refused, api-catalog)"
 	if notFound.Error() != want {
 		t.Errorf("Error() = %q", notFound.Error())
 	}

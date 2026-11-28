@@ -132,7 +132,7 @@ func TestNext(t *testing.T) {
 			}
 			var rendered []string
 			for _, step := range got {
-				rendered = append(rendered, string(step.Via)+" "+step.URL.String())
+				rendered = append(rendered, string(step.via)+" "+step.url.String())
 			}
 			if !slices.Equal(rendered, test.want) {
 				t.Fatalf("next = %q, want %q", rendered, test.want)

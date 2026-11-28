@@ -110,38 +110,50 @@ func (e *NotFoundError) Error() string {
 	var message strings.Builder
 	fmt.Fprintf(&message, "no OpenAPI description found for %s; tried:", e.Target)
 	for _, step := range e.Trail {
-		fmt.Fprintf(&message, "\n  %s (HTTP %d, %s)", step.URL, step.Status, step.Via)
+		outcome := fmt.Sprintf("HTTP %d", step.Status)
+		if step.Err != nil {
+			outcome = step.Err.Error()
+		}
+		fmt.Fprintf(&message, "\n  %s (%s, %s)", step.URL, outcome, step.Via)
 	}
 	return message.String()
 }
 
-// requests is how many requests one discovery makes at most.
-const requests = 8
+// budget is how many requests one discovery makes at most.
+const budget = 8
 
 // Find requests target and follows what it publishes to a description, depth first, making at most 8 requests and
 // none twice. When nothing is left to follow it asks the target's origin for its API catalog ([RFC 9727 §2]). A
-// catalog that lists several APIs, none of them the target, is a *ChoiceError unless something else leads to a
-// description; otherwise finding none is a *NotFoundError.
+// request that fails is recorded in the trail and discovery goes on, unless ctx is done, which returns ctx.Err(). A
+// catalog that lists APIs, none of them the target, is a *ChoiceError unless something else leads to a description;
+// otherwise finding none is a *NotFoundError.
 //
 // [RFC 9727 §2]: https://www.rfc-editor.org/rfc/rfc9727.html#section-2
 func Find(ctx context.Context, transport http.RoundTripper, target Target) (Description, error) {
-	// Steps a response leads to go on the front of the queue, so the well-known catalog is tried last.
+	// Requests a response leads to go on the front of the queue, so the well-known catalog is tried last.
 	wellKnown := Target{url.URL{Scheme: "https", Host: target.url.Host, Path: "/.well-known/api-catalog"}}
-	queue := []Step{{URL: target, Via: Given}, {URL: wellKnown, Via: WellKnown}}
+	queue := []request{{target, Given}, {wellKnown, WellKnown}}
 	requested := map[string]bool{}
 	var trail []Step
 	var choice error
-	for len(queue) > 0 && len(trail) < requests {
-		step := queue[0]
+	for len(queue) > 0 && len(trail) < budget {
+		req := queue[0]
 		queue = queue[1:]
-		key := step.URL.String()
+		key := req.url.String()
 		if requested[key] {
 			continue
 		}
 		requested[key] = true
-		fetched, err := fetch(ctx, transport, step.URL, step.Via.accept())
+		step := Step{URL: req.url, Via: req.via}
+		fetched, err := fetch(ctx, transport, req.url, req.via.accept())
+		if ctx.Err() != nil {
+			return Description{}, ctx.Err()
+		}
 		if err != nil {
-			return Description{}, fmt.Errorf("%s: %w", step.URL, err)
+			// One unreachable link does not end discovery; the trail records why it led nowhere.
+			step.Err = err
+			trail = append(trail, step)
+			continue
 		}
 		step.Status = fetched.status
 		trail = append(trail, step)
@@ -149,11 +161,11 @@ func Find(ctx context.Context, transport http.RoundTripper, target Target) (Desc
 		if r.description != nil {
 			return Description{Data: r.description, Location: fetched.url.URL(), Trail: trail}, nil
 		}
-		steps, err := next(target, r)
+		more, err := next(target, r)
 		if err != nil && choice == nil {
 			choice = err
 		}
-		queue = append(steps, queue...)
+		queue = append(more, queue...)
 	}
 	if choice != nil {
 		return Description{}, choice
