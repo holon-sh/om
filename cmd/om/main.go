@@ -20,7 +20,7 @@ import (
 
 func main() {
 	if len(os.Args) != 3 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "Usage: om serve <OpenAPI path or HTTPS URL>")
+		fmt.Fprintln(os.Stderr, "Usage: om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>")
 		os.Exit(2)
 	}
 	if err := serve(context.Background(), os.Args[2]); err != nil {
@@ -87,6 +87,9 @@ func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 	found, err := discover.Find(ctx, http.DefaultTransport, target)
 	if err != nil {
 		return nil, nil, err
+	}
+	for _, step := range found.Trail[1:] {
+		fmt.Fprintln(os.Stderr, "Found", step.URL, "by", step.Via)
 	}
 	return found.Data, found.Location, nil
 }
