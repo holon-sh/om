@@ -84,9 +84,9 @@ func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, location, err := discover.Get(ctx, http.DefaultTransport, target)
+	found, err := discover.Find(ctx, http.DefaultTransport, target)
 	if err != nil {
 		return nil, nil, err
 	}
-	return data, location.URL(), nil
+	return found.Data, found.Location, nil
 }

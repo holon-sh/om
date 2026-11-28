@@ -2,10 +2,6 @@ package discover_test
 
 import (
 	"bytes"
-	"io"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/holon-sh/om/discover"
@@ -40,53 +36,6 @@ func TestTargetURLIsCopy(t *testing.T) {
 	target.URL().Scheme = "http"
 	if got := target.URL().Scheme; got != "https" {
 		t.Errorf("scheme after mutating a copy = %q", got)
-	}
-}
-
-func TestGet(t *testing.T) {
-	accepts := make(chan []string, 1)
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/moved":
-			http.Redirect(w, r, "/openapi.yaml", http.StatusFound)
-		case "/insecure":
-			http.Redirect(w, r, "http://api.example.test/openapi.yaml", http.StatusFound)
-		case "/openapi.yaml":
-			accepts <- r.Header.Values("Accept")
-			io.WriteString(w, "openapi: 3.1.0")
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	for _, test := range []struct {
-		path, location, err string
-	}{
-		{path: "/openapi.yaml", location: "/openapi.yaml"},
-		{path: "/moved", location: "/openapi.yaml"},
-		{path: "/insecure", err: "invalid document redirect"},
-		{path: "/missing", err: "document request returned HTTP 404"},
-	} {
-		target, err := discover.ParseTarget(server.URL + test.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		data, location, err := discover.Get(t.Context(), server.Client().Transport, target)
-		if test.err != "" {
-			if err == nil || !strings.Contains(err.Error(), test.err) {
-				t.Errorf("Get(%s) error = %v, want %q", test.path, err, test.err)
-			}
-			continue
-		}
-		if err != nil {
-			t.Fatalf("Get(%s): %v", test.path, err)
-		}
-		if string(data) != "openapi: 3.1.0" || location.String() != server.URL+test.location {
-			t.Errorf("Get(%s) = %q from %s", test.path, data, location)
-		}
-		if accept := <-accepts; accept != nil {
-			t.Errorf("Get(%s) sent Accept %q", test.path, accept)
-		}
 	}
 }
 
