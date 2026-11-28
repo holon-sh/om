@@ -26,10 +26,7 @@ func ParseTarget(raw string) (Target, error) {
 }
 
 // URL returns a copy of the target's URL.
-func (t Target) URL() *url.URL {
-	u := t.url
-	return &u
-}
+func (t Target) URL() *url.URL { return &t.url }
 
 func (t Target) String() string { return t.url.String() }
 
@@ -60,10 +57,7 @@ type response struct {
 // a URL that is itself a valid Target. accept, when non-empty, is sent as the Accept header. A
 // status other than 200 is not an error, and its body is not read.
 func fetch(ctx context.Context, transport http.RoundTripper, target Target, accept string) (response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
-	if err != nil {
-		return response{}, err
-	}
+	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{}}).WithContext(ctx)
 	if accept != "" {
 		req.Header.Set("Accept", accept)
 	}
@@ -85,11 +79,9 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, acce
 	// CheckRedirect has held every redirect to the Target rule.
 	fetched := response{url: Target{*resp.Request.URL}, status: resp.StatusCode, header: resp.Header}
 	if fetched.status == http.StatusOK {
-		if fetched.body, err = Read(resp.Body); err != nil {
-			return response{}, err
-		}
+		fetched.body, err = Read(resp.Body)
 	}
-	return fetched, nil
+	return fetched, err
 }
 
 // Description is an OpenAPI description, where it was read from, and the requests that led to it. Data and

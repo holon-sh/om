@@ -2,12 +2,9 @@ package discover
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -47,12 +44,12 @@ type link struct {
 	target  *url.URL
 }
 
-// linkHeader parses the Link fields of header per [RFC 8288 §3]. Each link's context is base, and a relative target
-// resolves against it ([RFC 8288 §3.1]). Only the first rel parameter counts ([RFC 8288 §3.3]). A link-value with an
-// anchor parameter is dropped, since [RFC 8288 §5] says such links are not to be trusted unchecked. A header is
-// advisory, so a malformed link-value is skipped rather than failing the others.
+// linkHeader parses the Link fields of header with the permissive algorithm of [RFC 8288 Appendix B]. Each link's
+// context is base, and a relative target resolves against it ([RFC 8288 §3.1]). Only the first parameter of a name
+// counts ([RFC 8288 §3.3]). A link-value with an anchor parameter is dropped, since [RFC 8288 §5] says such links are
+// not to be trusted unchecked. A header is advisory, so a link-value without a usable target is skipped.
 //
-// [RFC 8288 §3]: https://www.rfc-editor.org/rfc/rfc8288.html#section-3
+// [RFC 8288 Appendix B]: https://www.rfc-editor.org/rfc/rfc8288.html#appendix-B
 // [RFC 8288 §3.1]: https://www.rfc-editor.org/rfc/rfc8288.html#section-3.1
 // [RFC 8288 §3.3]: https://www.rfc-editor.org/rfc/rfc8288.html#section-3.3
 // [RFC 8288 §5]: https://www.rfc-editor.org/rfc/rfc8288.html#section-5
@@ -69,34 +66,25 @@ func linkHeader(base *url.URL, header http.Header) []link {
 // linkValue parses link-value = "<" URI-Reference ">" *( OWS ";" OWS link-param ).
 func linkValue(base *url.URL, value string) []link {
 	params := split(value, ';')
-	reference, ok := strings.CutPrefix(trim(params[0]), "<")
+	reference, open := strings.CutPrefix(strings.TrimSpace(params[0]), "<")
 	reference, closed := strings.CutSuffix(reference, ">")
-	target, err := url.Parse(reference)
-	if !ok || !closed || err != nil {
+	target, err := base.Parse(reference)
+	if !open || !closed || err != nil {
 		return nil
 	}
-	target = base.ResolveReference(target)
-	var first *string
+	first := map[string]string{}
 	for _, param := range params[1:] {
-		name, raw, _ := strings.Cut(param, "=")
-		switch strings.ToLower(trim(name)) {
-		case "anchor":
-			return nil
-		case "rel":
-			if first == nil {
-				first = &raw
-			}
+		name, value, _ := strings.Cut(param, "=")
+		name = strings.ToLower(strings.TrimSpace(name))
+		if _, seen := first[name]; !seen {
+			first[name] = unquote(strings.TrimSpace(value))
 		}
 	}
-	if first == nil {
-		return nil
-	}
-	rels, ok := unquote(trim(*first))
-	if !ok {
+	if _, anchored := first["anchor"]; anchored {
 		return nil
 	}
 	var links []link
-	for _, name := range strings.Fields(rels) {
+	for _, name := range strings.Fields(first["rel"]) {
 		if rel, ok := known(name); ok {
 			links = append(links, link{base, rel, target})
 		}
@@ -127,39 +115,29 @@ func split(s string, sep byte) []string {
 	return append(parts, s[start:])
 }
 
-func trim(s string) string { return strings.Trim(s, " \t") }
-
-var token = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-
-// unquote is the value of a parameter, a token or a quoted-string with quoted-pairs ([RFC 9110 §5.6]).
+// unquote is a parameter value with any quoted-string decoded as [RFC 8288 Appendix B.4] does.
 //
-// [RFC 9110 §5.6]: https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6
-func unquote(s string) (string, bool) {
-	if token.MatchString(s) {
-		return s, true
-	}
-	inner, open := strings.CutPrefix(s, `"`)
-	inner, closed := strings.CutSuffix(inner, `"`)
-	if !open || !closed {
-		return "", false
+// [RFC 8288 Appendix B.4]: https://www.rfc-editor.org/rfc/rfc8288.html#appendix-B.4
+func unquote(s string) string {
+	rest, quoted := strings.CutPrefix(s, `"`)
+	if !quoted {
+		return s
 	}
 	var value strings.Builder
-	for i := 0; i < len(inner); i++ {
-		switch c := inner[i]; {
-		case c == '"' || c == '\\' && i == len(inner)-1:
-			return "", false
-		case c == '\\':
+	for i := 0; i < len(rest) && rest[i] != '"'; i++ {
+		if rest[i] == '\\' && i+1 < len(rest) {
 			i++
 		}
-		value.WriteByte(inner[i])
+		value.WriteByte(rest[i])
 	}
-	return value.String(), true
+	return value.String()
 }
 
-// linkset parses an application/linkset+json body per [RFC 9264 §4.2]. A missing anchor is base, and relative anchors
-// and hrefs resolve against base. Members beside "linkset" are ignored as extensions ([RFC 9264 §4.2.5]). Go's JSON
-// objects are unordered, so the relations of one context come in name order; contexts and the targets of one
-// relation keep document order. A known relation whose target has no usable href makes the catalog malformed.
+// linkset parses an application/linkset+json body per [RFC 9264 §4.2]; a document without a "linkset" array has no
+// links. A missing anchor is base, and relative anchors and hrefs resolve against base. Members beside "linkset" are
+// ignored as extensions ([RFC 9264 §4.2.5]). Go's JSON objects are unordered, so the relations of one context come in
+// name order; contexts and the targets of one relation keep document order. A catalog is fetched to be followed, so
+// any malformed link om follows is an error.
 //
 // [RFC 9264 §4.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2
 // [RFC 9264 §4.2.5]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2.5
@@ -168,16 +146,16 @@ func linkset(base *url.URL, body []byte) ([]link, error) {
 		Linkset []map[string]json.RawMessage `json:"linkset"`
 	}
 	if err := json.Unmarshal(body, &document); err != nil {
-		return nil, fmt.Errorf("linkset: %w", err)
-	}
-	if document.Linkset == nil {
-		return nil, errors.New(`linkset: no "linkset" array`)
+		return nil, err
 	}
 	var links []link
 	for _, members := range document.Linkset {
-		context, err := anchor(base, members["anchor"])
-		if err != nil {
-			return nil, fmt.Errorf("linkset: anchor: %w", err)
+		context := base
+		if anchor, ok := members["anchor"]; ok {
+			var err error
+			if context, err = reference(base, anchor); err != nil {
+				return nil, err
+			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(members)) {
 			rel, ok := known(name)
@@ -185,40 +163,28 @@ func linkset(base *url.URL, body []byte) ([]link, error) {
 				continue
 			}
 			var targets []struct {
-				Href *string `json:"href"`
+				Href json.RawMessage `json:"href"`
 			}
 			if err := json.Unmarshal(members[name], &targets); err != nil {
-				return nil, fmt.Errorf("linkset: %s: %w", name, err)
+				return nil, err
 			}
 			for _, target := range targets {
-				if target.Href == nil {
-					return nil, fmt.Errorf("linkset: %s target has no href", name)
-				}
-				href, err := url.Parse(*target.Href)
+				href, err := reference(base, target.Href)
 				if err != nil {
-					return nil, fmt.Errorf("linkset: %s: %w", name, err)
+					return nil, err
 				}
-				links = append(links, link{context, rel, base.ResolveReference(href)})
+				links = append(links, link{context, rel, href})
 			}
 		}
 	}
 	return links, nil
 }
 
-// anchor is the context of a link context object ([RFC 9264 §4.2.2]).
-//
-// [RFC 9264 §4.2.2]: https://www.rfc-editor.org/rfc/rfc9264.html#section-4.2.2
-func anchor(base *url.URL, raw json.RawMessage) (*url.URL, error) {
-	if raw == nil {
-		return base, nil
-	}
+// reference resolves the URI reference in the JSON string raw against base; a missing raw is an error.
+func reference(base *url.URL, raw json.RawMessage) (*url.URL, error) {
 	var reference string
 	if err := json.Unmarshal(raw, &reference); err != nil {
 		return nil, err
 	}
-	context, err := url.Parse(reference)
-	if err != nil {
-		return nil, err
-	}
-	return base.ResolveReference(context), nil
+	return base.Parse(reference)
 }
