@@ -25,10 +25,7 @@ func ParseTarget(raw string) (Target, error) {
 }
 
 // URL returns a copy of the target's URL.
-func (t Target) URL() *url.URL {
-	u := t.url
-	return &u
-}
+func (t Target) URL() *url.URL { return &t.url }
 
 func (t Target) String() string { return t.url.String() }
 
