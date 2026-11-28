@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 )
 
@@ -13,11 +14,15 @@ var (
 	here = base.String()
 )
 
-// render shows links as "context rel target" so a test can compare them in order.
+// render shows links as "context target" and any quoted title, so a test can compare them in order.
 func render(links []link) []string {
 	var rendered []string
 	for _, l := range links {
-		rendered = append(rendered, l.context.String()+" "+string(l.rel)+" "+l.target.String())
+		r := l.context.String() + " " + l.target.String()
+		if l.title != "" {
+			r += " " + strconv.Quote(l.title)
+		}
+		rendered = append(rendered, r)
 	}
 	return rendered
 }
@@ -30,16 +35,15 @@ func TestLinkHeader(t *testing.T) {
 	}{
 		{"Kept", []string{
 			`<https://a.test/x,y;z>; title="\", b; c"; REL="item Service-Desc stylesheet", <openapi.yaml>; rel=api-catalog`,
-			`<https://b.test/spec>; rel="service\-desc"; rel=item`,
+			`<https://b.test/spec>; rel="service\-desc"; title=One; rel=other; TITLE=Two`,
 		}, []string{
-			here + " item https://a.test/x,y;z",
-			here + " service-desc https://a.test/x,y;z",
-			here + " api-catalog https://api.example.test/v1/openapi.yaml",
-			here + " service-desc https://b.test/spec",
+			here + ` https://a.test/x,y;z "\", b; c"`,
+			here + " https://api.example.test/v1/openapi.yaml",
+			here + ` https://b.test/spec "One"`,
 		}},
 		{"Dropped", []string{
-			`https://a.test/no-brackets; rel=item, <https://a.test/%zz>; rel=item, <https://a.test/x>; anchor="https://evil.test/"; rel=item, <https://a.test/ok>; rel=item`,
-		}, []string{here + " item https://a.test/ok"}},
+			`https://a.test/no-brackets; rel=item, <https://a.test/%zz>; rel=item, <https://a.test/x>; anchor="https://evil.test/"; rel=item, <https://a.test/ok>; rel=item, <https://a.test/doc>; rel=service-doc`,
+		}, []string{here + " https://a.test/ok"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got := render(linkHeader(base, http.Header{"Link": test.fields})); !slices.Equal(got, test.want) {
@@ -55,10 +59,10 @@ func TestLinkset(t *testing.T) {
 		want       []string
 	}{
 		{"Relative, absent and case-insensitive", `{"linkset": [
-			{"Service-Desc": [{"href": "foo.yaml", "type": "application/yaml"}], "https://rel.test/x": 3},
+			{"Service-Desc": [{"href": "foo.yaml", "type": "application/yaml", "title": "Foo"}], "https://rel.test/x": 3},
 			{"anchor": "../apis/foo", "api-catalog": [{"href": ""}]}], "x-extra": true}`, []string{
-			here + " service-desc https://api.example.test/v1/foo.yaml",
-			"https://api.example.test/apis/foo api-catalog " + here,
+			here + ` https://api.example.test/v1/foo.yaml "Foo"`,
+			"https://api.example.test/apis/foo " + here,
 		}},
 		{"No links", `{"links": []}`, nil},
 	} {
@@ -80,6 +84,7 @@ func TestLinksetMalformed(t *testing.T) {
 		{"Missing href", `{"linkset": [{"item": [{"type": "text/html"}]}]}`},
 		{"Href not a string", `{"linkset": [{"item": [{"href": 1}]}]}`},
 		{"Unparseable href", `{"linkset": [{"item": [{"href": "https://a.test/%zz"}]}]}`},
+		{"Title not a string", `{"linkset": [{"item": [{"href": "/x", "title": 1}]}]}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if links, err := linkset(base, []byte(test.body)); err == nil {
@@ -99,14 +104,14 @@ func TestLinksetRFC9727(t *testing.T) {
 		want []string
 	}{
 		{"rfc9727-a1.json", []string{
-			"https://developer.example.com/apis/foo_api service-desc https://developer.example.com/apis/foo_api/spec",
-			"https://developer.example.com/apis/bar_api service-desc https://developer.example.com/apis/bar_api/spec",
-			"https://apis.example.net/apis/cantona_api service-desc https://apis.example.net/apis/cantona_api/spec",
+			"https://developer.example.com/apis/foo_api https://developer.example.com/apis/foo_api/spec",
+			"https://developer.example.com/apis/bar_api https://developer.example.com/apis/bar_api/spec",
+			"https://apis.example.net/apis/cantona_api https://apis.example.net/apis/cantona_api/spec",
 		}},
 		{"rfc9727-a2.json", []string{
-			catalog + " item https://developer.example.com/apis/foo_api",
-			catalog + " item https://developer.example.com/apis/bar_api",
-			catalog + " item https://developer.example.com/apis/cantona_api",
+			catalog + " https://developer.example.com/apis/foo_api",
+			catalog + " https://developer.example.com/apis/bar_api",
+			catalog + " https://developer.example.com/apis/cantona_api",
 		}},
 	} {
 		t.Run(test.file, func(t *testing.T) {
