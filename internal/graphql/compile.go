@@ -14,7 +14,7 @@ import (
 )
 
 // This file is om's seam over github.com/vektah/gqlparser/v2, at v2.5.64 or later: the first release that reads
-// descriptions on operations, fragments and variable definitions (September 2025), which TestDescribedOperation keeps.
+// descriptions on operations, fragments and variable definitions (September 2025), which TestOperations keeps.
 // gqlparser parses schemas and executable documents, validates documents with the specification's rules, and prints
 // them. What it lacks, om carries here: one operation's own document, and the guards against what its printer drops.
 
@@ -28,9 +28,11 @@ func loadSchema(sdl []byte) (*ast.Schema, error) {
 }
 
 // validSchema is the schema document declares, with the specification's built-in scalars and directives (including
-// @oneOf and @specifiedBy) and the introspection types. A definition document repeats from gqlparser's prelude, with
-// the same name and kind, is dropped: SDL printed from an introspection result often declares the built-in scalars,
-// and an introspection result lists every built-in type, but gqlparser refuses a type declared twice.
+// @oneOf and @specifiedBy) and the introspection types. What document repeats from gqlparser's prelude is dropped: a
+// type of the same name and kind, and a directive of the same name. SDL printed from an introspection result often
+// declares the built-in scalars, and an introspection result lists every built-in type, but gqlparser refuses a type
+// declared twice; and it keeps the last declaration of a directive, so an older server's @deprecated, without the
+// locations deprecated arguments and input fields need, would replace the specification's.
 //
 // The schema is validated as the specification's type system rules say, except those gqlparser does not check: a
 // @oneOf input object's fields may be non-null or have defaults. The API is the authority on its own schema, and om's
@@ -40,6 +42,9 @@ func validSchema(document *ast.SchemaDocument) (*ast.Schema, error) {
 	document.Definitions = slices.DeleteFunc(document.Definitions, func(definition *ast.Definition) bool {
 		builtIn := prelude.Definitions.ForName(definition.Name)
 		return builtIn != nil && builtIn.Kind == definition.Kind
+	})
+	document.Directives = slices.DeleteFunc(document.Directives, func(directive *ast.DirectiveDefinition) bool {
+		return prelude.Directives.ForName(directive.Name) != nil
 	})
 	prelude.Merge(document)
 	return validator.ValidateSchemaDocument(prelude)
@@ -57,8 +62,6 @@ type operation struct {
 	// The specification lets a client remove them, an API on an older edition would reject them, and printing makes
 	// the stored model deterministic. https://spec.graphql.org/September2025/#sec-Descriptions
 	document string
-	// description is the tool's description.
-	description string
 }
 
 // operations reads the trusted documents, files by name, and returns the operations that can be tools, in file name
@@ -96,11 +99,7 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 	var kept []operation
 	var omitted []core.Omission
 	for _, definition := range candidates {
-		file := definition.Position.Src.Name
-		where := string(definition.Operation) + " " + definition.Name
-		if definition.Name == "" {
-			where = file + ": anonymous " + string(definition.Operation)
-		}
+		where := label(definition)
 		spread, incremental := reach(definition.SelectionSet, fragments)
 		var reason string
 		switch {
@@ -120,7 +119,7 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 		// Validation writes what it resolves into the nodes it walks, and a fragment's values point at the variable
 		// definitions of the operation last validated. So each operation is validated as a parse of its own printed
 		// document, which no other operation shares, and which is the text om sends, save its descriptions.
-		own, err := parser.ParseQuery(&ast.Source{Name: file, Input: format(&ast.QueryDocument{
+		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: format(&ast.QueryDocument{
 			Operations: ast.OperationList{definition}, Fragments: spread,
 		})})
 		if err != nil {
@@ -134,13 +133,17 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			omitted = append(omitted, core.Omission{Operation: where, Reason: strings.Join(reasons, " ")})
 			continue
 		}
-		kept = append(kept, operation{
-			definition:  own.Operations[0],
-			document:    format(own, formatter.WithoutDescription()),
-			description: describe(own.Operations[0]),
-		})
+		kept = append(kept, operation{definition: own.Operations[0], document: format(own, formatter.WithoutDescription())})
 	}
 	return kept, omitted, nil
+}
+
+// label names definition in an omission or a compile error: "query Viewer", or "viewer.graphql: anonymous query".
+func label(definition *ast.OperationDefinition) string {
+	if definition.Name == "" {
+		return definition.Position.Src.Name + ": anonymous " + string(definition.Operation)
+	}
+	return string(definition.Operation) + " " + definition.Name
 }
 
 // reach is the fragments set spreads, directly or through other fragments, sorted by name, and the first of @defer
