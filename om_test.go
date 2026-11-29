@@ -287,8 +287,11 @@ func TestGraphQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	<-exchanges
-	<-exchanges
+	for range 2 {
+		if sent := <-exchanges; sent.request.Header.Get("Authorization") != "Bearer test-token" {
+			t.Fatalf("introspection sent no credential: %v", sent.request.Header)
+		}
+	}
 	long := strings.Repeat("A", 129)
 	compiled, err := om.Compile(t.Context(), om.GraphQL{
 		Endpoint: endpoint,
