@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -19,23 +20,93 @@ import (
 	"github.com/holon-sh/om/discover"
 )
 
+const usage = `Usage:
+  om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
+  om serve [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...`
+
 func main() {
-	if len(os.Args) != 3 || os.Args[1] != "serve" {
-		fmt.Fprintln(os.Stderr, "Usage: om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>")
+	flags := flag.NewFlagSet("serve", flag.ExitOnError)
+	flags.Usage = func() {
+		fmt.Fprintln(os.Stderr, usage)
+		flags.PrintDefaults()
+	}
+	// An empty -schema or -header is refused as it is parsed, so it cannot pass for an unset one: a script whose variable
+	// is empty would otherwise introspect, or send no credential, without a word.
+	var schema, header string
+	set := func(value *string) func(string) error {
+		return func(given string) error {
+			if given == "" {
+				return errors.New("is empty")
+			}
+			*value = given
+			return nil
+		}
+	}
+	flags.Func("schema", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset", set(&schema))
+	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL API as a bearer token")
+	flags.Func("header", "send OM_<NAME> to the GraphQL API in this header", set(&header))
+	if len(os.Args) < 2 || os.Args[1] != "serve" {
+		flags.Usage()
 		os.Exit(2)
 	}
-	if err := serve(context.Background(), os.Args[2]); err != nil {
+	flags.Parse(os.Args[2:])
+	ctx := context.Background()
+	source, err := sourceOf(ctx, flags.Args(), schema, *bearer, header)
+	if errors.Is(err, errUsage) {
+		flags.Usage()
+		os.Exit(2)
+	}
+	if err == nil {
+		err = serve(ctx, source)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "om:", err)
 		os.Exit(1)
 	}
 }
 
-func serve(ctx context.Context, source string) error {
-	data, location, err := load(ctx, source)
-	if err != nil {
-		return err
+func lookup(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }
+
+var errUsage = errors.New("usage")
+
+// sourceOf is the one source the arguments name: an OpenAPI description when there is one argument and no GraphQL
+// flag, and otherwise a GraphQL endpoint followed by its operations files. The GraphQL schema is the -schema file, or
+// the endpoint's answer to introspection, asked with the credential the tools will send.
+func sourceOf(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Source, error) {
+	var credential om.Credential
+	switch {
+	case bearer && header != "":
+		return nil, errUsage
+	case bearer:
+		credential = om.BearerToken{}
+	case header != "":
+		credential = om.APIKeyHeader{Name: header}
 	}
-	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: location})
+	switch {
+	case len(args) == 1 && schema == "" && credential == nil:
+		return load(ctx, args[0])
+	case len(args) < 2:
+		return nil, errUsage
+	}
+	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}, Credential: credential}
+	for _, path := range args[1:] {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		source.Operations[path] = data
+	}
+	var err error
+	if schema != "" {
+		source.Schema, err = os.ReadFile(schema)
+	} else {
+		source.Schema, err = om.Introspect(ctx, source.Endpoint, source.Credential, lookup, http.DefaultTransport)
+	}
+	return source, err
+}
+
+func serve(ctx context.Context, source om.Source) error {
+	compiled, err := om.Compile(ctx, source)
 	if err != nil {
 		return err
 	}
@@ -48,7 +119,7 @@ func serve(ctx context.Context, source string) error {
 			fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
 		}
 	}
-	handler, err := document.Handler(func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }, http.DefaultTransport)
+	handler, err := document.Handler(lookup, http.DefaultTransport)
 	if err != nil {
 		return err
 	}
@@ -70,29 +141,29 @@ func serve(ctx context.Context, source string) error {
 	return http.Serve(listener, mux)
 }
 
-func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
+func load(ctx context.Context, source string) (om.OpenAPI, error) {
 	if !strings.Contains(source, "://") {
 		file, err := os.Open(source)
 		if err != nil {
-			return nil, nil, err
+			return om.OpenAPI{}, err
 		}
 		defer file.Close()
 		data, err := discover.Read(file)
-		return data, nil, err
+		return om.OpenAPI{Data: data}, err
 	}
 	target, err := discover.ParseTarget(source)
 	if err != nil {
-		return nil, nil, err
+		return om.OpenAPI{}, err
 	}
 	chosen, err := choose(target, discover.Offers(ctx, http.DefaultTransport, target))
 	if err != nil {
-		return nil, nil, err
+		return om.OpenAPI{}, err
 	}
 	if chosen.String() != target.String() {
 		fmt.Fprintln(os.Stderr, "Found", chosen)
 	}
 	data, at, err := discover.Get(ctx, http.DefaultTransport, chosen)
-	return data, at.URL(), err
+	return om.OpenAPI{Data: data, Location: at.URL()}, err
 }
 
 // choose is the description to serve for target among the offers it publishes: the first whose API is target, else

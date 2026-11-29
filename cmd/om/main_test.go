@@ -1,9 +1,14 @@
 package main
 
 import (
+	"errors"
 	"net/url"
+	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 
+	"github.com/holon-sh/om"
 	"github.com/holon-sh/om/discover"
 )
 
@@ -47,5 +52,36 @@ func TestChoose(t *testing.T) {
 				t.Errorf("choose = %s, %v; want %s, %q", got, err, test.want, test.err)
 			}
 		})
+	}
+}
+
+func TestSourceOf(t *testing.T) {
+	directory := t.TempDir()
+	schema, operations := filepath.Join(directory, "schema.graphql"), filepath.Join(directory, "viewer.graphql")
+	for path, text := range map[string]string{schema: "type Query { viewer: String }", operations: "query Viewer { viewer }"} {
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, arguments := range map[string]struct {
+		args   []string
+		bearer bool
+		header string
+	}{
+		"a GraphQL flag without operations": {args: []string{"https://api.test/graphql"}, bearer: true},
+		"both credentials":                  {args: []string{"https://api.test/graphql", operations}, bearer: true, header: "X-Api-Key"},
+	} {
+		if _, err := sourceOf(t.Context(), arguments.args, "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	source, err := sourceOf(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key")
+	if want := (om.GraphQL{
+		Endpoint:   "https://api.test/graphql",
+		Schema:     []byte("type Query { viewer: String }"),
+		Operations: map[string][]byte{operations: []byte("query Viewer { viewer }")},
+		Credential: om.APIKeyHeader{Name: "X-Api-Key"},
+	}); err != nil || !reflect.DeepEqual(source, want) {
+		t.Fatalf("a GraphQL source with a schema file: %+v, %v", source, err)
 	}
 }

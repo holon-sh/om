@@ -132,12 +132,13 @@ func responseText(response *http.Response, limit int) (string, error) {
 		return "", err
 	case len(data) > limit:
 		return "", Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", limit>>20))
-	case !utf8.Valid(data) && response.Header.Get("Content-Type") != "":
+	case utf8.Valid(data):
+		return string(data), nil
+	case response.Header.Get("Content-Type") != "":
 		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", response.Header.Get("Content-Type")))
-	case !utf8.Valid(data):
+	default:
 		return "", Refusal("The upstream response is not UTF-8.")
 	}
-	return string(data), nil
 }
 
 // Encode percent-encodes value for a URL path segment, query or cookie.

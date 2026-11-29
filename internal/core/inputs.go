@@ -185,12 +185,12 @@ func EnvName(name string) string {
 var httpToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 // SendableHeader reports whether om may set a request header named name: an [RFC 9110] token that is not a header the
-// transport owns.
+// transport owns, nor one om sets itself, Accept and Content-Type, which would replace a credential sent in them.
 //
 // [RFC 9110]: https://www.rfc-editor.org/rfc/rfc9110.html#section-5.6.2
 func SendableHeader(name string) bool {
 	return httpToken.MatchString(name) && !slices.Contains([]string{
-		"connection", "content-length", "cookie", "host", "proxy-authorization",
+		"accept", "connection", "content-length", "content-type", "cookie", "host", "proxy-authorization",
 		"te", "trailer", "transfer-encoding", "upgrade",
 	}, strings.ToLower(name))
 }

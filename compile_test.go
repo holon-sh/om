@@ -202,6 +202,21 @@ components:
 			"GET /first",
 		},
 		{
+			"API key in a header om sets itself",
+			`paths:
+  /first:
+    get:
+      security: [{accept-key: []}, {content-type-key: []}]
+  /second:
+    get: {}
+components:
+  securitySchemes:
+    accept-key: {type: apiKey, name: aCcEpT, in: header}
+    content-type-key: {type: apiKey, name: content-TYPE, in: header}
+`,
+			"GET /first",
+		},
+		{
 			"path that does not begin with a slash",
 			`paths:
   '@evil.test/x':
