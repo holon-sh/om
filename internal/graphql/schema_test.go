@@ -37,17 +37,19 @@ input Filter {
   limit: Int = 20
   "All of these filters."
   and: [Filter!]
+  tags: [String] = "new"
+  seed: Filter = {state: OPEN, tags: "seeded"}
 }
 
 "Finds one widget."
-input By @oneOf { id: ID name: String }
+input By @oneOf { id: ID name: String json: JSON }
 
 directive @tag(name: String) on FRAGMENT_DEFINITION
 
 type Query {
   scalars(i: Int, f: Float, s: String, b: Boolean, id: ID): Int
-  list(ids: [ID!], tags: [String]): Int
-  widgets(filter: Filter, direction: Direction): Int
+  list(ids: [ID!], tags: [String], counts: [Int], grid: [[Int]], none: [Int], deep: [[Int]]): Int
+  widgets(filter: Filter, direction: Direction, preset: Filter): Int
   widget(by: By!): Int
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
   described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, "Which widgets." filter: Filter): Int
@@ -75,19 +77,28 @@ func TestVariablesSchema(t *testing.T) {
 		accept: []string{`{}`, `{"i": null, "id": 7}`, `{"b": null, "id": "7"}`},
 		reject: []string{`{"f": null}`, `{"i": 2147483648}`, `{"id": 1.5}`, `{"other": 1}`},
 	}, {
-		name:      "lists",
-		operation: `query Q($ids: [ID!]!, $tags: [String] = []) { list(ids: $ids, tags: $tags) }`,
+		name: "lists",
+		operation: `query Q($ids: [ID!]!, $tags: [String] = [], $one: [Int] = 1, $grid: [[Int]] = [1], $none: [Int] = null, $deep: [[Int]] = 1) {
+			list(ids: $ids, tags: $tags, counts: $one, grid: $grid, none: $none, deep: $deep)
+		}`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["ids"], "properties": {
 			"ids":  {"type": "array", "items": {"type": ["string", "integer"]}},
-			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []}}}`,
+			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []},
+			"one":  {"type": "array", "items": {"type": ["integer", "null"], ` + int32Schema + `}, "default": [1]},
+			"grid": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]},
+			"none": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}, "default": null},
+			"deep": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]}}}`,
 		accept: []string{`{"ids": []}`, `{"ids": ["a", 1], "tags": ["x", null]}`},
 		reject: []string{`{"ids": "a"}`, `{"ids": [null]}`},
 	}, {
-		name:      "enums and input objects are definitions, and input objects may recurse",
-		operation: `query Q($filter: Filter, $direction: Direction = DESC) { widgets(filter: $filter, direction: $direction) }`,
+		name: "enums and input objects are definitions, and input objects may recurse",
+		operation: `query Q($filter: Filter, $direction: Direction = DESC, $preset: Filter = {state: OPEN, tags: "mine"}) {
+			widgets(filter: $filter, direction: $direction, preset: $preset)
+		}`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
 			"filter":    {"anyOf": [{"$ref": "#/$defs/Filter"}, {"type": "null"}]},
-			"direction": {"$ref": "#/$defs/Direction", "default": "DESC"}},
+			"direction": {"$ref": "#/$defs/Direction", "default": "DESC"},
+			"preset":    {"$ref": "#/$defs/Filter", "default": {"state": "OPEN", "tags": ["mine"]}}},
 		"$defs": {
 			"Direction": {"type": "string", "enum": ["ASC", "DESC"], "description": "Which way to sort."},
 			"State":     {"type": "string", "enum": ["OPEN", "CLOSED"]},
@@ -95,7 +106,9 @@ func TestVariablesSchema(t *testing.T) {
 				"name":  {"type": ["string", "null"], "description": "Widgets with this name."},
 				"state": {"$ref": "#/$defs/State", "description": "Widgets in this state."},
 				"limit": {"type": ["integer", "null"], ` + int32Schema + `, "default": 20},
-				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."}}}}}`,
+				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."},
+				"tags":  {"type": ["array", "null"], "items": {"type": ["string", "null"]}, "default": ["new"]},
+				"seed":  {"anyOf": [{"$ref": "#/$defs/Filter"}, {"type": "null"}], "default": {"state": "OPEN", "tags": ["seeded"]}}}}}}`,
 		accept: []string{`{}`, `{"filter": null}`, `{"filter": {"state": "OPEN", "limit": null, "and": [{"state": "CLOSED", "name": null}]}}`},
 		reject: []string{`{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`},
 	}, {
@@ -103,19 +116,19 @@ func TestVariablesSchema(t *testing.T) {
 		operation: `query Q($by: By!) { widget(by: $by) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["by"], "properties": {"by": {"$ref": "#/$defs/By"}},
 		"$defs": {"By": {"type": "object", "description": "Finds one widget.", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
-			"properties": {"id": {"type": ["string", "integer"]}, "name": {"type": "string"}}}}}`,
+			"properties": {"id": {"type": ["string", "integer"]}, "name": {"type": "string"}, "json": {"description": "Arbitrary JSON.", "not": {"type": "null"}}}}}}`,
 		accept: []string{`{"by": {"id": "1"}}`, `{"by": {"name": "x"}}`},
-		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`},
+		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`, `{"by": {"json": null}}`},
 	}, {
-		name:      "custom scalars by their @specifiedBy URL, else anything with their description",
+		name:      "custom scalars by their @specifiedBy URL, else anything with their description, null only where nullable",
 		operation: `query Q($since: DateTime, $on: Day!, $data: JSON, $price: Money!) { custom(since: $since, on: $on, data: $data, price: $price) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["on", "price"], "properties": {
 			"since": {"type": ["string", "null"], "format": "date-time"},
 			"on":    {"type": "string", "format": "date"},
 			"data":  {"description": "Arbitrary JSON."},
-			"price": {}}}`,
+			"price": {"not": {"type": "null"}}}}`,
 		accept: []string{`{"on": "2026-11-28", "price": {"amount": 1}, "data": null}`},
-		reject: []string{`{"on": 20261128, "price": 1}`},
+		reject: []string{`{"on": 20261128, "price": 1}`, `{"on": "2026-11-28", "price": null}`},
 	}, {
 		name: "a variable's description is its own, else that of the arguments every use passes it to",
 		operation: `query Q(
@@ -186,11 +199,12 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gotValue, wantValue any
-	if err := json.Unmarshal(got, &gotValue); err != nil {
+	gotValue, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
+	wantValue, err := jsonschema.UnmarshalJSON(strings.NewReader(want))
+	if err != nil {
 		t.Fatalf("want: %v", err)
 	}
 	if !reflect.DeepEqual(gotValue, wantValue) {
@@ -198,7 +212,7 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 		json.Indent(&indented, got, "", "  ")
 		t.Errorf("schema:\n%s", indented.String())
 	}
-	return compile(t, generated)
+	return compile(t, got)
 }
 
 // validates fails unless compiled accepts every instance of accept and rejects every instance of reject.
@@ -255,7 +269,7 @@ func testResultSchema(t *testing.T, sdl string, tests []resultCase) {
 		t.Run(test.name, func(t *testing.T) {
 			output := resultSchema(api, parse(t, api, test.operation))
 			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
-			validates(t, compile(t, output), test.accept, test.reject)
+			validates(t, compile(t, []byte(marshal(output))), test.accept, test.reject)
 		})
 	}
 }
@@ -285,6 +299,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			w: user(id: "2") @skip(if: $with) { name }
 			x: user(id: "3") { ...Id ...Name @include(if: $with) }
 			y: user(id: "3") { ...Id @include(if: $with) ...Name }
+			v: user(id: "4") @include(if: $with) { id }
+			v: user(id: "4") @include(if: $without) { id }
 		}
 		fragment Since on User { since }
 		fragment Id on User { best { id } }
@@ -313,7 +329,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			"y": {"type": ["object", "null"], "additionalProperties": false, "required": ["best"], "properties": {
 				"best": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
 					"id":   {"type": "string"},
-					"name": {"type": ["string", "null"]}}}}}}}`,
+					"name": {"type": ["string", "null"]}}}}},
+			"v": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
 		accept: []string{
 			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}, "x": null, "y": null}}`,
 			`{"data": {"viewer": {"id": "1", "name": "a", "age": 1, "score": 1, "role": null, "tags": null, "best": {"id": "2"}, "since": null}, "user": null, "u": {"id": "1", "name": null}, "w": {"id": "2"},
@@ -336,12 +353,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 }
 
 // compile is generated compiled as JSON Schema 2020-12.
-func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
+func compile(t *testing.T, data []byte) *jsonschema.Schema {
 	t.Helper()
-	data, err := json.Marshal(generated)
-	if err != nil {
-		t.Fatal(err)
-	}
 	compiled, err := schema.Compiler{}.Compile(data)
 	if err != nil {
 		t.Fatalf("the schema does not compile: %v", err)
@@ -354,8 +367,11 @@ interface Node { id: ID! }
 interface Named implements Node { id: ID! name: String friend: Node }
 type User implements Node & Named { id: ID! name: String! email: String friend: Node }
 type Bot implements Node & Named { id: ID! name: String! friend: Node }
-type Team implements Node { id: ID! }
+type Team implements Node & Owned { id: ID! friend: OwnedMember }
 union Member = User | Bot
+type OwnedOnly { handle: String! }
+union OwnedMember = Bot | OwnedOnly
+interface Owned { friend: OwnedMember }
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `
 
@@ -366,6 +382,17 @@ const friendSchema = `{"anyOf": [
 	{"type": "object", "additionalProperties": false, "properties": {}},
 	{"type": "object", "additionalProperties": false, "properties": {"name": {"type": ["string", "null"]}}},
 	{"type": "null"}]}`
+
+// nodeFriendBranches are the branches of friend { __typename ... on Team { id } } on Node; botFriend and
+// unknownOwnedFriend are branches of friend { __typename ... on OwnedOnly { handle } } on OwnedMember.
+const (
+	nodeFriendBranches = `
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"enum": ["Bot", "User"]}}},
+		{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {"__typename": {"const": "Team"}, "id": {"type": "string"}}},
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}}}`
+	botFriend          = `{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"const": "Bot"}}}`
+	unknownOwnedFriend = `{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"type": "string", "not": {"enum": ["Bot", "OwnedOnly"]}}}}`
+)
 
 func TestResultSchemaOnAbstractTypes(t *testing.T) {
 	testResultSchema(t, abstractSDL, []resultCase{{
@@ -399,6 +426,38 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 		operation: `query Q { node(id: "1") { id } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
+	}, {
+		name: "a key a type added after compile has only under other interfaces is any of the types they declare it with",
+		operation: `query Q {
+			node(id: "1") {
+				__typename
+				... on Named { friend { __typename ... on Team { id } } }
+				...Friendly
+				... on Owned { friend { __typename ... on OwnedOnly { handle } } }
+			}
+		}
+			fragment Friendly on Named { friend { __typename } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
+					"__typename": {"enum": ["Bot", "User"]}, "friend": {"anyOf": [` + nodeFriendBranches + `, {"type": "null"}]}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
+					"__typename": {"const": "Team"}, "friend": {"anyOf": [` + botFriend + `,
+						{"type": "object", "additionalProperties": false, "required": ["__typename", "handle"], "properties": {"__typename": {"const": "OwnedOnly"}, "handle": {"type": "string"}}},
+						` + unknownOwnedFriend + `, {"type": "null"}]}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}},
+					"friend": {"anyOf": [{"anyOf": [` + strings.Replace(nodeFriendBranches, `["__typename", "id"]`, `["__typename"]`, 1) + `]}, {"anyOf": [` + botFriend + `,
+						{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"const": "OwnedOnly"}, "handle": {"type": "string"}}},
+						` + unknownOwnedFriend + `]}, {"type": "null"}]}}},
+				{"type": "null"}]}}}`,
+		accept: []string{
+			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "Guild"}}}}`,
+			`{"data": {"node": {"__typename": "Org"}}}`,
+			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "Team", "id": "1"}}}}`,
+			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "OwnedOnly", "handle": "o"}}}}`,
+		},
+		reject: []string{`{"data": {"node": {"__typename": "Org", "friend": {}}}}`},
 	}, {
 		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
 		operation: `query Q { named { __typename ... on Node { id } ... on Named { name } ... on User { email } } }`,
@@ -460,7 +519,7 @@ query Viewer("How many repositories, at most 100." $count: Int = 10) {
 					"nodes": {"type": ["array", "null"], "items": {"type": ["object", "null"], "additionalProperties": false,
 						"required": ["name", "url", "isPrivate"], "properties": {
 						"name":      {"type": "string"},
-						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string."},
+						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string.", "not": {"type": "null"}},
 						"isPrivate": {"type": "boolean"}}}}}}}}}},
 		"errors": {
 			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",

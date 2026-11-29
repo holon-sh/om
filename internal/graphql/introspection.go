@@ -128,5 +128,5 @@ func introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
-	return answer.Data, nil
+	return *answer.Data, nil
 }
