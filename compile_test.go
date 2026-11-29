@@ -206,12 +206,13 @@ components:
 			`paths:
   /first:
     get:
-      security: [{key: []}]
+      security: [{accept-key: []}, {content-type-key: []}]
   /second:
     get: {}
 components:
   securitySchemes:
-    key: {type: apiKey, name: Accept, in: header}
+    accept-key: {type: apiKey, name: aCcEpT, in: header}
+    content-type-key: {type: apiKey, name: content-TYPE, in: header}
 `,
 			"GET /first",
 		},

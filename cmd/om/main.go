@@ -53,7 +53,6 @@ func main() {
 	}
 }
 
-// lookup supplies an input's value from the environment.
 func lookup(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }
 
 var errUsage = errors.New("usage")
@@ -62,19 +61,22 @@ var errUsage = errors.New("usage")
 // flag, and otherwise a GraphQL endpoint followed by its operations files. The GraphQL schema is the -schema file, or
 // the endpoint's answer to introspection, asked with the credential the tools will send.
 func sourceOf(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Source, error) {
-	switch graphQL := schema != "" || bearer || header != ""; {
-	case len(args) == 1 && !graphQL:
+	var credential om.Credential
+	switch {
+	case bearer && header != "":
+		return nil, errUsage
+	case bearer:
+		credential = om.BearerToken{}
+	case header != "":
+		credential = om.APIKeyHeader{Name: header}
+	}
+	switch {
+	case len(args) == 1 && schema == "" && credential == nil:
 		return load(ctx, args[0])
-	case len(args) < 2 || bearer && header != "":
+	case len(args) < 2:
 		return nil, errUsage
 	}
-	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}}
-	switch {
-	case bearer:
-		source.Credential = om.BearerToken{}
-	case header != "":
-		source.Credential = om.APIKeyHeader{Name: header}
-	}
+	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}, Credential: credential}
 	for _, path := range args[1:] {
 		data, err := os.ReadFile(path)
 		if err != nil {

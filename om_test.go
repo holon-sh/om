@@ -85,8 +85,17 @@ func TestHandler(t *testing.T) {
 			t.Fatalf("encoded a model this version does not know: %s", unserved)
 		}
 	}
-	if err := json.Unmarshal([]byte(fmt.Sprintf(shaped, 1, `"path":"/"`)), &om.Document{}); err != nil {
-		t.Fatalf("an operation this version serves failed to decode: %v", err)
+	for _, served := range []string{
+		fmt.Sprintf(shaped, 1, `"path":"/"`),
+		fmt.Sprintf(graphQLShaped, 1, `"kind":"query","document":"query a { a }","outputSchema":{"type":"object"}`),
+	} {
+		var stored om.Document
+		if err := json.Unmarshal([]byte(served), &stored); err != nil {
+			t.Fatalf("an operation this version serves failed to decode: %v", err)
+		}
+		if tool, err := stored.Tool("a"); err != nil || tool == nil {
+			t.Fatalf("stored tool failed to load: %+v, %v", tool, err)
+		}
 	}
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
@@ -232,7 +241,6 @@ func TestGraphQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// answers are by operation name, and for Rename by its name variable.
 	answers := map[string]struct {
 		status      int
 		contentType string
@@ -256,7 +264,12 @@ func TestGraphQL(t *testing.T) {
 		body    map[string]json.RawMessage
 	}
 	exchanges := make(chan exchange, 16)
+	const token = "test-token"
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		var body map[string]json.RawMessage
 		var request struct {
 			OperationName string
@@ -280,17 +293,15 @@ func TestGraphQL(t *testing.T) {
 		fmt.Fprint(w, reply.body)
 	}))
 	defer upstream.Close()
-	lookup := func(_ context.Context, name string) (string, bool) { return "test-token", name == "OM_TOKEN" }
+	lookup := func(_ context.Context, name string) (string, bool) { return token, name == "OM_TOKEN" }
 	endpoint := upstream.URL + "/graphql"
 
 	schema, err := om.Introspect(t.Context(), endpoint, om.BearerToken{}, lookup, upstream.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if sent := <-exchanges; sent.request.Header.Get("Authorization") != "Bearer test-token" {
-			t.Fatalf("introspection sent no credential: %v", sent.request.Header)
-		}
+	for range len(exchanges) {
+		<-exchanges
 	}
 	long := strings.Repeat("A", 129)
 	compiled, err := om.Compile(t.Context(), om.GraphQL{
@@ -386,20 +397,19 @@ subscription Changes { node(id: "1") { id } }
 	json.Unmarshal(sent.body["query"], &query)
 	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" ||
 		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
-		request.Header.Get("Authorization") != "Bearer test-token" || len(body) != 3 || !strings.HasPrefix(query, "query Actors (") ||
+		len(body) != 3 || !strings.HasPrefix(query, "query Actors (") ||
 		string(body["operationName"]) != `"Actors"` || string(body["variables"]) != `{"filter":{"name":"Ada"}}` {
 		t.Fatalf("GraphQL over HTTP request: %s %s %v %s", request.Method, request.URL, request.Header, body)
 	}
-	if _, sent := call("Rename", map[string]any{"id": json.Number("12345678901234567890"), "name": "partial"}); string(sent.body["variables"]) != `{"id":12345678901234567890,"name":"partial"}` {
+	result, sent = call("Rename", map[string]any{"id": json.Number("12345678901234567890"), "name": "partial"})
+	if string(sent.body["variables"]) != `{"id":12345678901234567890,"name":"partial"}` {
 		t.Fatalf("a mutation did not send its variables verbatim: %s", sent.body)
 	}
-	for name, want := range map[string]string{
-		"partial": `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}`,
-		"unnamed": `{"data":{"rename":null},"errors":[{"message":"{\"code\":30001}"}]}`,
-	} {
-		if result, _ := call("Rename", map[string]any{"id": "1", "name": name}); result.IsError || structured(result) != want {
-			t.Fatalf("%s result, a success: %+v", name, result)
-		}
+	if result.IsError || structured(result) != `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}` {
+		t.Fatalf("partial result: %+v", result)
+	}
+	if result, _ := call("Rename", map[string]any{"id": "1", "name": "unnamed"}); result.IsError || structured(result) != `{"data":{"rename":null},"errors":[{"message":"{\"code\":30001}"}]}` {
+		t.Fatalf("result with an unnamed error: %+v", result)
 	}
 	for name, want := range map[string]string{
 		"invalid": "The GraphQL API answered HTTP 400:\n- Variable \"$name\" got invalid value 5 (BAD_USER_INPUT)",
