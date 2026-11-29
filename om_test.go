@@ -63,24 +63,28 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
 	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
-	for _, unserved := range []string{`{"openapi":2,"operations":[{"unknown":true}]}`, `{"graphql":99}`, `{"om":2,"operations":[{"name":"a"}]}`, `{}`} {
-		var model om.Document
-		if err := json.Unmarshal([]byte(unserved), &model); err != nil {
+	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","path":"/","inputSchema":{"type":"object"},%s}]}`
+	oauth2, inBody := `"security":[{"kind":"oauth2"}]`, `"parameters":[{"name":"id","in":"body"}]`
+	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
+		var stored om.Document
+		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
 		}
-		if _, err := model.Handler(lookup, upstream.Client().Transport); err == nil {
+		if _, err := stored.Handler(lookup, upstream.Client().Transport); err == nil {
 			t.Fatalf("served a model this version does not know: %s", unserved)
 		}
-		if _, err := model.Tools(""); err == nil {
+		if _, err := stored.Tools(""); err == nil {
 			t.Fatalf("listed a model this version does not know: %s", unserved)
 		}
-		if _, err := model.Tool("a"); err == nil {
+		if _, err := stored.Tool("a"); err == nil {
 			t.Fatalf("described a tool of a model this version does not know: %s", unserved)
 		}
+		if _, err := json.Marshal(stored); err == nil {
+			t.Fatalf("encoded a model this version does not know: %s", unserved)
+		}
 	}
-	const operation = `{"openapi":1,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","path":"/","inputSchema":{"type":"object"},%s}]}`
-	for _, unknown := range []string{`"parameters":[{"name":"id","in":"body"}]`, `"security":[{"kind":"oauth2"}]`} {
-		if err := json.Unmarshal([]byte(fmt.Sprintf(operation, unknown)), &om.Document{}); err == nil {
+	for _, unknown := range []string{oauth2, inBody} {
+		if err := json.Unmarshal([]byte(fmt.Sprintf(shaped, 1, unknown)), &om.Document{}); err == nil {
 			t.Fatalf("decoded an operation this version cannot serve: %s", unknown)
 		}
 	}

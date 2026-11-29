@@ -49,11 +49,8 @@ type Omission struct {
 
 func (o Omission) String() string { return o.Operation + ": " + o.Reason }
 
-// Finish decides the catalog every host serves the same way. In the draft's order, it leaves out each candidate whose
-// name is not an MCP tool name or is already taken, whose schemas do not compile against the definitions, or whose
-// inputs claim an input name another source holds; it unions the OAuth scopes of inputs that name one issuer. It sorts
-// the kept operations and inputs by name and keeps only the definitions the kept tools reach, so the catalog's JSON is
-// deterministic. It fails when no operation is left.
+// Finish applies, in the draft's order, the rules every protocol shares, which om.Compile documents, and unions the
+// OAuth scopes of inputs that name one issuer, so the catalog's JSON is deterministic.
 func Finish(draft Draft) (Catalog, []Omission, error) {
 	inputs := map[string]Need{}
 	if err := addInputs(inputs, draft.Inputs...); err != nil {

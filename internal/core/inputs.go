@@ -14,11 +14,8 @@ import (
 // is not found takes its default.
 type Lookup func(ctx context.Context, name string) (string, bool)
 
-// Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.
-// A credential with Authorization is an OAuth 2.0 access token, which operations send as an [RFC 6750 §2.1] bearer
-// token.
-//
-// [RFC 6750 §2.1]: https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1
+// Input is a value the host supplies by name, as om.Input documents. A credential with Authorization is sent as a
+// [Bearer] token.
 type Input struct {
 	Name          string         `json:"name"`
 	Default       *string        `json:"default,omitempty"`
