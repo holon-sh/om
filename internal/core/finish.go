@@ -31,7 +31,7 @@ type Draft struct {
 type Candidate struct {
 	Operation Operation
 	Needs     []Need
-	// Where names the operation in an omission: "GET /widgets", "query Viewer".
+	// Where names the operation in an omission, such as "GET /widgets".
 	Where string
 }
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -73,6 +74,9 @@ func TestHandler(t *testing.T) {
 		if _, err := model.Tools(""); err == nil {
 			t.Fatalf("listed a model this version does not know: %s", unserved)
 		}
+		if _, err := model.Tool("a"); err == nil {
+			t.Fatalf("described a tool of a model this version does not know: %s", unserved)
+		}
 	}
 	const operation = `{"openapi":1,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","path":"/","inputSchema":{"type":"object"},%s}]}`
 	for _, unknown := range []string{`"parameters":[{"name":"id","in":"body"}]`, `"security":[{"kind":"oauth2"}]`} {
@@ -122,6 +126,25 @@ func TestHandler(t *testing.T) {
 	}
 	if !bytes.Contains(schema, []byte(`"exclusiveMinimum":0`)) {
 		t.Fatalf("OpenAPI 3.0 bounds did not reach the MCP schema: %s", schema)
+	}
+	asJSON := func(value any) (decoded any) {
+		t.Helper()
+		data, err := json.Marshal(value)
+		if err == nil {
+			err = json.Unmarshal(data, &decoded)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decoded
+	}
+	for _, listed := range tools {
+		if tool, err := document.Tool(listed.Name); err != nil || !reflect.DeepEqual(asJSON(tool), asJSON(listed)) {
+			t.Fatalf("Tool(%q) is not the tool tools/list shows: %v", listed.Name, err)
+		}
+	}
+	if tool, err := document.Tool("missing"); tool != nil || err != nil {
+		t.Fatalf("Tool found a tool the document does not have: %+v, %v", tool, err)
 	}
 
 	call := func(name string, arguments map[string]any) *mcp.CallToolResult {
@@ -189,22 +212,28 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("a 2026-07-28 tools/call result went out with resultType %q: %v", reply.Result.ResultType, err)
 	}
 
-	late, err := document.Handler(lookup, timedOut{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lateServer := httptest.NewServer(late)
-	defer lateServer.Close()
-	lateSession, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
-		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: lateServer.URL}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lateSession.Close()
-	result, err := lateSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "update-widget", Arguments: map[string]any{"id": "a", "body": map[string]string{"name": "next"}}})
+	result, err := connect(t, document, lookup, timedOut{}).CallTool(t.Context(), &mcp.CallToolParams{Name: "update-widget", Arguments: map[string]any{"id": "a", "body": map[string]string{"name": "next"}}})
 	if err != nil || !result.IsError || result.Content[0].(*mcp.TextContent).Text != "The upstream API did not answer in time." {
 		t.Fatalf("a call that ran out of time: %+v, %v", result, err)
 	}
+}
+
+// connect serves document with Handler and is an MCP client session with it, closed when the test ends.
+func connect(t *testing.T, document om.Document, lookup func(context.Context, string) (string, bool), transport http.RoundTripper) *mcp.ClientSession {
+	t.Helper()
+	handler, err := document.Handler(lookup, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
+		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
 }
 
 // timedOut is a transport whose every exchange runs out of time, as a host's response-header timeout ends one.

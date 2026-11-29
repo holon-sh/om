@@ -41,9 +41,9 @@ type Compiled struct {
 type Omission = core.Omission
 
 // Compile turns source into a Document and the operations it left out. Every protocol ends in the same rules: an
-// operation is left out when its name is not an MCP tool name or is taken, when its schemas do not compile, or when its
-// inputs collide with another source's; operations and inputs are sorted by name; and only the definitions kept tools
-// reach are stored. It fails when no operation is left.
+// operation is left out when its name is not an MCP tool name or is taken, when its schemas do not compile, or when an
+// input it needs takes the name of an input from elsewhere in the source; operations and inputs are sorted by name; and
+// only the definitions kept tools reach are stored. It fails when no operation is left.
 func Compile(ctx context.Context, source Source) (Compiled, error) {
 	if source == nil {
 		return Compiled{}, errors.New("no source to compile")

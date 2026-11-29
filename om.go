@@ -39,11 +39,16 @@ type Document struct {
 }
 
 // Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.
-// A credential with Authorization is an OAuth 2.0 access token.
+// A credential with Authorization is an OAuth 2.0 access token, which operations send as an [RFC 6750 §2.1] bearer
+// token.
+//
+// [RFC 6750 §2.1]: https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1
 type Input = core.Input
 
-// Authorization is the issuer of the authorization server that issues an access token and the scopes the operations
-// that send it require.
+// Authorization is the [RFC 8414 §2] issuer of the authorization server that issues an access token and the scopes the
+// operations that send it require.
+//
+// [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
 type Authorization = core.Authorization
 
 // format is the protocol and version a model's JSON names: the key that holds the version names the protocol.

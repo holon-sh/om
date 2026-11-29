@@ -1,9 +1,11 @@
-package openapi
+package om_test
 
 import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
@@ -11,35 +13,20 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// compiled is what om.Compile makes of an OpenAPI document, seen from inside the protocol package.
-type compiled struct {
-	core.Catalog
-	Title, Version string
-	Omitted        []core.Omission
-}
-
-func compile(ctx context.Context, data []byte, location *url.URL) (compiled, error) {
-	draft, err := Draft(ctx, data, location)
-	if err != nil {
-		return compiled{}, err
-	}
-	catalog, omitted, err := core.Finish(draft)
-	return compiled{catalog, draft.Title, draft.Version, omitted}, err
-}
-
 func TestCompile(t *testing.T) {
-	data, err := os.ReadFile("../../testdata/widgets.yaml")
+	data, err := os.ReadFile("testdata/widgets.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := compile(t.Context(), data, nil)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, omitted := compiled, compiled.Omitted
+	document, omitted := compiled.Document, compiled.Omitted
 	if document.Title != "Widgets" || document.Version != "1" {
 		t.Fatalf("wrong identity: %s, %s", document.Title, document.Version)
 	}
@@ -76,12 +63,12 @@ components:
     Unused: {type: string, enum: [a], default: b, pattern: '(a)\1'}
 `
 	base := &url.URL{Scheme: "https", Host: "spec.example.test:8443", Path: "/api/specs/openapi.yaml"}
-	compiled, err := compile(t.Context(), []byte("openapi: '3.1.1'"+api), base)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + api), Location: base})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compiled.Server != "https://spec.example.test:8443/api/v2" {
-		t.Fatalf("server: %s", compiled.Server)
+	if compiled.Document.Server != "https://spec.example.test:8443/api/v2" {
+		t.Fatalf("server: %s", compiled.Document.Server)
 	}
 	for _, test := range []struct{ name, doc string }{
 		{"Swagger", "swagger: '2.0'" + api},
@@ -90,7 +77,7 @@ components:
 		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := compile(t.Context(), []byte(test.doc), base); err == nil {
+			if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(test.doc), Location: base}); err == nil {
 				t.Fatal("compiled a document outside the boundary")
 			}
 		})
@@ -235,7 +222,7 @@ servers:
     variables:
       api-key: {default: eu}
 %s`, test.doc)
-			compiled, err := compile(t.Context(), []byte(document), nil)
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -271,20 +258,37 @@ components:
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`, "https://id.example.test/tenant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := compile(t.Context(), []byte(fmt.Sprintf(api, test.scheme)), nil)
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme))})
 			if err != nil {
 				t.Fatal(err)
 			}
-			document := compiled
-			want := []core.Input{{Name: "OM_SIGN_IN", Authorization: &core.Authorization{Issuer: test.issuer, Scopes: []string{"items.read", "items.write"}}}}
+			document := compiled.Document
+			want := []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: test.issuer, Scopes: []string{"items.read", "items.write"}}}}
 			if !reflect.DeepEqual(document.Inputs, want) {
 				t.Fatalf("inputs %+v, want %+v", document.Inputs, want)
 			}
-			for _, listed := range document.Operations {
-				operation := listed.(Operation)
-				if !reflect.DeepEqual(operation.Security, core.Security{core.Bearer{Input: "OM_SIGN_IN"}}) {
-					t.Fatalf("%s %s sends %+v, want the access token as a bearer token", operation.Method, operation.Path, operation.Security)
+			sent := make(chan string, 2)
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent <- r.Method + " " + r.Header.Get("Authorization")
+			}))
+			defer upstream.Close()
+			document.Server = upstream.URL
+			session := connect(t, document, func(_ context.Context, name string) (string, bool) { return "access-token", name == "OM_SIGN_IN" }, upstream.Client().Transport)
+			called := 0
+			for tool, err := range session.Tools(t.Context(), nil) {
+				if err != nil {
+					t.Fatal(err)
 				}
+				called++
+				if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name}); err != nil || result.IsError {
+					t.Fatalf("%s: %+v, %v", tool.Name, result, err)
+				}
+				if got := <-sent; !strings.HasSuffix(got, " Bearer access-token") {
+					t.Fatalf("%s sent Authorization %q, want the access token as a bearer token", tool.Name, got)
+				}
+			}
+			if called != 2 {
+				t.Fatalf("called %d tools, want both operations", called)
 			}
 		})
 	}
@@ -338,25 +342,24 @@ components:
     Job: {type: object, properties: {id: {type: integer}}}
     Error: {type: object, properties: {message: {type: string}}}
 `
-	compiled, err := compile(t.Context(), []byte(api), nil)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := compiled.Document.Tools("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]any{}
-	for _, listed := range compiled.Operations {
-		operation := listed.(Operation)
-		if operation.OutputSchema == nil {
+	for _, tool := range tools.Tools {
+		if tool.OutputSchema == nil {
 			continue
-		}
-		tool, err := compiled.Tool(operation.Name)
-		if err != nil {
-			t.Fatal(err)
 		}
 		var schema any
 		if err := json.Unmarshal(tool.OutputSchema.(json.RawMessage), &schema); err != nil {
 			t.Fatal(err)
 		}
-		got[operation.Name] = schema
+		got[tool.Name] = schema
 	}
 	const pet = `"Pet": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "secret": {"type": "string", "writeOnly": true}, "owner": {"$ref": "#/$defs/Owner"}}},
     "Owner": {"type": "object", "properties": {"name": {"type": "string"}}}`
