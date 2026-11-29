@@ -129,7 +129,11 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 		// definitions of the operation last validated. So each operation is validated as a parse of its own document,
 		// exactly as om sends it, which no other operation shares. That text has no descriptions, so the author's are
 		// copied back onto the operation and its variables from the source.
-		document := format(&ast.QueryDocument{Operations: ast.OperationList{definition}, Fragments: spread}, formatter.WithoutDescription())
+		var text strings.Builder
+		formatter.NewFormatter(&text, formatter.WithoutDescription()).FormatQueryDocument(&ast.QueryDocument{
+			Operations: ast.OperationList{definition}, Fragments: spread,
+		})
+		document := text.String()
 		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: document})
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: om's print of the operation does not parse: %w", where, err)
@@ -215,13 +219,6 @@ func intRange(observers *rule.Events, addError rule.AddErrFunc) {
 			addError(rule.Message("Int cannot represent non 32-bit signed integer value: %s", value.Raw), rule.At(value.Position))
 		}
 	})
-}
-
-// format prints document: its operations, then its fragments, in order.
-func format(document *ast.QueryDocument, options ...formatter.FormatterOption) string {
-	var text strings.Builder
-	formatter.NewFormatter(&text, options...).FormatQueryDocument(document)
-	return text.String()
 }
 
 // partialResult ends every tool's description. Many hosts give the model the structured result alone, so the
