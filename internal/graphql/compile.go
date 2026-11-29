@@ -1,0 +1,231 @@
+package graphql
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/holon-sh/om/internal/core"
+	"github.com/vektah/gqlparser/v2/ast"
+	"github.com/vektah/gqlparser/v2/formatter"
+	"github.com/vektah/gqlparser/v2/parser"
+	"github.com/vektah/gqlparser/v2/validator"
+)
+
+// This file is om's seam over github.com/vektah/gqlparser/v2, at v2.5.64 or later: the first release that reads
+// descriptions on operations, fragments and variable definitions (September 2025), which TestDescribedOperation keeps.
+// gqlparser parses schemas and executable documents, validates documents with the specification's rules, and prints
+// them. What it lacks, om carries here: one operation's own document, and the guards against what its printer drops.
+
+// loadSchema reads a schema's SDL. https://spec.graphql.org/September2025/#sec-Type-System
+func loadSchema(sdl []byte) (*ast.Schema, error) {
+	document, err := parser.ParseSchema(&ast.Source{Name: "schema", Input: string(sdl)})
+	if err != nil {
+		return nil, err
+	}
+	return validSchema(document)
+}
+
+// validSchema is the schema document declares, with the specification's built-in scalars and directives (including
+// @oneOf and @specifiedBy) and the introspection types. A definition document repeats from gqlparser's prelude, with
+// the same name and kind, is dropped: SDL printed from an introspection result often declares the built-in scalars,
+// and an introspection result lists every built-in type, but gqlparser refuses a type declared twice.
+//
+// The schema is validated as the specification's type system rules say, except those gqlparser does not check: a
+// @oneOf input object's fields may be non-null or have defaults. The API is the authority on its own schema, and om's
+// schemas for such an input object are still well-formed.
+func validSchema(document *ast.SchemaDocument) (*ast.Schema, error) {
+	prelude := validator.PreludeDocument()
+	document.Definitions = slices.DeleteFunc(document.Definitions, func(definition *ast.Definition) bool {
+		builtIn := prelude.Definitions.ForName(definition.Name)
+		return builtIn != nil && builtIn.Kind == definition.Kind
+	})
+	prelude.Merge(document)
+	return validator.ValidateSchemaDocument(prelude)
+}
+
+// operation is one named query or mutation of the trusted documents that can be a tool: it passed the
+// specification's validation against the schema as its own document, which is exactly what om sends.
+// https://spec.graphql.org/September2025/#sec-Validation
+type operation struct {
+	// definition is the operation after validation, so each Field's Definition and ObjectDefinition, each
+	// FragmentSpread's Definition (the fragments of its own document), each VariableDefinition's Definition and each
+	// Value's ExpectedType are set. Its descriptions are the author's. No other operation shares any node of it.
+	definition *ast.OperationDefinition
+	// document is the text om sends: definition and the fragments it spreads, by name, printed without descriptions.
+	// The specification lets a client remove them, an API on an older edition would reject them, and printing makes
+	// the stored model deterministic. https://spec.graphql.org/September2025/#sec-Descriptions
+	document string
+	// description is the tool's description.
+	description string
+}
+
+// operations reads the trusted documents, files by name, and returns the operations that can be tools, in file name
+// order and then source order, with the reasons for the others. It fails when a file does not parse, which includes
+// a type system definition in an operations file, or when two files define a fragment of one name.
+//
+// Each file is parsed on its own, and fragments are shared across files by name, as GraphQL clients treat a project's
+// documents. An unused fragment is not an error: om validates each operation's own document.
+//
+// An operation is omitted when:
+//
+//   - it has no name, which a tool needs;
+//   - it is a subscription, which answers with a stream;
+//   - it, or a fragment it spreads, uses @defer or @stream, whose incremental responses are not one result;
+//   - a variable definition carries a directive, which gqlparser's printer drops (vektah/gqlparser#540), so the
+//     document om would send is not the one the author wrote;
+//   - its document fails the specification's validation against schema. @stream is not in gqlparser's prelude, so
+//     it would fail here as an unknown directive, were it not omitted first.
+func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []core.Omission, error) {
+	var candidates ast.OperationList
+	fragments := map[string]*ast.FragmentDefinition{}
+	for _, file := range slices.Sorted(maps.Keys(files)) {
+		document, err := parser.ParseQuery(&ast.Source{Name: file, Input: string(files[file])})
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, fragment := range document.Fragments {
+			if previous := fragments[fragment.Name]; previous != nil {
+				return nil, nil, fmt.Errorf("fragment %s is defined in both %s and %s", fragment.Name, previous.Position.Src.Name, file)
+			}
+			fragments[fragment.Name] = fragment
+		}
+		candidates = append(candidates, document.Operations...)
+	}
+	var kept []operation
+	var omitted []core.Omission
+	for _, definition := range candidates {
+		file := definition.Position.Src.Name
+		where := string(definition.Operation) + " " + definition.Name
+		if definition.Name == "" {
+			where = file + ": anonymous " + string(definition.Operation)
+		}
+		spread, incremental := reach(definition.SelectionSet, fragments)
+		var reason string
+		switch {
+		case definition.Name == "":
+			reason = "an operation needs a name to be a tool"
+		case definition.Operation == ast.Subscription:
+			reason = "a subscription answers with a stream, which a tool call cannot return"
+		case incremental != "":
+			reason = "@" + incremental + " delivers its result incrementally, which a tool call cannot return"
+		case slices.ContainsFunc(definition.VariableDefinitions, func(v *ast.VariableDefinition) bool { return len(v.Directives) != 0 }):
+			reason = "om cannot yet send a directive on a variable definition (vektah/gqlparser#540)"
+		}
+		if reason != "" {
+			omitted = append(omitted, core.Omission{Operation: where, Reason: reason})
+			continue
+		}
+		// Validation writes what it resolves into the nodes it walks, and a fragment's values point at the variable
+		// definitions of the operation last validated. So each operation is validated as a parse of its own printed
+		// document, which no other operation shares, and which is the text om sends, save its descriptions.
+		own, err := parser.ParseQuery(&ast.Source{Name: file, Input: format(&ast.QueryDocument{
+			Operations: ast.OperationList{definition}, Fragments: spread,
+		})})
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: om's print of the operation does not parse: %w", where, err)
+		}
+		if invalid := validator.ValidateWithRules(schema, own, nil); len(invalid) != 0 {
+			reasons := make([]string, len(invalid))
+			for i, e := range invalid {
+				reasons[i] = e.Message
+			}
+			omitted = append(omitted, core.Omission{Operation: where, Reason: strings.Join(reasons, " ")})
+			continue
+		}
+		kept = append(kept, operation{
+			definition:  own.Operations[0],
+			document:    format(own, formatter.WithoutDescription()),
+			description: describe(own.Operations[0]),
+		})
+	}
+	return kept, omitted, nil
+}
+
+// reach is the fragments set spreads, directly or through other fragments, sorted by name, and the first of @defer
+// and @stream on any field, inline fragment or fragment spread it reaches. Each fragment is walked once, so a spread
+// cycle, which validation then refuses, ends. A spread of a fragment no file defines is left to validation too.
+func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (ast.FragmentDefinitionList, string) {
+	spread := map[string]*ast.FragmentDefinition{}
+	incremental := ""
+	visit := func(directives ast.DirectiveList) {
+		for _, name := range []string{"defer", "stream"} {
+			if incremental == "" && directives.ForName(name) != nil {
+				incremental = name
+			}
+		}
+	}
+	var walk func(ast.SelectionSet)
+	walk = func(set ast.SelectionSet) {
+		for _, selection := range set {
+			switch selection := selection.(type) {
+			case *ast.Field:
+				visit(selection.Directives)
+				walk(selection.SelectionSet)
+			case *ast.InlineFragment:
+				visit(selection.Directives)
+				walk(selection.SelectionSet)
+			case *ast.FragmentSpread:
+				visit(selection.Directives)
+				if fragment := fragments[selection.Name]; fragment != nil && spread[selection.Name] == nil {
+					spread[selection.Name] = fragment
+					walk(fragment.SelectionSet)
+				}
+			}
+		}
+	}
+	walk(set)
+	list := ast.FragmentDefinitionList{}
+	for _, name := range slices.Sorted(maps.Keys(spread)) {
+		list = append(list, spread[name])
+	}
+	return list, incremental
+}
+
+// format prints document: its operations, then its fragments, in order.
+func format(document *ast.QueryDocument, options ...formatter.FormatterOption) string {
+	var text strings.Builder
+	formatter.NewFormatter(&text, options...).FormatQueryDocument(document)
+	return text.String()
+}
+
+// partialResult ends every tool's description. Many hosts give the model the structured result alone, so the
+// description and the output schema are the only places that say what errors beside data means.
+const partialResult = "A result may be partial: errors then lists each path where data is null, and why."
+
+// describe is the tool's description of a validated operation: its own description, the string before it in the
+// document (https://spec.graphql.org/September2025/#sec-Descriptions). Without one, it lists each root field the
+// operation selects by its schema coordinate (https://spec.graphql.org/September2025/#sec-Schema-Coordinates) and the
+// schema's description of it, so the agent still reads what the schema says:
+//
+//	Query.viewer: The currently authenticated user.
+//
+// Either way it ends with partialResult.
+func describe(definition *ast.OperationDefinition) string {
+	if definition.Description != "" {
+		return definition.Description + "\n\n" + partialResult
+	}
+	var lines []string
+	var walk func(ast.SelectionSet)
+	walk = func(set ast.SelectionSet) {
+		for _, selection := range set {
+			switch selection := selection.(type) {
+			case *ast.Field:
+				line := selection.ObjectDefinition.Name + "." + selection.Name
+				if selection.Definition.Description != "" {
+					line += ": " + selection.Definition.Description
+				}
+				if !slices.Contains(lines, line) {
+					lines = append(lines, line)
+				}
+			case *ast.InlineFragment:
+				walk(selection.SelectionSet)
+			case *ast.FragmentSpread:
+				walk(selection.Definition.SelectionSet)
+			}
+		}
+	}
+	walk(definition.SelectionSet)
+	return strings.Join(append(lines, "", partialResult), "\n")
+}
