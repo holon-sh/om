@@ -67,7 +67,7 @@ func TestHandler(t *testing.T) {
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
-	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(graphQLShaped, 2, `"kind":"subscription"`), `{"om":2,"operations":[{"name":"a"}]}`} {
+	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(graphQLShaped, 2, `"document":"query a { a }"`), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
@@ -90,9 +90,9 @@ func TestHandler(t *testing.T) {
 	}
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
-		fmt.Sprintf(graphQLShaped, 1, `"kind":"subscription","document":"subscription S { s }"`),
-		fmt.Sprintf(graphQLShaped, 1, `"kind":"query"`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"query Q { q }"`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":"{ q }"`),
 		`{"openapi":1,"graphql":1,"operations":[]}`,
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {
@@ -267,12 +267,12 @@ func TestGraphQLModel(t *testing.T) {
 	defer upstream.Close()
 	const errors = `"errors":{"type":"array","minItems":1,"items":{"type":"object","properties":{"message":{"type":"string"},"path":{"type":"array"},"extensions":{"type":"object"}},"required":["message"],"additionalProperties":false}},"extensions":{"type":"object"}`
 	model := `{"graphql":1,"title":"Example","version":"","server":"` + upstream.URL + `/graphql","inputs":[{"name":"OM_TOKEN"}],
-	"operations":[{"name":"Rename","kind":"mutation",
+	"operations":[{"name":"Rename",
 	  "document":"mutation Rename($name: String!) { rename(name: $name) }",
 	  "inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false},
 	  "outputSchema":{"type":"object","properties":{"data":{"type":"object"},` + errors + `},"required":["data"],"additionalProperties":false},
 	  "security":[{"kind":"bearer","input":"OM_TOKEN"}]},
-	 {"name":"Viewer","description":"The signed-in user.","kind":"query",
+	 {"name":"Viewer","description":"The signed-in user.",
 	  "document":"query Viewer($login: String) { viewer { login } }",
 	  "inputSchema":{"type":"object","properties":{"login":{"type":["string","null"]}},"additionalProperties":false},
 	  "outputSchema":{"type":"object","properties":{
