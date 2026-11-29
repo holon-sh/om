@@ -56,11 +56,10 @@ const (
 // it without the description that could come first. Any white space may surround it, as GraphQL ignores it.
 // https://spec.graphql.org/September2025/#OperationDefinition
 func (o Operation) Kind() Kind {
-	words := strings.Fields(o.Document)
-	if len(words) == 0 {
-		return ""
+	for word := range strings.FieldsSeq(o.Document) {
+		return Kind(word)
 	}
-	return Kind(words[0])
+	return ""
 }
 
 // Decode reads the operations of a model whose format is Format. It refuses an operation it could not send as stored:
