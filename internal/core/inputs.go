@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-// Lookup supplies an input's value by name. An empty value counts as missing.
+// Lookup supplies an input's value by name. A credential whose value is empty counts as missing; a server variable that
+// is not found takes its default.
 type Lookup func(ctx context.Context, name string) (string, bool)
 
 // Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.

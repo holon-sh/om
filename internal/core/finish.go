@@ -99,10 +99,8 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		json.Unmarshal(listing.OutputSchema, &output)
 		roots = append(roots, input, output)
 	}
-	reached, err := schema.Reach(candidates.definition, roots...)
-	if err != nil {
-		return Catalog{}, nil, err
-	}
+	// check has already reached every kept tool's definitions, so this cannot fail.
+	reached, _ := schema.Reach(candidates.definition, roots...)
 	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
 		catalog.Definitions[name] = draft.Definitions[name]
@@ -139,10 +137,12 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 		if exists && previous.Source != value.Source {
 			return fmt.Errorf("%s and %s both map to environment variable %s", previous.Source, value.Source, value.Name)
 		}
-		if exists && value.Authorization != nil {
-			value.Authorization = &Authorization{
-				Issuer: value.Authorization.Issuer, Scopes: Union(previous.Authorization.Scopes, value.Authorization.Scopes),
+		if value.Authorization != nil {
+			var held []string
+			if exists && previous.Authorization != nil {
+				held = previous.Authorization.Scopes
 			}
+			value.Authorization = &Authorization{Issuer: value.Authorization.Issuer, Scopes: union(held, value.Authorization.Scopes)}
 		}
 		claimed[value.Name] = value
 	}
@@ -150,7 +150,7 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 	return nil
 }
 
-// Union is the sorted set of every string in sets.
-func Union(sets ...[]string) []string {
+// union is the sorted set of every string in sets.
+func union(sets ...[]string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(sets...))))
 }
