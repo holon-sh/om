@@ -396,10 +396,19 @@ type selections struct {
 	built map[string]map[string]any
 }
 
-// guard is the condition under which a selection is included: each variable a @skip or @include on the way to it
-// names, with the value that includes it. The empty guard always holds. fmt prints a map with its keys sorted, so a
-// guard's printed text tells guards apart.
-type guard map[string]bool
+// guard is what must hold for a selection to be included: each condition on the way to it, with the value that
+// includes it. The empty guard always holds. fmt prints a map with its keys sorted, so a guard's printed text tells
+// guards apart.
+type guard map[condition]bool
+
+// condition is one thing a selection's inclusion depends on: the variable a @skip or @include names, or, in the branch
+// of a type added after compile, whether the value the occurrences select on meets a type condition on another
+// interface or union.
+type condition struct {
+	variable string
+	on       string
+	value    *occurrence
+}
 
 // occurrence is one selection of a field, reached for one value, with the guard that includes it.
 type occurrence struct {
@@ -507,7 +516,7 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 			return nil, true
 		}
 		if definition.Kind != ast.Object && w.api.Types[typeCondition].IsAbstractType() {
-			return guard{fmt.Sprintf("%p on %s", parents, typeCondition): true}, true
+			return guard{{on: typeCondition, value: &parents[0]}: true}, true
 		}
 		return nil, false
 	}
@@ -527,15 +536,26 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	return closed(properties, required)
 }
 
-// declaredElsewhere is the schema of a key selected only under other interfaces or unions: any of the types they
-// declare its field with.
-func (w selections) declaredElsewhere(f field) map[string]any {
+// value is the schema of what the key f resolves to, declared being its field on the type collected for. Without one,
+// the key is selected only under other interfaces or unions, which may declare the field with different types: a type
+// added after compile resolves it with one of them, so the value is any of their whole schemas, never a list mixing
+// their items.
+func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
+	if declared != nil {
+		return w.typed(declared.Type, f)
+	}
+	// Declarations whose values select the same shape are one alternative.
 	var schemas []any
-	seen := map[string]bool{}
+	seenType, seenShape := map[string]bool{}, map[string]bool{}
 	for _, o := range f {
-		if name := o.field.Definition.Type.Name(); !seen[name] {
-			seen[name] = true
-			schemas = append(schemas, w.selection(w.api.Types[name], f))
+		t := o.field.Definition.Type
+		if key := t.String(); !seenType[key] {
+			seenType[key] = true
+			schema := w.typed(t, f)
+			if shape := marshal(schema); !seenShape[shape] {
+				seenShape[shape] = true
+				schemas = append(schemas, schema)
+			}
 		}
 	}
 	if len(schemas) == 1 {
@@ -544,12 +564,9 @@ func (w selections) declaredElsewhere(f field) map[string]any {
 	return map[string]any{"anyOf": schemas}
 }
 
-// value is the schema of what the key f resolves to, declared being its field on the type collected for. Without one,
-// the key is selected only under other interfaces or unions, which validation lets declare the field with different
-// composite types but the same list and non-null shape (https://spec.graphql.org/September2025/#SameResponseShape()),
-// so that shape is the first occurrence's and the named type any of theirs.
-func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
-	return typeSchema(w.api, cmp.Or(declared, f[0].field.Definition).Type, func(definition *ast.Definition) map[string]any {
+// typed is the schema of a value of type t that the occurrences f select on.
+func (w selections) typed(t *ast.Type, f field) map[string]any {
+	return typeSchema(w.api, t, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
 		case ast.Scalar:
 			return scalarSchema(definition)
@@ -557,9 +574,6 @@ func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any
 			// Open, because APIs add enum values without a new version and a result must not fail the tool when one
 			// does.
 			return map[string]any{"type": "string", "examples": enumValues(definition)}
-		}
-		if declared == nil {
-			return w.declaredElsewhere(f)
 		}
 		return w.selection(definition, f)
 	})
@@ -627,20 +641,21 @@ func (g guard) with(directives ast.DirectiveList) (guard, bool) {
 			continue
 		}
 		includes := directive.Name == "include"
-		condition := directive.Arguments.ForName("if").Value
-		if condition.Kind != ast.Variable {
-			if (condition.Raw == "true") != includes {
+		test := directive.Arguments.ForName("if").Value
+		if test.Kind != ast.Variable {
+			if (test.Raw == "true") != includes {
 				return nil, false
 			}
 			continue
 		}
-		if value, named := inner[condition.Raw]; named && value != includes {
+		variable := condition{variable: test.Raw}
+		if value, named := inner[variable]; named && value != includes {
 			return nil, false
 		}
 		if inner == nil {
 			inner = guard{}
 		}
-		inner[condition.Raw] = includes
+		inner[variable] = includes
 	}
 	return inner, true
 }
@@ -657,8 +672,8 @@ func (g guard) and(h guard) guard {
 
 // implies reports whether h holds whenever g does.
 func (g guard) implies(h guard) bool {
-	for variable, value := range h {
-		if given, named := g[variable]; !named || given != value {
+	for condition, value := range h {
+		if given, named := g[condition]; !named || given != value {
 			return false
 		}
 	}

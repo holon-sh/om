@@ -73,7 +73,7 @@ func Draft(source Source) (core.Draft, error) {
 			InputSchema: json.RawMessage(marshal(input)), OutputSchema: json.RawMessage(marshal(resultSchema(api, o.definition))),
 		}
 		draft.Candidates = append(draft.Candidates, core.Candidate{
-			Operation: Operation{Tool: tool, Kind: Kind(o.definition.Operation), Document: o.document, Security: source.Security},
+			Operation: Operation{Tool: tool, Document: o.document, Security: source.Security},
 			Where:     label(o.definition),
 		})
 	}
@@ -178,6 +178,12 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			return nil, nil, err
 		}
 		for _, fragment := range document.Fragments {
+			if len(fragment.VariableDefinition) != 0 {
+				// gqlparser reads them, as a proposal for a later edition; the specification's FragmentDefinition has
+				// none, and gqlparser neither validates nor prints them. https://spec.graphql.org/September2025/#FragmentDefinition
+				return nil, nil, fmt.Errorf("%s:%d:%d: fragment %s declares variables, which GraphQL does not allow",
+					file, fragment.Position.Line, fragment.Position.Column, fragment.Name)
+			}
 			if previous := fragments[fragment.Name]; previous != nil {
 				return nil, nil, fmt.Errorf("fragment %s is defined in both %s and %s", fragment.Name, previous.Position.Src.Name, file)
 			}
@@ -206,11 +212,15 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			continue
 		}
 		// Validation writes what it resolves into the nodes it walks, and a fragment's values point at the variable
-		// definitions of the operation last validated. So each operation is validated as a parse of its own printed
-		// document, which no other operation shares, and which is the text om sends, save its descriptions.
-		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: format(&ast.QueryDocument{
+		// definitions of the operation last validated. So each operation is validated as a parse of its own document,
+		// exactly as om sends it, which no other operation shares. That text has no descriptions, so the author's are
+		// copied back onto the operation and its variables from the source.
+		var text strings.Builder
+		formatter.NewFormatter(&text, formatter.WithoutDescription()).FormatQueryDocument(&ast.QueryDocument{
 			Operations: ast.OperationList{definition}, Fragments: spread,
-		})})
+		})
+		document := text.String()
+		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: document})
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: om's print of the operation does not parse: %w", where, err)
 		}
@@ -222,7 +232,12 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			omitted = append(omitted, core.Omission{Operation: where, Reason: strings.Join(reasons, " ")})
 			continue
 		}
-		kept = append(kept, operation{definition: own.Operations[0], document: format(own, formatter.WithoutDescription())})
+		validated := own.Operations[0]
+		validated.Description = definition.Description
+		for _, variable := range validated.VariableDefinitions {
+			variable.Description = definition.VariableDefinitions.ForName(variable.Variable).Description
+		}
+		kept = append(kept, operation{definition: validated, document: document})
 	}
 	return kept, omitted, nil
 }
@@ -292,13 +307,6 @@ func intRange(observers *rule.Events, addError rule.AddErrFunc) {
 	})
 }
 
-// format prints document: its operations, then its fragments, in order.
-func format(document *ast.QueryDocument, options ...formatter.FormatterOption) string {
-	var text strings.Builder
-	formatter.NewFormatter(&text, options...).FormatQueryDocument(document)
-	return text.String()
-}
-
 // partialResult ends every tool's description. Many hosts give the model the structured result alone, so the
 // description and the output schema are the only places that say what errors beside data means.
 const partialResult = "A result may be partial: errors then lists each path where data is null, and why."
@@ -318,6 +326,7 @@ func describe(definition *ast.OperationDefinition) string {
 		return definition.Description + "\n\n" + partialResult
 	}
 	var lines []string
+	seenFragments := make(map[*ast.FragmentDefinition]bool)
 	var walk func(ast.SelectionSet)
 	walk = func(set ast.SelectionSet) {
 		for _, selection := range set {
@@ -336,7 +345,10 @@ func describe(definition *ast.OperationDefinition) string {
 			case *ast.InlineFragment:
 				walk(selection.SelectionSet)
 			case *ast.FragmentSpread:
-				walk(selection.Definition.SelectionSet)
+				if fragment := selection.Definition; !seenFragments[fragment] {
+					seenFragments[fragment] = true
+					walk(fragment.SelectionSet)
+				}
 			}
 		}
 	}

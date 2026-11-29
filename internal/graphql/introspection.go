@@ -34,14 +34,12 @@ func Introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
-	// supported holds the schema coordinate of every field and argument of the introspection types the server has.
-	// https://spec.graphql.org/September2025/#sec-Schema-Coordinates
-	supported := map[string]bool{}
+	supported := map[coordinate]bool{}
 	for _, typ := range fields.Schema.Types {
 		for _, f := range typ.Fields {
-			supported[typ.Name+"."+f.Name] = true
+			supported[coordinate{typ.Name, f.Name, ""}] = true
 			for _, a := range f.Args {
-				supported[typ.Name+"."+f.Name+"("+a.Name+":)"] = true
+				supported[coordinate{typ.Name, f.Name, a.Name}] = true
 			}
 		}
 	}
@@ -54,15 +52,15 @@ const introspectionFields = `query IntrospectionFields { __schema { types { name
 // introspectionQuery is graphql-js's getIntrospectionQuery, with each field and argument that is not in every edition
 // asked for only when supported holds its schema coordinate. A type reference reads nine levels of ofType, as
 // graphql-js does: enough for four nested lists of a non-null type, each list non-null.
-func introspectionQuery(supported map[string]bool) string {
+func introspectionQuery(supported map[coordinate]bool) string {
 	field := func(typ, name string) string {
-		if supported[typ+"."+name] {
+		if supported[coordinate{typ, name, ""}] {
 			return name
 		}
 		return ""
 	}
 	includeDeprecated := func(typ, field string) string {
-		if supported[typ+"."+field+"(includeDeprecated:)"] {
+		if supported[coordinate{typ, field, "includeDeprecated"}] {
 			return "(includeDeprecated: true)"
 		}
 		return ""
@@ -113,9 +111,13 @@ fragment InputValue on __InputValue {
 fragment TypeRef on __Type { kind name ` + strings.Repeat("ofType { kind name ", 9) + strings.Repeat("} ", 9) + `}`
 }
 
+// coordinate is a field of a type, or with argument, an argument of that field: the schema coordinate Type.field or
+// Type.field(argument:). https://spec.graphql.org/September2025/#sec-Schema-Coordinates
+type coordinate struct{ typ, field, argument string }
+
 // introspect sends document as a query and returns its data, read as a tool's response is.
 func introspect(ctx context.Context, upstream core.Upstream, security core.Security, name, document string) (json.RawMessage, error) {
-	operation := Operation{Tool: core.Tool{Name: name}, Kind: Query, Document: document, Security: security}
+	operation := Operation{Tool: core.Tool{Name: name}, Document: document, Security: security}
 	request, err := operation.Request(core.Arguments{Raw: json.RawMessage(`{}`)})
 	if err != nil {
 		return nil, err

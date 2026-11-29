@@ -67,7 +67,7 @@ func TestHandler(t *testing.T) {
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
-	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(graphQLShaped, 2, `"kind":"subscription"`), `{"om":2,"operations":[{"name":"a"}]}`} {
+	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(graphQLShaped, 2, `"document":"query a { a }"`), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
@@ -87,21 +87,21 @@ func TestHandler(t *testing.T) {
 	}
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 1, `"path":"/"`),
-		fmt.Sprintf(graphQLShaped, 1, `"kind":"query","document":"query a { a }","outputSchema":{"type":"object"}`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(served), &stored); err != nil {
 			t.Fatalf("an operation this version serves failed to decode: %v", err)
 		}
-		if tool, err := stored.Tool("a"); err != nil || tool == nil {
-			t.Fatalf("stored tool failed to load: %+v, %v", tool, err)
+		if tool, err := stored.Tool("a"); err != nil || tool == nil || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+			t.Fatalf("stored tool failed to load as a read-only query: %+v, %v", tool, err)
 		}
 	}
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
-		fmt.Sprintf(graphQLShaped, 1, `"kind":"subscription","document":"subscription S { s }"`),
-		fmt.Sprintf(graphQLShaped, 1, `"kind":"query"`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"query Q { q }"`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
+		fmt.Sprintf(graphQLShaped, 1, `"document":"{ q }"`),
 		`{"openapi":1,"graphql":1,"operations":[]}`,
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {

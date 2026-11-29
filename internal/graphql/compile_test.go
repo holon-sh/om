@@ -24,10 +24,12 @@ func TestOperations(t *testing.T) {
 query Repository($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     ...RepositoryFields
-    issues(first: 5, states: [OPEN]) { nodes { ...IssueFields } }
   }
 }
-fragment RepositoryFields on Repository { name url stargazerCount }
+fragment RepositoryFields on Repository {
+  name url stargazerCount
+  issues(first: 5, states: [OPEN]) { nodes { ...IssueFields } }
+}
 `),
 		"fragments.graphql": []byte(`
 "Shared across files by name."
@@ -36,11 +38,14 @@ fragment Unused on User { login }
 fragment Lazy on User { ... @defer { login } }
 `),
 		"repositories.graphql": []byte(`
-query Few($first: Int = 3) { viewer { ...Repositories } }
+"Few\frepositories." query Few($first: Int = 3) { viewer { ...Repositories } }
 query Many($first: Int!) { viewer { ...Repositories } }
 fragment Repositories on User { repositories(first: $first) { totalCount } }
 `),
-		"star.graphql": []byte(`mutation Star($id: ID!) { __typename addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }`),
+		"star.graphql": []byte(`
+mutation Star($id: ID!) { __typename ...StarFields ...StarFields }
+fragment StarFields on Mutation { addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }
+`),
 		"viewer.graphql": []byte(`
 """
 The signed-in user's login and their most recently pushed repositories.
@@ -95,11 +100,6 @@ query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 	const sent = `query Repository ($owner: String!, $name: String!) {
 	repository(owner: $owner, name: $name) {
 		... RepositoryFields
-		issues(first: 5, states: [OPEN]) {
-			nodes {
-				... IssueFields
-			}
-		}
 	}
 }
 fragment IssueFields on Issue {
@@ -116,17 +116,24 @@ fragment RepositoryFields on Repository {
 	name
 	url
 	stargazerCount
+	issues(first: 5, states: [OPEN]) {
+		nodes {
+			... IssueFields
+		}
+	}
 }
 `
 	if repository.document != sent {
 		t.Fatalf("the document of an operation is not it and the fragments it spreads, by name, without descriptions:\n%s", repository.document)
 	}
+	const caveat = "\n\nA result may be partial: errors then lists each path where data is null, and why."
 	for o, want := range map[operation]string{
 		repository: "Query.repository: Lookup a given repository by the owner and repository name.",
 		star:       "Mutation.addStar: Adds a star to a Starrable.",
 		viewer:     "The signed-in user's login and their most recently pushed repositories.",
+		few:        "Few\frepositories.",
 	} {
-		if description := describe(o.definition); description != want+"\n\n"+partialResult {
+		if description := describe(o.definition); description != want+caveat {
 			t.Fatalf("%s's description: %q", o.definition.Name, description)
 		}
 	}
@@ -150,6 +157,7 @@ func TestOperationsRefuseTheDocuments(t *testing.T) {
 			"a.graphql": []byte("fragment Login on User { login }"),
 			"b.graphql": []byte("fragment Login on User { name }"),
 		},
+		"fragment variables": {"q.graphql": []byte("query Q { viewer { ...Login } } fragment Login($y: Int @skip(if: true)) on User { login }")},
 	} {
 		if _, _, err := operations(schema, files); err == nil {
 			t.Fatalf("%s compiled", name)

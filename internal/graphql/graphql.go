@@ -33,10 +33,10 @@ const Format = 1
 // it, and its errors.
 type Operation struct {
 	core.Tool
-	Kind Kind `json:"kind"`
 	// Document is the operation and every fragment it spreads, printed by om without descriptions, which the
 	// specification lets a client remove and which an API on an older edition would reject. It is the only text om
-	// ever sends as a query for this tool: an agent chooses arguments, never the document.
+	// ever sends as a query for this tool: an agent chooses arguments, never the document. It also states the
+	// operation's Kind, so the model stores no second copy that could contradict it.
 	//
 	// The model stores no persisted document id. An id this text's hash would give can be computed from it at any
 	// time, and an id an API accepts is one that API assigned to the text its own tooling registered.
@@ -52,8 +52,18 @@ const (
 	Mutation Kind = "mutation"
 )
 
+// Kind is the operation type the document begins with, as the grammar begins every operation om stores: om prints
+// it without the description that could come first. Any white space may surround it, as GraphQL ignores it.
+// https://spec.graphql.org/September2025/#OperationDefinition
+func (o Operation) Kind() Kind {
+	for word := range strings.FieldsSeq(o.Document) {
+		return Kind(word)
+	}
+	return ""
+}
+
 // Decode reads the operations of a model whose format is Format. It refuses an operation it could not send as stored:
-// one without a document, or of a kind other than query or mutation.
+// one whose document is not a query or a mutation, including one with no document.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
 	var operations []Operation
 	if err := json.Unmarshal(data, &operations); err != nil {
@@ -61,11 +71,8 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	}
 	decoded := make([]core.Operation, len(operations))
 	for i, o := range operations {
-		switch {
-		case o.Kind != Query && o.Kind != Mutation:
-			return nil, fmt.Errorf("GraphQL operation %q has unknown kind %q", o.Name, o.Kind)
-		case o.Document == "":
-			return nil, fmt.Errorf("GraphQL operation %q has no document", o.Name)
+		if kind := o.Kind(); kind != Query && kind != Mutation {
+			return nil, fmt.Errorf("GraphQL operation %q is not a query or a mutation", o.Name)
 		}
 		decoded[i] = o
 	}
@@ -76,7 +83,7 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 // no hints, so clients treat it as possibly destructive and not idempotent.
 // https://spec.graphql.org/September2025/#sec-Language.Operations
 func (o Operation) Annotations() *mcp.ToolAnnotations {
-	if o.Kind == Query {
+	if o.Kind() == Query {
 		return &mcp.ToolAnnotations{ReadOnlyHint: true}
 	}
 	return nil
