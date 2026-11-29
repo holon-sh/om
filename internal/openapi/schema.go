@@ -10,15 +10,14 @@ import (
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3conv"
 	"github.com/holon-sh/om/internal/schema"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // schemaBuilder converts OpenAPI schemas, adding the components they reference to definitions.
 type schemaBuilder struct {
-	doc *openapi3.T
-	// openAPI30 is whether doc was OpenAPI 3.0 before Draft upgraded its schemas, which also changes its version.
-	openAPI30   bool
+	doc         *openapi3.T
 	definitions map[string]any
 	added       *[]string
 }
@@ -26,6 +25,9 @@ type schemaBuilder struct {
 func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if ref == nil {
 		return map[string]any{}, nil
+	}
+	if b.doc.IsOpenAPI30() {
+		openapi3conv.UpgradeSchema(ref.Value)
 	}
 	data, err := json.Marshal(ref)
 	if err != nil {
@@ -54,7 +56,7 @@ func (b schemaBuilder) normalize(value any) error {
 		if err != nil {
 			return err
 		}
-		if b.openAPI30 {
+		if b.doc.IsOpenAPI30() {
 			clear(fields)
 		}
 		fields["$ref"] = reference
