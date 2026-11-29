@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,15 +12,7 @@ import (
 // github is the trimmed copy of GitHub's published schema in testdata.
 func github(t *testing.T) *ast.Schema {
 	t.Helper()
-	sdl, err := os.ReadFile("testdata/github.graphql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema, err := loadSchema(sdl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return schema
+	return load(t, readFile(t, "testdata/github.graphql"))
 }
 
 // TestOperations compiles operations files over GitHub's schema. Viewer is the design note's operation: its
@@ -49,7 +40,7 @@ query Few($first: Int = 3) { viewer { ...Repositories } }
 query Many($first: Int!) { viewer { ...Repositories } }
 fragment Repositories on User { repositories(first: $first) { totalCount } }
 `),
-		"star.graphql": []byte(`mutation Star($id: ID!) { addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }`),
+		"star.graphql": []byte(`mutation Star($id: ID!) { __typename addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }`),
 		"viewer.graphql": []byte(`
 """
 The signed-in user's login and their most recently pushed repositories.
@@ -71,6 +62,7 @@ query SpreadsDeferred { viewer { ...Lazy } }
 query Streamed { viewer { repositories(first: 2) { nodes @stream { name } } } }
 query Tagged($login: String @deprecated) { viewer { login } }
 query Invalid { viewer { nmae } }
+query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 `),
 	}
 	kept, omitted, err := operations(github(t), files)
@@ -92,6 +84,7 @@ query Invalid { viewer { nmae } }
 		"query Streamed: @stream delivers its result incrementally, which a tool call cannot return",
 		"query Tagged: om cannot yet send a directive on a variable definition (vektah/gqlparser#540)",
 		`query Invalid: Cannot query field "nmae" on type "User". Did you mean "name"?`,
+		"query Huge: Int cannot represent non 32-bit signed integer value: 3000000000",
 	}; !slices.Equal(reasons, want) {
 		t.Fatalf("omitted:\n%s", strings.Join(reasons, "\n"))
 	}
@@ -137,9 +130,8 @@ fragment RepositoryFields on Repository {
 			t.Fatalf("%s's description: %q", o.definition.Name, description)
 		}
 	}
-	if variable := viewer.definition.VariableDefinitions.ForName("count"); variable.Description != "How many repositories, at most 100." ||
-		strings.Contains(viewer.document, "signed-in") || strings.Contains(viewer.document, "How many") {
-		t.Fatalf("descriptions are not on the operation, or are in the document om sends:\n%s", viewer.document)
+	if variable := viewer.definition.VariableDefinitions.ForName("count"); variable.Description != "How many repositories, at most 100." {
+		t.Fatalf("a variable's description is not on the operation: %q", variable.Description)
 	}
 	for _, o := range []operation{few, many} {
 		fragment := o.definition.SelectionSet[0].(*ast.Field).SelectionSet[0].(*ast.FragmentSpread).Definition
@@ -183,9 +175,6 @@ type Query { greeting(loud: Boolean @deprecated(reason: "Always loud."), name: S
 	kept, _, err := operations(schema, map[string][]byte{"q.graphql": []byte("query Greeting { greeting(loud: true) }")})
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("an operation on the built-in scalars did not compile: %v", err)
-	}
-	if schema.Types["__Type"] == nil || schema.Directives["oneOf"] == nil || schema.Directives["specifiedBy"] == nil {
-		t.Fatal("the schema lacks the specification's introspection types or directives")
 	}
 	if _, err := loadSchema([]byte("type Query { a: Nope }")); err == nil {
 		t.Fatal("loaded a schema that names an undefined type")

@@ -17,7 +17,8 @@ import (
 // It asks twice, and never guesses. Servers that predate an edition reject the introspection fields it added, so
 // Introspect first asks which fields, and which arguments of those fields, the introspection types have, and then asks
 // for the whole schema with every field that server has: the schema's description, specifiedByURL and isRepeatable
-// (October 2021), and isOneOf and deprecated arguments and input fields (September 2025). Both requests are Operations
+// (October 2021), isOneOf and deprecated arguments and input fields (September 2025), and deprecated directives, which
+// graphql-js 17 lists only when asked, as its experimental directive deprecation. Both requests are Operations
 // sent like any tool's, and their responses are read as a tool's are: a request error or null data fails Introspect
 // with the API's errors.
 // https://spec.graphql.org/September2025/#sec-Schema-Introspection
@@ -27,14 +28,16 @@ func Introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err != nil {
 		return nil, err
 	}
-	var types map[string]introspectionType
-	if err := json.Unmarshal(data, &types); err != nil {
+	var fields struct {
+		Schema introspectionSchema `json:"__schema"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
 	// supported holds the schema coordinate of every field and argument of the introspection types the server has.
 	// https://spec.graphql.org/September2025/#sec-Schema-Coordinates
 	supported := map[string]bool{}
-	for _, typ := range types {
+	for _, typ := range fields.Schema.Types {
 		for _, f := range typ.Fields {
 			supported[typ.Name+"."+f.Name] = true
 			for _, a := range f.Args {
@@ -45,16 +48,8 @@ func Introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	return introspect(ctx, upstream, security, "IntrospectionQuery", introspectionQuery(supported))
 }
 
-// introspectionFields asks for the fields, and their arguments, of each introspection type whose fields differ between
-// editions.
-const introspectionFields = `query IntrospectionFields {
-  schema: __type(name: "__Schema") { ...Fields }
-  type: __type(name: "__Type") { ...Fields }
-  field: __type(name: "__Field") { ...Fields }
-  inputValue: __type(name: "__InputValue") { ...Fields }
-  directive: __type(name: "__Directive") { ...Fields }
-}
-fragment Fields on __Type { name fields { name args { name } } }`
+// introspectionFields asks for the fields, and their arguments, of every type, the introspection types among them.
+const introspectionFields = `query IntrospectionFields { __schema { types { name fields { name args { name } } } } }`
 
 // introspectionQuery is graphql-js's getIntrospectionQuery, with each field and argument that is not in every edition
 // asked for only when supported holds its schema coordinate. A type reference reads nine levels of ofType, as
@@ -79,7 +74,7 @@ func introspectionQuery(supported map[string]bool) string {
     mutationType { name }
     subscriptionType { name }
     types { ...FullType }
-    directives {
+    directives` + includeDeprecated("__Schema", "directives") + ` {
       name
       description
       ` + field("__Directive", "isRepeatable") + `
@@ -133,5 +128,5 @@ func introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
-	return answer.Data, nil
+	return *answer.Data, nil
 }
