@@ -306,23 +306,22 @@ func (b inputSchemas) literal(value *ast.Value, t *ast.Type) any {
 	if t != nil {
 		item = t.Elem
 	}
-	if item != nil && value.Kind != ast.ListValue && value.Kind != ast.NullValue {
-		return []any{b.literal(value, item)}
-	}
-	switch value.Kind {
-	case ast.IntValue, ast.FloatValue:
-		return json.Number(value.Raw)
-	case ast.BooleanValue:
-		return value.Raw == "true"
-	case ast.NullValue:
+	switch {
+	case value.Kind == ast.NullValue:
 		return nil
-	case ast.ListValue:
+	case value.Kind == ast.ListValue:
 		items := make([]any, len(value.Children))
 		for i, child := range value.Children {
 			items[i] = b.literal(child.Value, item)
 		}
 		return items
-	case ast.ObjectValue:
+	case item != nil:
+		return []any{b.literal(value, item)}
+	case value.Kind == ast.IntValue, value.Kind == ast.FloatValue:
+		return json.Number(value.Raw)
+	case value.Kind == ast.BooleanValue:
+		return value.Raw == "true"
+	case value.Kind == ast.ObjectValue:
 		var declared ast.FieldList
 		if t != nil {
 			declared = b.api.Types[t.NamedType].Fields
@@ -516,13 +515,10 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	required := []any{}
 	for _, f := range collect(applies, parents) {
 		selected := f[0].field
-		switch declared := definition.Fields.ForName(selected.Name); {
-		case selected.Name == "__typename":
+		if selected.Name == "__typename" {
 			properties[selected.Alias] = typename
-		case declared != nil:
-			properties[selected.Alias] = w.value(declared.Type, f)
-		default:
-			properties[selected.Alias] = w.declaredElsewhere(f)
+		} else {
+			properties[selected.Alias] = w.value(definition.Fields.ForName(selected.Name), f)
 		}
 		if f.always(parents) {
 			required = append(required, selected.Alias)
@@ -531,16 +527,13 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	return closed(properties, required)
 }
 
-// declaredElsewhere is the schema of a key selected only under other interfaces or unions: any of the types they
-// declare its field with.
 func (w selections) declaredElsewhere(f field) map[string]any {
 	var schemas []any
-	shapes := map[string]bool{}
+	seen := map[string]bool{}
 	for _, o := range f {
-		schema := w.value(o.field.Definition.Type, f)
-		if shape := marshal(schema); !shapes[shape] {
-			shapes[shape] = true
-			schemas = append(schemas, schema)
+		if name := o.field.Definition.Type.Name(); !seen[name] {
+			seen[name] = true
+			schemas = append(schemas, w.selection(w.api.Types[name], f))
 		}
 	}
 	if len(schemas) == 1 {
@@ -549,9 +542,8 @@ func (w selections) declaredElsewhere(f field) map[string]any {
 	return map[string]any{"anyOf": schemas}
 }
 
-// value is the schema of what a field of type t resolves to, the occurrences being the field's selections.
-func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any {
-	return typeSchema(w.api, t, func(definition *ast.Definition) map[string]any {
+func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
+	return typeSchema(w.api, cmp.Or(declared, f[0].field.Definition).Type, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
 		case ast.Scalar:
 			return scalarSchema(definition)
@@ -560,7 +552,10 @@ func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any 
 			// does.
 			return map[string]any{"type": "string", "examples": enumValues(definition)}
 		}
-		return w.selection(definition, occurrences)
+		if declared == nil {
+			return w.declaredElsewhere(f)
+		}
+		return w.selection(definition, f)
 	})
 }
 
