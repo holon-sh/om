@@ -179,11 +179,7 @@ func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (
 		}
 	}
 	walk(set)
-	list := ast.FragmentDefinitionList{}
-	for _, name := range slices.Sorted(maps.Keys(spread)) {
-		list = append(list, spread[name])
-	}
-	return list, incremental
+	return slices.SortedFunc(maps.Values(spread), func(a, b *ast.FragmentDefinition) int { return strings.Compare(a.Name, b.Name) }), incremental
 }
 
 // format prints document: its operations, then its fragments, in order.
