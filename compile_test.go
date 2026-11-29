@@ -202,6 +202,16 @@ components:
 			"GET /first",
 		},
 		{
+			"path that does not begin with a slash",
+			`paths:
+  '@evil.test/x':
+    get: {}
+  /second:
+    get: {}
+`,
+			"GET @evil.test/x",
+		},
+		{
 			"unsupported document schema dialect",
 			`jsonSchemaDialect: https://example.test/dialect
 paths:
