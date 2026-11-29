@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om/internal/graphql"
 	"github.com/holon-sh/om/internal/openapi"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -68,11 +69,14 @@ type protocol struct {
 	decode  func(json.RawMessage) ([]core.Operation, error)
 }
 
-var openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, decode: openapi.Decode}
+var (
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, decode: openapi.Decode}
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, decode: graphql.Decode}
+)
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only
 // through this list, so a protocol missing from it fails every round trip test.
-var protocols = []protocol{openAPI}
+var protocols = []protocol{openAPI, graphQL}
 
 // served is the protocol a servable Document's format names, or the refusal every method returns for any other.
 func (d Document) served() (protocol, error) {
