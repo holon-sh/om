@@ -204,11 +204,7 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 		json.Indent(&indented, got, "", "  ")
 		t.Errorf("schema:\n%s", indented.String())
 	}
-	compiled, err := schema.Compiler{}.Compile(got)
-	if err != nil {
-		t.Fatalf("the schema does not compile: %v", err)
-	}
-	return compiled
+	return compile(t, generated)
 }
 
 // validates fails unless compiled accepts every instance of accept and rejects every instance of reject.
@@ -228,4 +224,186 @@ func validates(t *testing.T, compiled *jsonschema.Schema, accept, reject []strin
 			}
 		}
 	}
+}
+
+const objectSDL = `
+enum Role { ADMIN MEMBER }
+scalar DateTime @specifiedBy(url: "https://scalars.graphql.org/andimarek/date-time")
+"Opaque."
+scalar Cursor
+
+type User {
+  id: ID!
+  name: String
+  age: Int
+  score: Float
+  admin: Boolean!
+  role: Role
+  tags: [String!]
+  since: DateTime
+  cursor: Cursor
+  friends(first: Int): [User]
+  best: User!
+}
+
+type Query { viewer: User! user(id: ID!): User users: [User!]! }
+type Mutation { rename(name: String!): User }
+`
+
+const int32Schema = `"minimum": -2147483648, "maximum": 2147483647`
+
+func TestResultSchemaOnObjects(t *testing.T) {
+	api := load(t, objectSDL)
+	for _, test := range []struct {
+		name, operation, data string
+		accept, reject        []string
+	}{{
+		name:      "leaves by type, keys by alias, null where the field is nullable",
+		operation: `query Q { viewer { id handle: name age score admin role tags since cursor } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
+			"viewer": {"type": "object", "additionalProperties": false,
+				"required": ["id", "handle", "age", "score", "admin", "role", "tags", "since", "cursor"], "properties": {
+				"id":     {"type": "string"},
+				"handle": {"type": ["string", "null"]},
+				"age":    {"type": ["integer", "null"], ` + int32Schema + `},
+				"score":  {"type": ["number", "null"]},
+				"admin":  {"type": "boolean"},
+				"role":   {"type": ["string", "null"], "examples": ["ADMIN", "MEMBER"]},
+				"tags":   {"type": ["array", "null"], "items": {"type": "string"}},
+				"since":  {"type": ["string", "null"], "format": "date-time"},
+				"cursor": {"description": "Opaque."}}}}}`,
+		accept: []string{
+			`{"data": {"viewer": {"id": "1", "handle": "octocat", "age": 12, "score": 0.5, "admin": false, "role": "MEMBER", "tags": ["a"], "since": "2026-11-28T00:00:00Z", "cursor": {"opaque": true}}}}`,
+			// An enum value added after compile still validates.
+			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": true, "role": "OWNER", "tags": null, "since": null, "cursor": null}}}`,
+		},
+		reject: []string{
+			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": null, "role": null, "tags": null, "since": null, "cursor": null}}}`,
+			`{"data": {"viewer": {"id": 1, "handle": null, "age": null, "score": null, "admin": true, "role": null, "tags": null, "since": null, "cursor": null}}}`,
+			`{"data": {"viewer": {"id": "1", "name": null, "age": null, "score": null, "admin": true, "role": null, "tags": null, "since": null, "cursor": null}}}`,
+			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": true, "role": null, "tags": [null], "since": null, "cursor": null}}}`,
+			`{"data": null}`,
+		},
+	}, {
+		name:      "__typename is the name of the type it is selected on",
+		operation: `query Q { __typename viewer { kind: __typename id } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["__typename", "viewer"], "properties": {
+			"__typename": {"const": "Query"},
+			"viewer": {"type": "object", "additionalProperties": false, "required": ["kind", "id"], "properties": {
+				"kind": {"const": "User"},
+				"id":   {"type": "string"}}}}}`,
+		accept: []string{`{"data": {"__typename": "Query", "viewer": {"kind": "User", "id": "1"}}}`},
+		reject: []string{`{"data": {"__typename": "Query", "viewer": {"kind": "Bot", "id": "1"}}}`, `{"data": {"__typename": null, "viewer": {"kind": "User", "id": "1"}}}`},
+	}, {
+		name:      "lists of objects, and objects within objects",
+		operation: `query Q { users { friends(first: 2) { name } best { id } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["users"], "properties": {
+			"users": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["friends", "best"], "properties": {
+				"friends": {"type": ["array", "null"], "items": {
+					"type": ["object", "null"], "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": ["string", "null"]}}}},
+				"best": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}}}}`,
+		accept: []string{`{"data": {"users": []}}`, `{"data": {"users": [{"friends": [null, {"name": "a"}], "best": {"id": "1"}}, {"friends": null, "best": {"id": "2"}}]}}`},
+		reject: []string{`{"data": {"users": [{"friends": null, "best": null}]}}`, `{"data": {"users": [null]}}`, `{"data": {"users": [{"friends": [{}], "best": {"id": "1"}}]}}`},
+	}, {
+		name: "fragments and inline fragments merge into the keys they select, and the selections under one key merge",
+		operation: `query Q { viewer { id ...Named ... on User { age } ... { admin } best { id } } ...Best }
+			fragment Named on User { id name }
+			fragment Best on Query { viewer { best { name } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
+			"viewer": {"type": "object", "additionalProperties": false, "required": ["id", "name", "age", "admin", "best"], "properties": {
+				"id":    {"type": "string"},
+				"name":  {"type": ["string", "null"]},
+				"age":   {"type": ["integer", "null"], ` + int32Schema + `},
+				"admin": {"type": "boolean"},
+				"best":  {"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
+					"id":   {"type": "string"},
+					"name": {"type": ["string", "null"]}}}}}}}`,
+	}, {
+		name: "a key a variable @include or @skip may leave out is optional",
+		operation: `query Q($with: Boolean!, $without: Boolean!) {
+			viewer {
+				id
+				name @include(if: $with)
+				age @skip(if: $without)
+				score @include(if: true)
+				admin @skip(if: true)
+				role @include(if: $with)
+				role
+				... @include(if: $with) { tags }
+				best @include(if: $with) { id }
+				...Since @include(if: $with)
+				...Since
+				... @include(if: $with) { cursor @skip(if: $with) }
+			}
+			user(id: "1") @include(if: $with) { id }
+			u: user(id: "1") { id }
+			u: user(id: "1") @include(if: $without) { name }
+			w: user(id: "2") @include(if: $with) { id }
+			w: user(id: "2") @skip(if: $with) { name }
+		}
+		fragment Since on User { since }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["viewer", "u"], "properties": {
+			"viewer": {"type": "object", "additionalProperties": false, "required": ["id", "score", "role", "since"], "properties": {
+				"id":    {"type": "string"},
+				"name":  {"type": ["string", "null"]},
+				"age":   {"type": ["integer", "null"], ` + int32Schema + `},
+				"score": {"type": ["number", "null"]},
+				"role":  {"type": ["string", "null"], "examples": ["ADMIN", "MEMBER"]},
+				"tags":  {"type": ["array", "null"], "items": {"type": "string"}},
+				"best":  {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}},
+				"since": {"type": ["string", "null"], "format": "date-time"}}},
+			"user": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}},
+			"u": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {
+				"id":   {"type": "string"},
+				"name": {"type": ["string", "null"]}}},
+			"w": {"type": ["object", "null"], "additionalProperties": false, "properties": {
+				"id":   {"type": "string"},
+				"name": {"type": ["string", "null"]}}}}}`,
+		accept: []string{
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}}}`,
+			`{"data": {"viewer": {"id": "1", "name": "a", "age": 1, "score": 1, "role": null, "tags": null, "best": {"id": "2"}, "since": null}, "user": null, "u": {"id": "1", "name": null}, "w": {"id": "2"}}}`,
+		},
+		reject: []string{
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "admin": true}, "u": {"id": "1"}}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "cursor": null}, "u": {"id": "1"}}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "best": {}}, "u": {"id": "1"}}}`,
+		},
+	}, {
+		name:      "a mutation selects on the mutation type",
+		operation: `mutation M($name: String!) { __typename rename(name: $name) { __typename id } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["__typename", "rename"], "properties": {
+			"__typename": {"const": "Mutation"},
+			"rename": {"type": ["object", "null"], "additionalProperties": false, "required": ["__typename", "id"], "properties": {
+				"__typename": {"const": "User"},
+				"id":         {"type": "string"}}}}}`,
+	}, {
+		name:      "introspection fields select on the introspection types",
+		operation: `query Q { __type(name: "User") { name kind } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["__type"], "properties": {
+			"__type": {"type": ["object", "null"], "additionalProperties": false, "required": ["name", "kind"], "properties": {
+				"name": {"type": ["string", "null"]},
+				"kind": {"type": "string", "examples": ["SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM", "INPUT_OBJECT", "LIST", "NON_NULL"]}}}}}`,
+		accept: []string{`{"data": {"__type": {"name": "User", "kind": "OBJECT"}}}`, `{"data": {"__type": null}}`},
+	}} {
+		t.Run(test.name, func(t *testing.T) {
+			output := resultSchema(api, parse(t, api, test.operation))
+			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
+			validates(t, compile(t, output), test.accept, test.reject)
+		})
+	}
+}
+
+// compile is generated compiled as JSON Schema 2020-12.
+func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
+	t.Helper()
+	data, err := json.Marshal(generated)
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := schema.Compiler{}.Compile(data)
+	if err != nil {
+		t.Fatalf("the schema does not compile: %v", err)
+	}
+	return compiled
 }

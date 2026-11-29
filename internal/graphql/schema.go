@@ -3,6 +3,7 @@ package graphql
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -341,30 +342,199 @@ func setDescription(schema map[string]any, description string) {
 	}
 }
 
-// selectionSchema is the exact schema of the value a selection set on type parent resolves to, following the
-// specification's field collection (https://spec.graphql.org/September2025/#sec-Field-Collection):
+// resultSchema is a tool's output schema, from the selection set of operation: the envelope Operation.Result builds,
+// whose data is exactly what the selection set resolves to. data is never null there: a response without data is an
+// error result.
+func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
+	root := rootType(api, operation)
+	walk := selections{api: api}
+	return envelopeSchema(walk.selection(root, []occurrence{{set: operation.SelectionSet}}))
+}
+
+// selections builds the schemas of the values selection sets resolve to, following the specification's field
+// collection (https://spec.graphql.org/September2025/#sec-Field-Collection), which gqlparser does not export:
 //
-//   - each response key (the alias, or the field name) is a property whose schema is the field's type: a leaf by
-//     outputSchema, a composite by its own selection set;
-//   - a key is required unless every selection of it is under @include or @skip, which may leave it out;
-//   - __typename is {"const": "<Type>"};
-//   - on an interface or union, one object schema per possible type, collecting the fields that apply to that type;
-//     possible types that collect the same fields share one branch, whose __typename is an enum of their names;
-//     plus one branch for a possible type the schema did not have when om compiled, holding only the keys collected
-//     outside every type condition, which is exactly what field collection returns for such a type; the branches are
-//     "anyOf". So an API that adds a member to a union or an implementation of an interface does not break the tool;
+//   - each response key, the alias or else the field's name, is a property whose schema is the field's type: a leaf
+//     by leafSchema, a composite by its own selection set;
+//   - a key is required unless @include or @skip with a variable may leave it out;
+//   - __typename is {"const": "<Type>"}, recognised by name: gqlparser types it as a nullable String;
 //   - every object is closed: the response has exactly the selected keys.
 //
 // Output object shapes depend on the selection, so they are inlined, never definitions. A selection set cannot
 // recurse (fragment spreads must not form cycles), so inlining ends.
-//
-// TODO over gqlparser's ast.SelectionSet, collecting per possible type with validator-resolved definitions; gqlparser
-// exports no field collection. Three things it does differently from what this walk needs: Schema.GetPossibleTypes
-// of an interface also returns the interfaces that implement it, so keep the objects; __typename is typed as a
-// nullable String, so recognise it by name; and a response key is Field.Alias, which is the field's name when the
-// document gives no alias.
-func selectionSchema() map[string]any {
-	panic("not implemented")
+type selections struct {
+	api *ast.Schema
+}
+
+// guard is the condition under which a selection is included: each variable a @skip or @include on the way to it
+// names, with the value that includes it. The empty guard always holds.
+type guard map[string]bool
+
+// occurrence is a selection set reached for one value, with the guard that includes it.
+type occurrence struct {
+	set   ast.SelectionSet
+	guard guard
+}
+
+// field is one response key that field collection gathers, with every occurrence of the field selected for it.
+// Validation makes every field selected for one key the same field with the same arguments.
+type field struct {
+	key, name   string
+	occurrences []occurrence
+}
+
+// selection is the schema of a value of composite type definition that the occurrences select on.
+func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
+	return w.object(definition.Fields, map[string]any{"const": definition.Name}, w.is(definition), occurrences)
+}
+
+// object is the schema of an object whose fields are declared by fields and whose __typename has schema typename,
+// collecting the selections whose type conditions applies accepts.
+func (w selections) object(fields ast.FieldList, typename map[string]any, applies func(typeCondition string) bool, parents []occurrence) map[string]any {
+	properties := map[string]any{}
+	required := []any{}
+	for _, f := range w.collect(applies, parents) {
+		if f.name == "__typename" {
+			properties[f.key] = typename
+		} else {
+			properties[f.key] = w.value(fields.ForName(f.name).Type, f.occurrences)
+		}
+		if f.always(parents) {
+			required = append(required, f.key)
+		}
+	}
+	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) != 0 {
+		schema["required"] = required
+	}
+	return schema
+}
+
+// value is the schema of what a field of type t resolves to, the occurrences being the field's selections.
+func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any {
+	var schema map[string]any
+	if t.Elem != nil {
+		schema = map[string]any{"type": "array", "items": w.value(t.Elem, occurrences)}
+	} else {
+		definition := w.api.Types[t.NamedType]
+		switch definition.Kind {
+		case ast.Scalar:
+			schema = scalarSchema(definition, false)
+		case ast.Enum:
+			// Open, because APIs add enum values without a new version and a result must not fail the tool when one
+			// does.
+			schema = map[string]any{"type": "string", "examples": enumValues(definition)}
+		default:
+			schema = w.selection(definition, occurrences)
+		}
+	}
+	if !t.NonNull {
+		schema = nullable(schema)
+	}
+	return schema
+}
+
+// is reports whether a type condition applies to object, as the specification's DoesFragmentTypeApply does.
+func (w selections) is(object *ast.Definition) func(string) bool {
+	return func(typeCondition string) bool {
+		return slices.Contains(w.api.GetPossibleTypes(w.api.Types[typeCondition]), object)
+	}
+}
+
+// collect is field collection over the selection sets of parents, keeping the fragments whose type conditions applies
+// accepts. A fragment reached twice under one guard adds nothing the first time did not.
+func (w selections) collect(applies func(typeCondition string) bool, parents []occurrence) []*field {
+	var fields []*field
+	byKey := map[string]*field{}
+	visited := map[string]bool{}
+	var walk func(ast.SelectionSet, guard)
+	walk = func(set ast.SelectionSet, outer guard) {
+		for _, selection := range set {
+			switch selection := selection.(type) {
+			case *ast.Field:
+				if inner, included := outer.with(selection.Directives); included {
+					f := byKey[selection.Alias]
+					if f == nil {
+						f = &field{key: selection.Alias, name: selection.Name}
+						byKey[f.key] = f
+						fields = append(fields, f)
+					}
+					f.occurrences = append(f.occurrences, occurrence{selection.SelectionSet, inner})
+				}
+			case *ast.InlineFragment:
+				if inner, included := outer.with(selection.Directives); included && (selection.TypeCondition == "" || applies(selection.TypeCondition)) {
+					walk(selection.SelectionSet, inner)
+				}
+			case *ast.FragmentSpread:
+				fragment := selection.Definition
+				inner, included := outer.with(selection.Directives)
+				if key := fragment.Name + " " + inner.String(); included && applies(fragment.TypeCondition) && !visited[key] {
+					visited[key] = true
+					walk(fragment.SelectionSet, inner)
+				}
+			}
+		}
+	}
+	for _, parent := range parents {
+		walk(parent.set, parent.guard)
+	}
+	return fields
+}
+
+// always reports whether the key is in every value that the parents select on: whether one of its occurrences is
+// included under every parent's guard. When unsure it says no, so a key it calls optional may in fact be in every
+// response, but a key it calls required always is.
+func (f *field) always(parents []occurrence) bool {
+	return slices.ContainsFunc(f.occurrences, func(o occurrence) bool {
+		return !slices.ContainsFunc(parents, func(parent occurrence) bool { return !parent.guard.implies(o.guard) })
+	})
+}
+
+// with is g and the conditions of the @skip and @include among directives, and whether a selection under them can be
+// included at all: @skip(if: true), @include(if: false) or two opposite conditions on one variable never include it.
+// https://spec.graphql.org/September2025/#sec--skip
+func (g guard) with(directives ast.DirectiveList) (guard, bool) {
+	inner := maps.Clone(g)
+	for _, directive := range directives {
+		if directive.Name != "skip" && directive.Name != "include" {
+			continue
+		}
+		includes := directive.Name == "include"
+		condition := directive.Arguments.ForName("if").Value
+		if condition.Kind != ast.Variable {
+			if (condition.Raw == "true") != includes {
+				return nil, false
+			}
+			continue
+		}
+		if value, named := inner[condition.Raw]; named && value != includes {
+			return nil, false
+		}
+		if inner == nil {
+			inner = guard{}
+		}
+		inner[condition.Raw] = includes
+	}
+	return inner, true
+}
+
+// implies reports whether h holds whenever g does.
+func (g guard) implies(h guard) bool {
+	for variable, value := range h {
+		if given, named := g[variable]; !named || given != value {
+			return false
+		}
+	}
+	return true
+}
+
+// String is g with its variables in order, to tell guards apart.
+func (g guard) String() string {
+	var text strings.Builder
+	for _, variable := range slices.Sorted(maps.Keys(g)) {
+		fmt.Fprintf(&text, "$%s=%v ", variable, g[variable])
+	}
+	return text.String()
 }
 
 // envelopeSchema is a tool's output schema: the structured result Operation.Result builds, whose data is the
