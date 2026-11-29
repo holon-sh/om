@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"github.com/getkin/kin-openapi/openapi3conv"
 	"github.com/holon-sh/om/internal/schema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // schemaBuilder converts OpenAPI schemas, adding the components they reference to definitions.
@@ -24,14 +26,15 @@ func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if ref == nil {
 		return map[string]any{}, nil
 	}
+	if b.doc.IsOpenAPI30() {
+		openapi3conv.UpgradeSchema(ref.Value)
+	}
 	data, err := json.Marshal(ref)
 	if err != nil {
 		return nil, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
 		return nil, err
 	}
 	if fields, ok := value.(map[string]any); ok && fields["$schema"] == nil {
@@ -74,9 +77,6 @@ func (b schemaBuilder) normalize(value any) error {
 			delete(fields, "pattern")
 		}
 	}
-	if b.doc.IsOpenAPI30() {
-		normalize30(fields)
-	}
 	for _, subschema := range schema.Subschemas(fields) {
 		if err := b.normalize(subschema); err != nil {
 			return err
@@ -111,27 +111,6 @@ func (b schemaBuilder) reference(reference string) (string, error) {
 		b.definitions[name] = value
 	}
 	return (&url.URL{Fragment: "/$defs/" + fragment}).String(), nil
-}
-
-func normalize30(fields map[string]any) {
-	if nullable, _ := fields["nullable"].(bool); nullable {
-		if kind, ok := fields["type"].(string); ok {
-			fields["type"] = []string{kind, "null"}
-		}
-	}
-	delete(fields, "nullable")
-	for _, bound := range []struct{ flag, limit string }{
-		{"exclusiveMinimum", "minimum"},
-		{"exclusiveMaximum", "maximum"},
-	} {
-		if exclusive, ok := fields[bound.flag].(bool); ok {
-			delete(fields, bound.flag)
-			if number, ok := fields[bound.limit]; exclusive && ok {
-				fields[bound.flag] = number
-				delete(fields, bound.limit)
-			}
-		}
-	}
 }
 
 func supportedDialect(dialect string) bool {

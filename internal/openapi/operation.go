@@ -263,7 +263,7 @@ func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string
 			return nil, nil
 		}
 		token := secret("")
-		token.Authorization = &core.Authorization{Issuer: server, Scopes: core.Union(scopes)}
+		token.Authorization = &core.Authorization{Issuer: server, Scopes: scopes}
 		return core.Bearer{Input: token.Name}, []core.Need{token}
 	}
 	return nil, nil

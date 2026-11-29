@@ -49,11 +49,8 @@ type Omission struct {
 
 func (o Omission) String() string { return o.Operation + ": " + o.Reason }
 
-// Finish decides the catalog every host serves the same way. In the draft's order, it leaves out each candidate whose
-// name is not an MCP tool name or is already taken, whose schemas do not compile against the definitions, or whose
-// inputs claim an input name another source holds; it unions the OAuth scopes of inputs that name one issuer. It sorts
-// the kept operations and inputs by name and keeps only the definitions the kept tools reach, so the catalog's JSON is
-// deterministic. It fails when no operation is left.
+// Finish applies, in the draft's order, the rules every protocol shares, which om.Compile documents, and unions the
+// OAuth scopes of inputs that name one issuer, so the catalog's JSON is deterministic.
 func Finish(draft Draft) (Catalog, []Omission, error) {
 	inputs := map[string]Need{}
 	if err := addInputs(inputs, draft.Inputs...); err != nil {
@@ -99,10 +96,8 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		json.Unmarshal(listing.OutputSchema, &output)
 		roots = append(roots, input, output)
 	}
-	reached, err := schema.Reach(candidates.definition, roots...)
-	if err != nil {
-		return Catalog{}, nil, err
-	}
+	// check has already reached every kept tool's definitions, so this cannot fail.
+	reached, _ := schema.Reach(candidates.definition, roots...)
 	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
 		catalog.Definitions[name] = draft.Definitions[name]
@@ -139,10 +134,12 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 		if exists && previous.Source != value.Source {
 			return fmt.Errorf("%s and %s both map to environment variable %s", previous.Source, value.Source, value.Name)
 		}
-		if exists && value.Authorization != nil {
-			value.Authorization = &Authorization{
-				Issuer: value.Authorization.Issuer, Scopes: Union(previous.Authorization.Scopes, value.Authorization.Scopes),
+		if value.Authorization != nil {
+			var held []string
+			if exists && previous.Authorization != nil {
+				held = previous.Authorization.Scopes
 			}
+			value.Authorization = &Authorization{Issuer: value.Authorization.Issuer, Scopes: union(held, value.Authorization.Scopes)}
 		}
 		claimed[value.Name] = value
 	}
@@ -150,7 +147,7 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 	return nil
 }
 
-// Union is the sorted set of every string in sets.
-func Union(sets ...[]string) []string {
+// union is the sorted set of every string in sets.
+func union(sets ...[]string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(sets...))))
 }
