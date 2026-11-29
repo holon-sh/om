@@ -37,7 +37,7 @@ type Authorization struct {
 // Credential is where a request carries a secret input. Only core implements it, because only core reads secrets.
 type Credential interface {
 	wire() credential
-	attach(*outgoing, func(string) (string, bool)) error
+	attach(*Request, func(string) (string, bool)) error
 }
 
 // Location is where an API key goes.
@@ -132,35 +132,35 @@ func secret(name string, lookup func(string) (string, bool)) (string, error) {
 // cookieValue matches a cookie-value: https://www.rfc-editor.org/rfc/rfc6265#section-4.1.1
 var cookieValue = regexp.MustCompile(`^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$`)
 
-func (k APIKey) attach(r *outgoing, lookup func(string) (string, bool)) error {
+func (k APIKey) attach(r *Request, lookup func(string) (string, bool)) error {
 	value, err := secret(k.Input, lookup)
 	if err != nil {
 		return err
 	}
 	switch k.In {
 	case Header:
-		r.header.Set(k.Name, value)
+		r.Header.Set(k.Name, value)
 	case Query:
-		r.query = set(r.query, Encode(k.Name), Encode(value))
+		r.Query = set(r.Query, Encode(k.Name), Encode(value))
 	case Cookie:
 		if !cookieValue.MatchString(value) {
 			return Refusal(fmt.Sprintf("Environment variable %s is not a valid cookie value.", k.Input))
 		}
-		r.cookies = set(r.cookies, Encode(k.Name), value)
+		r.Cookies = set(r.Cookies, Encode(k.Name), value)
 	}
 	return nil
 }
 
-func (b Bearer) attach(r *outgoing, lookup func(string) (string, bool)) error {
+func (b Bearer) attach(r *Request, lookup func(string) (string, bool)) error {
 	token, err := secret(b.Input, lookup)
 	if err != nil {
 		return err
 	}
-	r.header.Set("Authorization", "Bearer "+token)
+	r.Header.Set("Authorization", "Bearer "+token)
 	return nil
 }
 
-func (b Basic) attach(r *outgoing, lookup func(string) (string, bool)) error {
+func (b Basic) attach(r *Request, lookup func(string) (string, bool)) error {
 	username, err := secret(b.Username, lookup)
 	if err != nil {
 		return err
@@ -172,7 +172,7 @@ func (b Basic) attach(r *outgoing, lookup func(string) (string, bool)) error {
 	if err != nil {
 		return err
 	}
-	r.header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
 	return nil
 }
 

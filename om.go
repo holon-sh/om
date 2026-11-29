@@ -102,44 +102,40 @@ func (d Document) catalog() core.Catalog {
 	return core.Catalog{Server: d.Server, Inputs: d.Inputs, Definitions: d.definitions, Operations: d.operations}
 }
 
+// stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
+// protocol's own shape.
+type stored struct {
+	Title       string                     `json:"title"`
+	Version     string                     `json:"version"`
+	Description string                     `json:"description,omitempty"`
+	Server      string                     `json:"server"`
+	Inputs      []Input                    `json:"inputs"`
+	Definitions map[string]json.RawMessage `json:"definitions,omitempty"`
+	Operations  json.RawMessage            `json:"operations"`
+}
+
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
 // in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest.
 func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	key, err := json.Marshal(d.format.key)
+	operations, err := json.Marshal(d.operations)
 	if err != nil {
 		return nil, err
 	}
-	fields, err := json.Marshal(struct {
-		Title       string                     `json:"title"`
-		Version     string                     `json:"version"`
-		Description string                     `json:"description,omitempty"`
-		Server      string                     `json:"server"`
-		Inputs      []Input                    `json:"inputs"`
-		Definitions map[string]json.RawMessage `json:"definitions,omitempty"`
-		Operations  []core.Operation           `json:"operations"`
-	}{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.definitions, d.operations})
+	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.definitions, operations})
 	if err != nil {
 		return nil, err
 	}
-	return fmt.Appendf(nil, "{%s:%d,%s", key, d.format.version, fields[1:]), nil
+	return fmt.Appendf(nil, "{%q:%d,%s", d.format.key, d.format.version, fields[1:]), nil
 }
 
 // UnmarshalJSON reads a model. A model of a protocol or format this version of om does not serve decodes without its
 // operations, whose shape it cannot know, and every method then refuses it. A model of a format it serves decodes
 // strictly: an operation it cannot send, such as one with an unknown credential, fails the decode.
 func (d *Document) UnmarshalJSON(data []byte) error {
-	var model struct {
-		Title       string                     `json:"title"`
-		Version     string                     `json:"version"`
-		Description string                     `json:"description"`
-		Server      string                     `json:"server"`
-		Inputs      []Input                    `json:"inputs"`
-		Definitions map[string]json.RawMessage `json:"definitions"`
-		Operations  json.RawMessage            `json:"operations"`
-	}
+	var model stored
 	if err := json.Unmarshal(data, &model); err != nil {
 		return err
 	}
@@ -192,7 +188,8 @@ func (d Document) Tools(cursor string) (*mcp.ListToolsResult, error) {
 	return d.catalog().Page(cursor)
 }
 
-// Tool is the tool named name, standalone, as tools/list shows it. It is nil when the document has no such tool.
+// Tool is the tool named name, standalone, as tools/list shows it, with its schemas as json.RawMessage. It is nil when
+// the document has no such tool.
 func (d Document) Tool(name string) (*mcp.Tool, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err

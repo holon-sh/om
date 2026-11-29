@@ -45,12 +45,13 @@ func Draft(ctx context.Context, data []byte, location *url.URL) (core.Draft, err
 		item := paths[path]
 		methods := item.Operations()
 		for _, method := range slices.Sorted(maps.Keys(methods)) {
+			where := method + " " + path
 			operation, needs, err := compileOperation(builder, item, methods[method], method, path)
 			if err != nil {
-				draft.Omitted = append(draft.Omitted, core.Omission{Operation: method + " " + path, Reason: err.Error()})
+				draft.Omitted = append(draft.Omitted, core.Omission{Operation: where, Reason: err.Error()})
 				continue
 			}
-			draft.Candidates = append(draft.Candidates, core.Candidate{Operation: operation, Needs: needs, Where: method + " " + path})
+			draft.Candidates = append(draft.Candidates, core.Candidate{Operation: operation, Needs: needs, Where: where})
 		}
 	}
 	draft.Definitions = make(map[string]json.RawMessage, len(builder.definitions))

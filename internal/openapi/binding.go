@@ -15,8 +15,9 @@ import (
 )
 
 // Format is the version of the OpenAPI model this package writes and serves. A model stores it under the key
-// "openapi". Raise it when a model of the current format can no longer be served the way this package would serve it;
-// every stored OpenAPI model then needs compiling again, and no other protocol's model is affected.
+// "openapi". Raise it when a model of the current format can no longer be served the way this package would serve it,
+// including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
+// model then needs compiling again, and no other protocol's model is affected.
 const Format = 1
 
 // Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
@@ -216,7 +217,7 @@ func argumentOf(value any, escape func(string) string) (argument, error) {
 
 func (a argument) simple(explode bool) string {
 	if explode && a.entries != nil {
-		return join(a.entries, ",")
+		return core.Join(a.entries, ",")
 	}
 	parts := a.items
 	for _, entry := range a.entries {
@@ -234,12 +235,4 @@ func (a argument) form(name string, explode bool) []core.Pair {
 		pairs = append(pairs, core.Pair{Name: name, Value: item})
 	}
 	return pairs
-}
-
-func join(pairs []core.Pair, delimiter string) string {
-	fields := make([]string, len(pairs))
-	for i, p := range pairs {
-		fields[i] = p.Name + "=" + p.Value
-	}
-	return strings.Join(fields, delimiter)
 }

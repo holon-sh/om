@@ -32,7 +32,8 @@ func (o OpenAPI) draft(ctx context.Context) (core.Draft, protocol, error) {
 type Compiled struct {
 	// Document is the model a host stores and serves.
 	Document Document
-	// Omitted are the operations Document leaves out, in source order, each with its reason.
+	// Omitted are the operations Document leaves out, each with its reason: first those the protocol cannot compile,
+	// then those the rules every protocol shares leave out, each in source order.
 	Omitted []Omission
 }
 

@@ -34,13 +34,6 @@ func NewUpstream(server string, inputs []Input, lookup Lookup, transport http.Ro
 	}}
 }
 
-// outgoing is a request while core assembles it: the operation's header, query and cookies, and then the credentials.
-type outgoing struct {
-	header  http.Header
-	query   []Pair
-	cookies []Pair
-}
-
 // Exchange sends request and reads the answer within core's limits.
 func (u Upstream) Exchange(ctx context.Context, request Request) (Response, error) {
 	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
@@ -48,9 +41,10 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	if err != nil {
 		return Response{}, err
 	}
-	r := outgoing{header: request.Header.Clone(), query: slices.Clone(request.Query), cookies: slices.Clone(request.Cookies)}
-	if r.header == nil {
-		r.header = http.Header{}
+	r := request
+	r.Header, r.Query, r.Cookies = request.Header.Clone(), slices.Clone(request.Query), slices.Clone(request.Cookies)
+	if r.Header == nil {
+		r.Header = http.Header{}
 	}
 	for _, credential := range request.Security {
 		if err := credential.attach(&r, lookup); err != nil {
@@ -61,28 +55,28 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	if request.Path == "" {
 		target = server
 	}
-	if len(r.query) != 0 {
-		target += "?" + join(r.query, "&")
+	if len(r.Query) != 0 {
+		target += "?" + Join(r.Query, "&")
 	}
 	var body io.Reader
 	if request.Body != nil {
 		body = bytes.NewReader(request.Body)
-		r.header.Set("Content-Type", "application/json")
+		r.Header.Set("Content-Type", "application/json")
 	}
 	sent, err := http.NewRequestWithContext(ctx, request.Method, target, body)
 	if err != nil {
 		return Response{}, err
 	}
-	sent.Header = r.header
-	if len(r.cookies) != 0 {
-		sent.Header.Set("Cookie", join(r.cookies, "; "))
+	sent.Header = r.Header
+	if len(r.Cookies) != 0 {
+		sent.Header.Set("Cookie", Join(r.Cookies, "; "))
 	}
 	response, err := u.client.Do(sent)
 	if err != nil {
 		return Response{}, unanswered(err)
 	}
 	defer response.Body.Close()
-	text, err := responseText(response, 1<<20)
+	text, err := responseText(response)
 	if err != nil {
 		return Response{}, unanswered(err)
 	}
@@ -120,13 +114,14 @@ func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) 
 	return server, nil
 }
 
-func responseText(response *http.Response, limit int) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+func responseText(response *http.Response) (string, error) {
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	switch {
 	case err != nil:
 		return "", err
 	case len(data) > limit:
-		return "", Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", limit>>20))
+		return "", Refusal("The upstream response exceeds 1 MiB.")
 	case !utf8.Valid(data) && response.Header.Get("Content-Type") != "":
 		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", response.Header.Get("Content-Type")))
 	case !utf8.Valid(data):
@@ -140,7 +135,8 @@ func Encode(value string) string {
 	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
 }
 
-func join(pairs []Pair, delimiter string) string {
+// Join writes pairs as name=value, separated by delimiter.
+func Join(pairs []Pair, delimiter string) string {
 	fields := make([]string, len(pairs))
 	for i, p := range pairs {
 		fields[i] = p.Name + "=" + p.Value

@@ -269,11 +269,11 @@ components:
 			}
 			sent := make(chan string, 2)
 			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				sent <- r.Method + " " + r.Header.Get("Authorization")
+				sent <- r.Header.Get("Authorization")
 			}))
 			defer upstream.Close()
 			document.Server = upstream.URL
-			session := connect(t, document, func(_ context.Context, name string) (string, bool) { return "access-token", name == "OM_SIGN_IN" }, upstream.Client().Transport)
+			session, _ := connect(t, document, func(_ context.Context, name string) (string, bool) { return "access-token", name == "OM_SIGN_IN" }, upstream.Client().Transport)
 			called := 0
 			for tool, err := range session.Tools(t.Context(), nil) {
 				if err != nil {
@@ -283,7 +283,7 @@ components:
 				if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name}); err != nil || result.IsError {
 					t.Fatalf("%s: %+v, %v", tool.Name, result, err)
 				}
-				if got := <-sent; !strings.HasSuffix(got, " Bearer access-token") {
+				if got := <-sent; got != "Bearer access-token" {
 					t.Fatalf("%s sent Authorization %q, want the access token as a bearer token", tool.Name, got)
 				}
 			}

@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,7 +12,6 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/holon-sh/om/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -95,15 +93,16 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, lookup Lookup, transport http.RoundTripper) (http.Handler, error) {
-	s := served{c, NewUpstream(c.Server, c.Inputs, lookup, transport)}
+	upstream := NewUpstream(c.Server, c.Inputs, lookup, transport)
 	server := mcp.NewServer(implementation, options)
 	tools, err := c.tools()
 	if err != nil {
 		return nil, err
 	}
 	for _, t := range tools {
-		if err := addTool(server, &mcp.Tool{Name: t.listing.Name, InputSchema: t.listing.InputSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return s.call(ctx, t, request.Params.Arguments), nil
+		listing := t.Listing()
+		if err := addTool(server, &mcp.Tool{Name: listing.Name, InputSchema: listing.InputSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return t.call(ctx, upstream, request.Params.Arguments), nil
 		}); err != nil {
 			return nil, err
 		}
@@ -134,14 +133,8 @@ func addTool(server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandler) (err e
 	return nil
 }
 
-type served struct {
-	Catalog
-	upstream Upstream
-}
-
 type tool struct {
 	Operation
-	listing       Tool
 	input, output *jsonschema.Schema
 }
 
@@ -169,8 +162,8 @@ func (c Catalog) tools() ([]tool, error) {
 	}
 	tools := make([]tool, len(c.Operations))
 	for i, o := range c.Operations {
-		listing := o.Listing()
-		tools[i] = tool{o, listing, inputs[listing.Name], outputs[listing.Name]}
+		name := o.Listing().Name
+		tools[i] = tool{o, inputs[name], outputs[name]}
 	}
 	return tools, nil
 }
@@ -221,9 +214,8 @@ func (c Catalog) validators(result bool) (map[string]*jsonschema.Schema, error) 
 	return validators, nil
 }
 
-// call runs one tools/call: check the arguments, let the operation build the request, exchange it, let the operation
-// read the answer, and check the structured result against the output schema.
-func (s served) call(ctx context.Context, t tool, raw json.RawMessage) *mcp.CallToolResult {
+// call runs one tools/call through upstream.
+func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) *mcp.CallToolResult {
 	if raw == nil {
 		raw = json.RawMessage("{}")
 	}
@@ -233,13 +225,13 @@ func (s served) call(ctx context.Context, t tool, raw json.RawMessage) *mcp.Call
 		err = t.input.Validate(values)
 	}
 	if err != nil {
-		return failure(Refusal(fmt.Sprintf("Input validation error: Invalid arguments for tool %s: %v", t.listing.Name, err)))
+		return failure(Refusal(fmt.Sprintf("Input validation error: Invalid arguments for tool %s: %v", t.Listing().Name, err)))
 	}
 	request, err := t.Request(Arguments{Raw: raw, Values: values.(map[string]any)})
 	if err != nil {
 		return failure(err)
 	}
-	response, err := s.upstream.Exchange(ctx, request)
+	response, err := upstream.Exchange(ctx, request)
 	if err != nil {
 		return failure(err)
 	}
@@ -252,15 +244,14 @@ func (s served) call(ctx context.Context, t tool, raw json.RawMessage) *mcp.Call
 		result.Content = []mcp.Content{&mcp.TextContent{Text: outcome.Text}}
 	}
 	if t.output != nil {
-		structured := cmp.Or(string(outcome.Structured), "null")
-		value, err := jsonschema.UnmarshalJSON(strings.NewReader(structured))
+		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(outcome.Structured))
 		if err == nil {
 			err = t.output.Validate(value)
 		}
 		if err != nil {
 			return failure(Refusal(fmt.Sprintf("The upstream response does not match the tool's output schema: %v", err)))
 		}
-		result.StructuredContent = json.RawMessage(structured)
+		result.StructuredContent = outcome.Structured
 	}
 	return result
 }
