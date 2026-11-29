@@ -16,8 +16,8 @@ import (
 	"github.com/vektah/gqlparser/v2/ast"
 )
 
-// Each edition of the specification that added introspection fields, and the SDL that a schema read from a server of
-// an earlier edition loses.
+// Each edition of the specification, or proposal a server may follow, that added introspection fields, newest first,
+// and the SDL that a schema read from a server before it loses.
 var editions = []struct {
 	name string
 	// lacks is what a server before this edition does not have.
@@ -25,6 +25,11 @@ var editions = []struct {
 	// loses is the text of schema.graphql that such a server cannot report.
 	loses []string
 }{
+	// graphql-js 17's experimental directive deprecation: __Schema.directives lists a deprecated directive only when
+	// asked to include it.
+	{"directive deprecation", []string{"__Schema.directives(includeDeprecated:)"}, []string{
+		"directive @cost(value: Int!) on FIELD_DEFINITION\n",
+	}},
 	{"September 2025", []string{
 		"__Type.isOneOf", "__InputValue.isDeprecated", "__InputValue.deprecationReason",
 		"__Type.inputFields(includeDeprecated:)", "__Field.args(includeDeprecated:)", "__Directive.args(includeDeprecated:)",
@@ -56,6 +61,8 @@ func TestIntrospect(t *testing.T) {
 				served = strings.ReplaceAll(served, lost, "")
 			}
 		}
+		// The server deprecates @cost. buildSchema keeps no directive's deprecation, which no tool reads.
+		sdl = strings.Replace(sdl, "@cost(value: Int!) on", `@cost(value: Int!) @deprecated(reason: "Costs are not counted.") on`, 1)
 		t.Run(name, func(t *testing.T) {
 			api := introspectionServer(t, sdlSchema(t, sdl), lacks...)
 			upstream := core.NewUpstream(api.URL, nil, lookupToken, http.DefaultTransport)
@@ -94,6 +101,9 @@ func lookupToken(_ context.Context, name string) (string, bool) { return "secret
 // named by lacks (as schema coordinates). Like any GraphQL server it validates each query against its own schema, so it
 // answers a query for a field it lacks with errors. It answers only introspection, and only with the bearer token "secret".
 func introspectionServer(t *testing.T, schema *ast.Schema, lacks ...string) *httptest.Server {
+	// The server has directive deprecation, which gqlparser's prelude, following September 2025, does not.
+	directives := schema.Types["__Schema"].Fields.ForName("directives")
+	directives.Arguments = append(directives.Arguments, &ast.ArgumentDefinition{Name: "includeDeprecated", Type: ast.NamedType("Boolean", nil)})
 	for _, coordinate := range lacks {
 		typ, member, _ := strings.Cut(coordinate, ".")
 		name, argument, isArgument := strings.Cut(strings.TrimSuffix(member, ":)"), "(")
@@ -185,7 +195,7 @@ func (x introspector) field(value any, name string, arguments map[string]any) an
 				return v.Mutation
 			}
 		case "directives":
-			return listOf(slices.Collect(maps.Values(v.Directives)), itself)
+			return listed(slices.Collect(maps.Values(v.Directives)), include)
 		}
 	case *ast.Type:
 		switch {
@@ -308,10 +318,10 @@ func deprecation(directives ast.DirectiveList, name string) any {
 	return nil
 }
 
-// listed is the fields, enum values or arguments of something, without the deprecated ones unless include:
+// listed is the fields, enum values, arguments or directives of something, without the deprecated ones unless include:
 // introspection lists those only when asked to.
 func listed[T interface {
-	*ast.FieldDefinition | *ast.EnumValueDefinition | *ast.ArgumentDefinition
+	*ast.FieldDefinition | *ast.EnumValueDefinition | *ast.ArgumentDefinition | *ast.DirectiveDefinition
 }](items []T, include bool) []any {
 	values := []any{}
 	for _, item := range items {
@@ -322,6 +332,8 @@ func listed[T interface {
 		case *ast.EnumValueDefinition:
 			directives = i.Directives
 		case *ast.ArgumentDefinition:
+			directives = i.Directives
+		case *ast.DirectiveDefinition:
 			directives = i.Directives
 		}
 		if include || directives.ForName("deprecated") == nil {
