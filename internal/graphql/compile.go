@@ -92,6 +92,12 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			return nil, nil, err
 		}
 		for _, fragment := range document.Fragments {
+			if len(fragment.VariableDefinition) != 0 {
+				// gqlparser reads them, as a proposal for a later edition; the specification's FragmentDefinition has
+				// none, and gqlparser neither validates nor prints them. https://spec.graphql.org/September2025/#FragmentDefinition
+				return nil, nil, fmt.Errorf("%s:%d:%d: fragment %s declares variables, which GraphQL does not allow",
+					file, fragment.Position.Line, fragment.Position.Column, fragment.Name)
+			}
 			if previous := fragments[fragment.Name]; previous != nil {
 				return nil, nil, fmt.Errorf("fragment %s is defined in both %s and %s", fragment.Name, previous.Position.Src.Name, file)
 			}
@@ -120,11 +126,11 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			continue
 		}
 		// Validation writes what it resolves into the nodes it walks, and a fragment's values point at the variable
-		// definitions of the operation last validated. So each operation is validated as a parse of its own printed
-		// document, which no other operation shares, and which is the text om sends, save its descriptions.
-		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: format(&ast.QueryDocument{
-			Operations: ast.OperationList{definition}, Fragments: spread,
-		})})
+		// definitions of the operation last validated. So each operation is validated as a parse of its own document,
+		// exactly as om sends it, which no other operation shares. That text has no descriptions, so the author's are
+		// copied back onto the operation and its variables from the source.
+		document := format(&ast.QueryDocument{Operations: ast.OperationList{definition}, Fragments: spread}, formatter.WithoutDescription())
+		own, err := parser.ParseQuery(&ast.Source{Name: definition.Position.Src.Name, Input: document})
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: om's print of the operation does not parse: %w", where, err)
 		}
@@ -136,7 +142,12 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 			omitted = append(omitted, core.Omission{Operation: where, Reason: strings.Join(reasons, " ")})
 			continue
 		}
-		kept = append(kept, operation{definition: own.Operations[0], document: format(own, formatter.WithoutDescription())})
+		validated := own.Operations[0]
+		validated.Description = definition.Description
+		for _, variable := range validated.VariableDefinitions {
+			variable.Description = definition.VariableDefinitions.ForName(variable.Variable).Description
+		}
+		kept = append(kept, operation{definition: validated, document: document})
 	}
 	return kept, omitted, nil
 }
