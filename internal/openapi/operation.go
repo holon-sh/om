@@ -20,6 +20,11 @@ import (
 var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
 
 func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (Operation, []core.Need, error) {
+	// A path key begins with a forward slash, as core.Request requires:
+	// https://spec.openapis.org/oas/v3.2.0.html#paths-object
+	if !strings.HasPrefix(path, "/") {
+		return Operation{}, nil, errors.New(`the path does not begin with "/"`)
+	}
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch:
 	default:
