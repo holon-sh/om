@@ -63,8 +63,8 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
 	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
-	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","path":"/","inputSchema":{"type":"object"},%s}]}`
-	oauth2, inBody := `"security":[{"kind":"oauth2"}]`, `"parameters":[{"name":"id","in":"body"}]`
+	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
+	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
@@ -83,9 +83,12 @@ func TestHandler(t *testing.T) {
 			t.Fatalf("encoded a model this version does not know: %s", unserved)
 		}
 	}
-	for _, unknown := range []string{oauth2, inBody} {
-		if err := json.Unmarshal([]byte(fmt.Sprintf(shaped, 1, unknown)), &om.Document{}); err == nil {
-			t.Fatalf("decoded an operation this version cannot serve: %s", unknown)
+	if err := json.Unmarshal([]byte(fmt.Sprintf(shaped, 1, `"path":"/"`)), &om.Document{}); err != nil {
+		t.Fatalf("an operation this version serves failed to decode: %v", err)
+	}
+	for _, unsendable := range []string{oauth2, inBody, `"path":"@evil.test/x"`} {
+		if err := json.Unmarshal([]byte(fmt.Sprintf(shaped, 1, unsendable)), &om.Document{}); err == nil {
+			t.Fatalf("decoded an operation this version cannot serve: %s", unsendable)
 		}
 	}
 	session, endpoint := connect(t, document, lookup, upstream.Client().Transport)

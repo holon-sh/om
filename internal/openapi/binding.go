@@ -57,7 +57,7 @@ func (l *Location) UnmarshalText(text []byte) error {
 }
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
-// with an unknown parameter location or credential, fails the whole model.
+// with an unknown parameter location or credential, or a path that does not begin with "/", fails the whole model.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
 	var operations []Operation
 	if err := json.Unmarshal(data, &operations); err != nil {
@@ -65,6 +65,9 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	}
 	decoded := make([]core.Operation, len(operations))
 	for i, o := range operations {
+		if !strings.HasPrefix(o.Path, "/") {
+			return nil, fmt.Errorf("operation %s: path %q does not begin with \"/\"", o.Name, o.Path)
+		}
 		decoded[i] = o
 	}
 	return decoded, nil
