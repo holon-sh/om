@@ -1,4 +1,4 @@
-package compile
+package openapi
 
 import (
 	"cmp"
@@ -14,28 +14,27 @@ import (
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/holon-sh/om"
-	"github.com/holon-sh/om/internal/schema"
+	"github.com/holon-sh/om/internal/core"
 )
 
 var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
 
-func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (om.Operation, []input, error) {
+func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (Operation, []core.Need, error) {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch:
 	default:
-		return om.Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
+		return Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
 	}
 	if len(item.Servers) != 0 || op.Servers != nil && len(*op.Servers) != 0 {
-		return om.Operation{}, nil, errors.New("path- and operation-level servers are unsupported")
+		return Operation{}, nil, errors.New("path- and operation-level servers are unsupported")
 	}
 	auth, inputs, err := compileSecurity(builder.doc, op)
 	if err != nil {
-		return om.Operation{}, nil, err
+		return Operation{}, nil, err
 	}
-	tool := om.Operation{
-		Name: toolName(op, method, path), Title: op.Summary, Description: op.Description, Method: method, Path: path,
-		Security: auth,
+	tool := Operation{
+		Tool:   core.Tool{Name: toolName(op, method, path), Title: op.Summary, Description: op.Description},
+		Method: method, Path: path, Security: auth,
 	}
 	properties := map[string]any{}
 	var required []string
@@ -58,39 +57,39 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		}
 		serialization, err := param.SerializationMethod()
 		if err != nil {
-			return om.Operation{}, nil, err
+			return Operation{}, nil, err
 		}
 		if err := checkParameter(param, serialization); err != nil {
-			return om.Operation{}, nil, err
+			return Operation{}, nil, err
 		}
 		shape, err := builder.convert(param.Schema)
 		if err != nil {
-			return om.Operation{}, nil, fmt.Errorf("parameter %q: %w", param.Name, err)
+			return Operation{}, nil, fmt.Errorf("parameter %q: %w", param.Name, err)
 		}
 		if err := argument(param.Name, shape, param.Description, param.Required); err != nil {
-			return om.Operation{}, nil, err
+			return Operation{}, nil, err
 		}
-		in := om.Location(param.In)
+		in := Location(param.In)
 		if serialization.Style == openapi3.SerializationDeepObject {
-			in = om.DeepObject
+			in = DeepObject
 		}
-		tool.Parameters = append(tool.Parameters, om.Parameter{Name: param.Name, In: in, Explode: serialization.Explode})
+		tool.Parameters = append(tool.Parameters, Parameter{Name: param.Name, In: in, Explode: serialization.Explode})
 	}
 	if op.RequestBody != nil {
 		body := op.RequestBody.Value
 		content := body.Content["application/json"]
 		switch {
 		case content == nil:
-			return om.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only application/json is)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "))
+			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only application/json is)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "))
 		case method == http.MethodGet || method == http.MethodHead:
-			return om.Operation{}, nil, fmt.Errorf("request bodies on %s are unsupported", method)
+			return Operation{}, nil, fmt.Errorf("request bodies on %s are unsupported", method)
 		}
 		shape, err := builder.convert(content.Schema)
 		if err != nil {
-			return om.Operation{}, nil, fmt.Errorf("request body: %w", err)
+			return Operation{}, nil, fmt.Errorf("request body: %w", err)
 		}
 		if err := argument("body", shape, body.Description, body.Required); err != nil {
-			return om.Operation{}, nil, err
+			return Operation{}, nil, err
 		}
 		tool.Body = true
 	}
@@ -100,38 +99,13 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	}
 	result, err := resultSchema(builder, method, op)
 	if err != nil {
-		return om.Operation{}, nil, err
+		return Operation{}, nil, err
 	}
 	tool.InputSchema, err = json.Marshal(schema)
 	if err == nil && result != nil {
 		tool.OutputSchema, err = json.Marshal(result)
 	}
 	return tool, inputs, err
-}
-
-func check(compiler schema.Compiler, builder schemaBuilder, definitions map[string]json.RawMessage, operation om.Operation) error {
-	for name, definition := range builder.definitions {
-		if _, marshaled := definitions[name]; !marshaled {
-			data, err := json.Marshal(definition)
-			if err != nil {
-				return err
-			}
-			definitions[name] = data
-		}
-	}
-	tool, err := om.Document{Definitions: definitions}.Tool(operation)
-	if err != nil {
-		return err
-	}
-	if _, err := compiler.Compile(tool.InputSchema.(json.RawMessage)); err != nil {
-		return fmt.Errorf("input schema: %w", err)
-	}
-	if tool.OutputSchema != nil {
-		if _, err := compiler.Compile(tool.OutputSchema.(json.RawMessage)); err != nil {
-			return fmt.Errorf("output schema: %w", err)
-		}
-	}
-	return nil
 }
 
 // toolName follows the MCP tool name format: https://github.com/modelcontextprotocol/modelcontextprotocol/issues/986
@@ -180,7 +154,7 @@ func checkParameter(p *openapi3.Parameter, serialization *openapi3.Serialization
 	if len(p.Content) != 0 {
 		return fmt.Errorf("%s parameter %q is described by content, which is unsupported", p.In, p.Name)
 	}
-	if p.In == openapi3.ParameterInHeader && prohibitedHeader(p.Name) {
+	if p.In == openapi3.ParameterInHeader && !core.SendableHeader(p.Name) {
 		return fmt.Errorf("header parameter %q cannot be sent", p.Name)
 	}
 	style := serialization.Style
@@ -201,18 +175,18 @@ func checkParameter(p *openapi3.Parameter, serialization *openapi3.Serialization
 	return fmt.Errorf("%s parameter %q uses style %s, which is unsupported", p.In, p.Name, style)
 }
 
-func destination(credential om.Credential) string {
-	key, ok := credential.(om.APIKey)
+func destination(credential core.Credential) string {
+	key, ok := credential.(core.APIKey)
 	switch {
 	case !ok:
 		return "header authorization"
-	case key.In == om.Header:
+	case key.In == core.Header:
 		return "header " + strings.ToLower(key.Name)
 	}
 	return string(key.In) + " " + key.Name
 }
 
-func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (om.Security, []input, error) {
+func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []core.Need, error) {
 	requirements := doc.Security
 	if op.Security != nil {
 		requirements = *op.Security
@@ -221,8 +195,8 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (om.Security, []in
 		return nil, nil, nil
 	}
 	for _, requirement := range requirements {
-		auth := make(om.Security, 0, len(requirement))
-		var inputs []input
+		auth := make(core.Security, 0, len(requirement))
+		var inputs []core.Need
 		for _, name := range slices.Sorted(maps.Keys(requirement)) {
 			if doc.Components == nil {
 				break
@@ -232,7 +206,7 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (om.Security, []in
 				break
 			}
 			value, needed := compileScheme(name, ref.Value, requirement[name])
-			if value == nil || slices.ContainsFunc(auth, func(c om.Credential) bool { return destination(c) == destination(value) }) {
+			if value == nil || slices.ContainsFunc(auth, func(c core.Credential) bool { return destination(c) == destination(value) }) {
 				break
 			}
 			auth = append(auth, value)
@@ -252,36 +226,36 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (om.Security, []in
 // [OAuth 2.0]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-oauth2-metadata-url
 // [OpenID Connect]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-open-id-connect-url
 // [security requirement]: https://spec.openapis.org/oas/v3.2.0.html#security-requirement-object
-func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string) (om.Credential, []input) {
-	secret := func(suffix string) input {
-		return input{
-			Input:  om.Input{Name: envName(name) + suffix},
-			source: "security scheme " + name + strings.ReplaceAll(suffix, "_", " "),
+func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string) (core.Credential, []core.Need) {
+	secret := func(suffix string) core.Need {
+		return core.Need{
+			Input:  core.Input{Name: core.EnvName(name) + suffix},
+			Source: "security scheme " + name + strings.ReplaceAll(suffix, "_", " "),
 		}
 	}
 	switch {
 	case scheme.Type == "apiKey":
 		switch scheme.In {
 		case "header":
-			if prohibitedHeader(scheme.Name) {
+			if !core.SendableHeader(scheme.Name) {
 				return nil, nil
 			}
 		case "query":
 		case "cookie":
-			if !httpToken.MatchString(scheme.Name) {
+			if !core.CookieName(scheme.Name) {
 				return nil, nil
 			}
 		default:
 			return nil, nil
 		}
 		key := secret("")
-		return om.APIKey{In: om.Location(scheme.In), Name: scheme.Name, Input: key.Name}, []input{key}
+		return core.APIKey{In: core.Location(scheme.In), Name: scheme.Name, Input: key.Name}, []core.Need{key}
 	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "bearer"):
 		token := secret("")
-		return om.Bearer{Input: token.Name}, []input{token}
+		return core.Bearer{Input: token.Name}, []core.Need{token}
 	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "basic"):
 		user, password := secret("_USERNAME"), secret("_PASSWORD")
-		return om.Basic{Username: user.Name, Password: password.Name}, []input{user, password}
+		return core.Basic{Username: user.Name, Password: password.Name}, []core.Need{user, password}
 	case scheme.Type == "oauth2" || scheme.Type == "openIdConnect":
 		metadata, _ := scheme.Extensions["oauth2MetadataUrl"].(string)
 		server, ok := issuer(cmp.Or(scheme.OpenIdConnectUrl, metadata))
@@ -289,8 +263,8 @@ func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string
 			return nil, nil
 		}
 		token := secret("")
-		token.Authorization = &om.Authorization{Issuer: server, Scopes: union(scopes)}
-		return om.Bearer{Input: token.Name}, []input{token}
+		token.Authorization = &core.Authorization{Issuer: server, Scopes: core.Union(scopes)}
+		return core.Bearer{Input: token.Name}, []core.Need{token}
 	}
 	return nil, nil
 }
@@ -313,19 +287,6 @@ func issuer(location string) (string, bool) {
 	}
 	rest, appended := strings.CutSuffix(path, "/.well-known/openid-configuration")
 	return origin + rest, appended
-}
-
-func union(sets ...[]string) []string {
-	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(sets...))))
-}
-
-var httpToken = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
-
-func prohibitedHeader(name string) bool {
-	return !httpToken.MatchString(name) || slices.Contains([]string{
-		"connection", "content-length", "cookie", "host", "proxy-authorization",
-		"te", "trailer", "transfer-encoding", "upgrade",
-	}, strings.ToLower(name))
 }
 
 // resultSchema is the type of an operation's result text parsed as JSON: the union of the

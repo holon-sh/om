@@ -15,7 +15,7 @@ import (
 
 	mcphttp "github.com/holon-sh/mcp-bridge/http"
 	"github.com/holon-sh/mcp-bridge/proxy"
-	"github.com/holon-sh/om/compile"
+	"github.com/holon-sh/om"
 	"github.com/holon-sh/om/discover"
 )
 
@@ -35,7 +35,7 @@ func serve(ctx context.Context, source string) error {
 	if err != nil {
 		return err
 	}
-	compiled, err := compile.Compile(ctx, data, location)
+	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: location})
 	if err != nil {
 		return err
 	}
@@ -59,12 +59,11 @@ func serve(ctx context.Context, source string) error {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", mcphttp.WithLegacyClients(handler, proxy.MaxMessageBytes, func(_ *http.Request, call proxy.Request) (json.RawMessage, error) {
-		for _, o := range document.Operations {
-			if o.Name == call.Name {
-				return o.InputSchema, nil
-			}
+		tool, err := document.Tool(call.Name)
+		if err != nil || tool == nil {
+			return nil, err
 		}
-		return nil, nil
+		return tool.InputSchema.(json.RawMessage), nil
 	}))
 	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	fmt.Printf("MCP server listening at http://%s/mcp\n", net.JoinHostPort(host, port))

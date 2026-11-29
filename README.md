@@ -38,7 +38,7 @@ Compile a document once, store the model, and serve it wherever you need it:
 target, err := discover.ParseTarget("https://api.example.com")
 offers := discover.Offers(ctx, http.DefaultTransport, target) // every OpenAPI description it publishes
 data, at, err := discover.Get(ctx, http.DefaultTransport, offers[0].URL)
-compiled, err := compile.Compile(ctx, data, at.URL())
+compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
 model, err := json.Marshal(compiled.Document)
 
 var served om.Document

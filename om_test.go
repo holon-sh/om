@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/holon-sh/om"
-	"github.com/holon-sh/om/compile"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -47,7 +46,7 @@ func TestHandler(t *testing.T) {
 `), []byte("  - url: "+upstream.URL+"/{version}\n    variables:\n      version: {default: v1}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
-	compiled, err := compile.Compile(t.Context(), fixture, nil)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,12 +58,25 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(model, &document); err != nil {
 		t.Fatal(err)
 	}
-	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
-	if _, err := (om.Document{Format: om.Format + 1}).Handler(lookup, upstream.Client().Transport); err == nil {
-		t.Fatal("served a model format this version does not know")
+	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":1,"title":`)) {
+		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
-	for _, unknown := range []string{`{"parameters":[{"name":"id","in":"body"}]}`, `{"security":[{"kind":"oauth2"}]}`} {
-		if err := json.Unmarshal([]byte(unknown), &om.Operation{}); err == nil {
+	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
+	for _, unserved := range []string{`{"openapi":2,"operations":[{"unknown":true}]}`, `{"graphql":99}`, `{"om":2,"operations":[{"name":"a"}]}`, `{}`} {
+		var model om.Document
+		if err := json.Unmarshal([]byte(unserved), &model); err != nil {
+			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
+		}
+		if _, err := model.Handler(lookup, upstream.Client().Transport); err == nil {
+			t.Fatalf("served a model this version does not know: %s", unserved)
+		}
+		if _, err := model.Tools(""); err == nil {
+			t.Fatalf("listed a model this version does not know: %s", unserved)
+		}
+	}
+	const operation = `{"openapi":1,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","path":"/","inputSchema":{"type":"object"},%s}]}`
+	for _, unknown := range []string{`"parameters":[{"name":"id","in":"body"}]`, `"security":[{"kind":"oauth2"}]`} {
+		if err := json.Unmarshal([]byte(fmt.Sprintf(operation, unknown)), &om.Document{}); err == nil {
 			t.Fatalf("decoded an operation this version cannot serve: %s", unknown)
 		}
 	}
@@ -176,4 +188,26 @@ func TestHandler(t *testing.T) {
 	if err != nil || reply.Result.ResultType != "complete" {
 		t.Fatalf("a 2026-07-28 tools/call result went out with resultType %q: %v", reply.Result.ResultType, err)
 	}
+
+	late, err := document.Handler(lookup, timedOut{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lateServer := httptest.NewServer(late)
+	defer lateServer.Close()
+	lateSession, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
+		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: lateServer.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lateSession.Close()
+	result, err := lateSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "update-widget", Arguments: map[string]any{"id": "a", "body": map[string]string{"name": "next"}}})
+	if err != nil || !result.IsError || result.Content[0].(*mcp.TextContent).Text != "The upstream API did not answer in time." {
+		t.Fatalf("a call that ran out of time: %+v, %v", result, err)
+	}
 }
+
+// timedOut is a transport whose every exchange runs out of time, as a host's response-header timeout ends one.
+type timedOut struct{}
+
+func (timedOut) RoundTrip(*http.Request) (*http.Response, error) { return nil, os.ErrDeadlineExceeded }

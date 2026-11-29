@@ -1,4 +1,4 @@
-package om
+package core
 
 import (
 	"bytes"
@@ -13,25 +13,28 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-func (d Document) standalone(o Operation) (Operation, error) {
+// standalone is the operation's tool with each schema carrying the definitions it reaches as local $defs, pruned for
+// its direction: readOnly properties are not required of arguments, writeOnly properties are not required of results.
+func (c Catalog) standalone(o Operation) (Tool, error) {
+	t := o.Listing()
 	var err error
-	if o.InputSchema, err = d.expand(o.InputSchema, false); err != nil {
-		return Operation{}, err
+	if t.InputSchema, err = c.expand(t.InputSchema, false); err != nil {
+		return Tool{}, err
 	}
-	if o.OutputSchema != nil {
-		if o.OutputSchema, err = d.expand(o.OutputSchema, true); err != nil {
-			return Operation{}, err
+	if t.OutputSchema != nil {
+		if t.OutputSchema, err = c.expand(t.OutputSchema, true); err != nil {
+			return Tool{}, err
 		}
 	}
-	return o, nil
+	return t, nil
 }
 
-func (d Document) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
+func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
 	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(root))
 	if err != nil {
 		return nil, err
 	}
-	reached, err := schema.Reach(d.definition, value)
+	reached, err := schema.Reach(c.definition, value)
 	if err != nil {
 		return nil, err
 	}
@@ -42,8 +45,8 @@ func (d Document) expand(root json.RawMessage, result bool) (json.RawMessage, er
 	return json.Marshal(value)
 }
 
-func (d Document) definition(name string) (any, error) {
-	definition, err := jsonschema.UnmarshalJSON(bytes.NewReader(d.Definitions[name]))
+func (c Catalog) definition(name string) (any, error) {
+	definition, err := jsonschema.UnmarshalJSON(bytes.NewReader(c.Definitions[name]))
 	if err != nil {
 		return nil, fmt.Errorf("definition %q: %w", name, err)
 	}

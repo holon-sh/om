@@ -1,0 +1,153 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// Upstream sends requests to the API at Server. It is the only place om reads an input's value and the only place an
+// upstream exchange is bounded, so every protocol gets the same limits: 30 seconds, no redirects, 1 MiB of UTF-8. A
+// host whose transport has a shorter timer, such as a response-header timeout, ends an exchange sooner.
+type Upstream struct {
+	// Server is the URL template every request's Path is appended to; Inputs with a Default fill its {name} variables.
+	Server string
+	Inputs []Input
+	lookup Lookup
+	client *http.Client
+}
+
+// NewUpstream is the upstream of the API at server, whose inputs lookup supplies and whose requests transport carries.
+func NewUpstream(server string, inputs []Input, lookup Lookup, transport http.RoundTripper) Upstream {
+	return Upstream{Server: server, Inputs: inputs, lookup: lookup, client: &http.Client{
+		Transport:     transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Timeout:       30 * time.Second,
+	}}
+}
+
+// outgoing is a request while core assembles it: the operation's header, query and cookies, and then the credentials.
+type outgoing struct {
+	header  http.Header
+	query   []Pair
+	cookies []Pair
+}
+
+// Exchange sends request and reads the answer within core's limits.
+func (u Upstream) Exchange(ctx context.Context, request Request) (Response, error) {
+	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
+	server, err := u.serverURL(lookup)
+	if err != nil {
+		return Response{}, err
+	}
+	r := outgoing{header: request.Header.Clone(), query: slices.Clone(request.Query), cookies: slices.Clone(request.Cookies)}
+	if r.header == nil {
+		r.header = http.Header{}
+	}
+	for _, credential := range request.Security {
+		if err := credential.attach(&r, lookup); err != nil {
+			return Response{}, err
+		}
+	}
+	target := strings.TrimSuffix(server, "/") + request.Path
+	if request.Path == "" {
+		target = server
+	}
+	if len(r.query) != 0 {
+		target += "?" + join(r.query, "&")
+	}
+	var body io.Reader
+	if request.Body != nil {
+		body = bytes.NewReader(request.Body)
+		r.header.Set("Content-Type", "application/json")
+	}
+	sent, err := http.NewRequestWithContext(ctx, request.Method, target, body)
+	if err != nil {
+		return Response{}, err
+	}
+	sent.Header = r.header
+	if len(r.cookies) != 0 {
+		sent.Header.Set("Cookie", join(r.cookies, "; "))
+	}
+	response, err := u.client.Do(sent)
+	if err != nil {
+		return Response{}, unanswered(err)
+	}
+	defer response.Body.Close()
+	text, err := responseText(response, 1<<20)
+	if err != nil {
+		return Response{}, unanswered(err)
+	}
+	return Response{Status: response.StatusCode, Header: response.Header, Body: text}, nil
+}
+
+// unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+// shorter one on the host's transport, or the caller's deadline. Any other transport failure stays unnamed.
+func unanswered(err error) error {
+	var timer interface{ Timeout() bool }
+	if errors.As(err, &timer) && timer.Timeout() {
+		return Refusal("The upstream API did not answer in time.")
+	}
+	return err
+}
+
+func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) {
+	server := u.Server
+	for _, input := range u.Inputs {
+		if input.Default == nil {
+			continue
+		}
+		value, ok := lookup(input.Name)
+		if !ok {
+			value = *input.Default
+		}
+		if input.Choices != nil && !slices.Contains(input.Choices, value) || value == "." || value == ".." {
+			return "", Refusal(fmt.Sprintf("Environment variable %s is not a permitted server value.", input.Name))
+		}
+		server = strings.ReplaceAll(server, "{"+input.Name+"}", Encode(value))
+	}
+	if _, err := url.Parse(server); err != nil {
+		return "", Refusal("The server variables do not form a valid API server URL.")
+	}
+	return server, nil
+}
+
+func responseText(response *http.Response, limit int) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	switch {
+	case err != nil:
+		return "", err
+	case len(data) > limit:
+		return "", Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", limit>>20))
+	case !utf8.Valid(data) && response.Header.Get("Content-Type") != "":
+		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", response.Header.Get("Content-Type")))
+	case !utf8.Valid(data):
+		return "", Refusal("The upstream response is not UTF-8.")
+	}
+	return string(data), nil
+}
+
+// Encode percent-encodes value for a URL path segment, query or cookie.
+func Encode(value string) string {
+	return strings.ReplaceAll(url.QueryEscape(value), "+", "%20")
+}
+
+func join(pairs []Pair, delimiter string) string {
+	fields := make([]string, len(pairs))
+	for i, p := range pairs {
+		fields[i] = p.Name + "=" + p.Value
+	}
+	return strings.Join(fields, delimiter)
+}
+
+func set(pairs []Pair, name, value string) []Pair {
+	return append(slices.DeleteFunc(pairs, func(p Pair) bool { return p.Name == name }), Pair{name, value})
+}

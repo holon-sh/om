@@ -1,6 +1,7 @@
-package compile_test
+package openapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -10,20 +11,35 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/holon-sh/om"
-	"github.com/holon-sh/om/compile"
+	"github.com/holon-sh/om/internal/core"
 )
 
+// compiled is what om.Compile makes of an OpenAPI document, seen from inside the protocol package.
+type compiled struct {
+	core.Catalog
+	Title, Version string
+	Omitted        []core.Omission
+}
+
+func compile(ctx context.Context, data []byte, location *url.URL) (compiled, error) {
+	draft, err := Draft(ctx, data, location)
+	if err != nil {
+		return compiled{}, err
+	}
+	catalog, omitted, err := core.Finish(draft)
+	return compiled{catalog, draft.Title, draft.Version, omitted}, err
+}
+
 func TestCompile(t *testing.T) {
-	data, err := os.ReadFile("../testdata/widgets.yaml")
+	data, err := os.ReadFile("../../testdata/widgets.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := compile.Compile(t.Context(), data, nil)
+	compiled, err := compile(t.Context(), data, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, omitted := compiled.Document, compiled.Omitted
+	document, omitted := compiled, compiled.Omitted
 	if document.Title != "Widgets" || document.Version != "1" {
 		t.Fatalf("wrong identity: %s, %s", document.Title, document.Version)
 	}
@@ -40,7 +56,7 @@ func TestCompile(t *testing.T) {
 	if key.Name != "OM_WIDGET_KEY" || key.Default != nil {
 		t.Fatalf("key input: %+v", key)
 	}
-	if len(omitted) != 1 || omitted[0].Path != "/upload" {
+	if len(omitted) != 1 || omitted[0].Operation != "POST /upload" {
 		t.Fatalf("omissions: %+v", omitted)
 	}
 }
@@ -60,12 +76,12 @@ components:
     Unused: {type: string, enum: [a], default: b, pattern: '(a)\1'}
 `
 	base := &url.URL{Scheme: "https", Host: "spec.example.test:8443", Path: "/api/specs/openapi.yaml"}
-	compiled, err := compile.Compile(t.Context(), []byte("openapi: '3.1.1'"+api), base)
+	compiled, err := compile(t.Context(), []byte("openapi: '3.1.1'"+api), base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if compiled.Document.Server != "https://spec.example.test:8443/api/v2" {
-		t.Fatalf("server: %s", compiled.Document.Server)
+	if compiled.Server != "https://spec.example.test:8443/api/v2" {
+		t.Fatalf("server: %s", compiled.Server)
 	}
 	for _, test := range []struct{ name, doc string }{
 		{"Swagger", "swagger: '2.0'" + api},
@@ -74,7 +90,7 @@ components:
 		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := compile.Compile(t.Context(), []byte(test.doc), base); err == nil {
+			if _, err := compile(t.Context(), []byte(test.doc), base); err == nil {
 				t.Fatal("compiled a document outside the boundary")
 			}
 		})
@@ -219,13 +235,13 @@ servers:
     variables:
       api-key: {default: eu}
 %s`, test.doc)
-			compiled, err := compile.Compile(t.Context(), []byte(document), nil)
+			compiled, err := compile(t.Context(), []byte(document), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			var omitted []string
 			for _, omission := range compiled.Omitted {
-				omitted = append(omitted, omission.Method+" "+omission.Path)
+				omitted = append(omitted, omission.Operation)
 			}
 			if !slices.Equal(omitted, []string{test.omitted}) {
 				t.Fatalf("omitted %q, want [%q]", omitted, test.omitted)
@@ -255,17 +271,18 @@ components:
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`, "https://id.example.test/tenant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := compile.Compile(t.Context(), []byte(fmt.Sprintf(api, test.scheme)), nil)
+			compiled, err := compile(t.Context(), []byte(fmt.Sprintf(api, test.scheme)), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			document := compiled.Document
-			want := []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: test.issuer, Scopes: []string{"items.read", "items.write"}}}}
+			document := compiled
+			want := []core.Input{{Name: "OM_SIGN_IN", Authorization: &core.Authorization{Issuer: test.issuer, Scopes: []string{"items.read", "items.write"}}}}
 			if !reflect.DeepEqual(document.Inputs, want) {
 				t.Fatalf("inputs %+v, want %+v", document.Inputs, want)
 			}
-			for _, operation := range document.Operations {
-				if !reflect.DeepEqual(operation.Security, om.Security{om.Bearer{Input: "OM_SIGN_IN"}}) {
+			for _, listed := range document.Operations {
+				operation := listed.(Operation)
+				if !reflect.DeepEqual(operation.Security, core.Security{core.Bearer{Input: "OM_SIGN_IN"}}) {
 					t.Fatalf("%s %s sends %+v, want the access token as a bearer token", operation.Method, operation.Path, operation.Security)
 				}
 			}
@@ -321,16 +338,17 @@ components:
     Job: {type: object, properties: {id: {type: integer}}}
     Error: {type: object, properties: {message: {type: string}}}
 `
-	compiled, err := compile.Compile(t.Context(), []byte(api), nil)
+	compiled, err := compile(t.Context(), []byte(api), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]any{}
-	for _, operation := range compiled.Document.Operations {
+	for _, listed := range compiled.Operations {
+		operation := listed.(Operation)
 		if operation.OutputSchema == nil {
 			continue
 		}
-		tool, err := compiled.Document.Tool(operation)
+		tool, err := compiled.Tool(operation.Name)
 		if err != nil {
 			t.Fatal(err)
 		}
