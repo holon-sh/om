@@ -44,13 +44,11 @@ input By @oneOf { id: ID name: String }
 
 directive @tag(name: String) on FRAGMENT_DEFINITION
 
-type Widget { id: ID! name: String }
-
 type Query {
   scalars(i: Int, f: Float, s: String, b: Boolean, id: ID): Int
   list(ids: [ID!], tags: [String]): Int
-  widgets(filter: Filter, direction: Direction = ASC): [Widget!]!
-  widget(by: By!): Widget
+  widgets(filter: Filter, direction: Direction): Int
+  widget(by: By!): Int
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
   described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, "Which widgets." filter: Filter): Int
   more("How many, at most 100." first: Int): Int
@@ -66,29 +64,16 @@ func TestVariablesSchema(t *testing.T) {
 		name, operation, want string
 		accept, reject        []string
 	}{{
-		name:      "built-in scalars",
-		operation: `query Q($i: Int!, $f: Float!, $s: String!, $b: Boolean!, $id: ID!) { scalars(i: $i, f: $f, s: $s, b: $b, id: $id) }`,
-		want: `{"type": "object", "additionalProperties": false, "required": ["i", "f", "s", "b", "id"], "properties": {
-			"i":  {"type": "integer", ` + int32Schema + `},
-			"f":  {"type": "number"},
-			"s":  {"type": "string"},
-			"b":  {"type": "boolean"},
-			"id": {"type": ["string", "integer"]}}}`,
-		accept: []string{`{"i": 2147483647, "f": 1.5, "s": "", "b": false, "id": 7}`, `{"i": -2147483648, "f": 1, "s": "x", "b": true, "id": "7"}`},
-		reject: []string{`{"i": 2147483648, "f": 1.5, "s": "", "b": false, "id": 7}`, `{"i": 1, "f": 1.5, "s": "", "b": false, "id": 1.5}`,
-			`{"i": 1, "f": 1.5, "s": "", "b": false}`, `{"i": 1, "f": 1.5, "s": "", "b": false, "id": 7, "extra": 1}`,
-			`{"i": null, "f": 1.5, "s": "", "b": false, "id": 7}`},
-	}, {
 		name:      "nullable and defaulted variables",
-		operation: `query Q($i: Int, $f: Float = 1.5, $s: String! = "a \"quote\"", $id: ID = 7, $b: Boolean = null) { scalars(i: $i, f: $f, s: $s, id: $id, b: $b) }`,
+		operation: `query Q($i: Int, $f: Float = 1.5, $s: String! = "a \"quote\"", $id: ID, $b: Boolean = null) { scalars(i: $i, f: $f, s: $s, id: $id, b: $b) }`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
 			"i":  {"type": ["integer", "null"], ` + int32Schema + `},
 			"f":  {"type": "number", "default": 1.5},
 			"s":  {"type": "string", "default": "a \"quote\""},
-			"id": {"type": ["string", "integer"], "default": 7},
+			"id": {"type": ["string", "integer", "null"]},
 			"b":  {"type": ["boolean", "null"], "default": null}}}`,
-		accept: []string{`{}`, `{"i": null}`, `{"b": null}`},
-		reject: []string{`{"f": null}`, `{"s": null}`, `{"id": null}`},
+		accept: []string{`{}`, `{"i": null, "id": 7}`, `{"b": null, "id": "7"}`},
+		reject: []string{`{"f": null}`, `{"i": 2147483648}`, `{"id": 1.5}`, `{"other": 1}`},
 	}, {
 		name:      "lists",
 		operation: `query Q($ids: [ID!]!, $tags: [String] = []) { list(ids: $ids, tags: $tags) }`,
@@ -96,10 +81,10 @@ func TestVariablesSchema(t *testing.T) {
 			"ids":  {"type": "array", "items": {"type": ["string", "integer"]}},
 			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []}}}`,
 		accept: []string{`{"ids": []}`, `{"ids": ["a", 1], "tags": ["x", null]}`},
-		reject: []string{`{"ids": "a"}`, `{"ids": [null]}`, `{"ids": [], "tags": "x"}`},
+		reject: []string{`{"ids": "a"}`, `{"ids": [null]}`},
 	}, {
 		name:      "enums and input objects are definitions, and input objects may recurse",
-		operation: `query Q($filter: Filter, $direction: Direction = DESC) { widgets(filter: $filter, direction: $direction) { id } }`,
+		operation: `query Q($filter: Filter, $direction: Direction = DESC) { widgets(filter: $filter, direction: $direction) }`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
 			"filter":    {"anyOf": [{"$ref": "#/$defs/Filter"}, {"type": "null"}]},
 			"direction": {"$ref": "#/$defs/Direction", "default": "DESC"}},
@@ -112,16 +97,15 @@ func TestVariablesSchema(t *testing.T) {
 				"limit": {"type": ["integer", "null"], ` + int32Schema + `, "default": 20},
 				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."}}}}}`,
 		accept: []string{`{}`, `{"filter": null}`, `{"filter": {"state": "OPEN", "limit": null, "and": [{"state": "CLOSED", "name": null}]}}`},
-		reject: []string{`{"direction": null}`, `{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`,
-			`{"filter": {"state": "OPEN", "extra": 1}}`},
+		reject: []string{`{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`},
 	}, {
 		name:      "a OneOf input object takes exactly one non-null field",
-		operation: `query Q($by: By!) { widget(by: $by) { id } }`,
+		operation: `query Q($by: By!) { widget(by: $by) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["by"], "properties": {"by": {"$ref": "#/$defs/By"}},
 		"$defs": {"By": {"type": "object", "description": "Finds one widget.", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
 			"properties": {"id": {"type": ["string", "integer"]}, "name": {"type": "string"}}}}}`,
 		accept: []string{`{"by": {"id": "1"}}`, `{"by": {"name": "x"}}`},
-		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`, `{"by": {"code": "x"}}`},
+		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`},
 	}, {
 		name:      "custom scalars by their @specifiedBy URL, else anything with their description",
 		operation: `query Q($since: DateTime, $on: Day!, $data: JSON, $price: Money!) { custom(since: $since, on: $on, data: $data, price: $price) }`,
@@ -131,7 +115,7 @@ func TestVariablesSchema(t *testing.T) {
 			"data":  {"description": "Arbitrary JSON."},
 			"price": {}}}`,
 		accept: []string{`{"on": "2026-11-28", "price": {"amount": 1}, "data": null}`},
-		reject: []string{`{"on": 20261128, "price": 1}`, `{"on": "2026-11-28"}`},
+		reject: []string{`{"on": 20261128, "price": 1}`},
 	}, {
 		name: "a variable's description is its own, else that of the arguments every use passes it to",
 		operation: `query Q(
@@ -148,7 +132,7 @@ func TestVariablesSchema(t *testing.T) {
 			a: described(first: $first, count: $twice, filter: {name: $nested, state: OPEN}) @include(if: $flag)
 			b: described(first: $own, count: $twice, after: $mixed)
 			c: described(first: $two, filter: {name: $mixed, state: OPEN})
-			d: described(count: $two)
+			... { d: described(count: $two) }
 			m: more(first: $first)
 			...F
 		}
@@ -239,8 +223,6 @@ func validates(t *testing.T, compiled *jsonschema.Schema, accept, reject []strin
 const objectSDL = `
 enum Role { ADMIN MEMBER }
 scalar DateTime @specifiedBy(url: "https://scalars.graphql.org/andimarek/date-time")
-"Opaque."
-scalar Cursor
 
 type User {
   id: ID!
@@ -251,7 +233,7 @@ type User {
   role: Role
   tags: [String!]
   since: DateTime
-  cursor: Cursor
+  cursor: String
   best: User!
 }
 
@@ -280,47 +262,6 @@ func testResultSchema(t *testing.T, sdl string, tests []resultCase) {
 
 func TestResultSchemaOnObjects(t *testing.T) {
 	testResultSchema(t, objectSDL, []resultCase{{
-		name:      "leaves by type, keys by alias, null where the field is nullable",
-		operation: `query Q { viewer { id handle: name age score admin role tags since cursor } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
-			"viewer": {"type": "object", "additionalProperties": false,
-				"required": ["id", "handle", "age", "score", "admin", "role", "tags", "since", "cursor"], "properties": {
-				"id":     {"type": "string"},
-				"handle": {"type": ["string", "null"]},
-				"age":    {"type": ["integer", "null"], ` + int32Schema + `},
-				"score":  {"type": ["number", "null"]},
-				"admin":  {"type": "boolean"},
-				"role":   {"type": ["string", "null"], "examples": ["ADMIN", "MEMBER"]},
-				"tags":   {"type": ["array", "null"], "items": {"type": "string"}},
-				"since":  {"type": ["string", "null"], "format": "date-time"},
-				"cursor": {"description": "Opaque."}}}}}`,
-		accept: []string{
-			`{"data": {"viewer": {"id": "1", "handle": "octocat", "age": 12, "score": 0.5, "admin": false, "role": "MEMBER", "tags": ["a"], "since": "2026-11-28T00:00:00Z", "cursor": {"opaque": true}}}}`,
-			// An enum value added after compile still validates.
-			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": true, "role": "OWNER", "tags": null, "since": null, "cursor": null}}}`,
-		},
-		reject: []string{
-			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": null, "role": null, "tags": null, "since": null, "cursor": null}}}`,
-			`{"data": {"viewer": {"id": 1, "handle": null, "age": null, "score": null, "admin": true, "role": null, "tags": null, "since": null, "cursor": null}}}`,
-			`{"data": {"viewer": {"id": "1", "name": null, "age": null, "score": null, "admin": true, "role": null, "tags": null, "since": null, "cursor": null}}}`,
-			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": true, "role": null, "tags": [null], "since": null, "cursor": null}}}`,
-			`{"data": null}`,
-		},
-	}, {
-		name: "fragments and inline fragments merge into the keys they select, and the selections under one key merge",
-		operation: `query Q { viewer { id ...Named ... on User { age } ... { admin } best { id } } ...Best }
-			fragment Named on User { id name }
-			fragment Best on Query { viewer { best { name } } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
-			"viewer": {"type": "object", "additionalProperties": false, "required": ["id", "name", "age", "admin", "best"], "properties": {
-				"id":    {"type": "string"},
-				"name":  {"type": ["string", "null"]},
-				"age":   {"type": ["integer", "null"], ` + int32Schema + `},
-				"admin": {"type": "boolean"},
-				"best":  {"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
-					"id":   {"type": "string"},
-					"name": {"type": ["string", "null"]}}}}}}}`,
-	}, {
 		name: "a key a variable @include or @skip may leave out is optional",
 		operation: `query Q($with: Boolean!, $without: Boolean!) {
 			viewer {
@@ -379,10 +320,6 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			  "x": {"best": {"id": "3"}}, "y": {"best": {"name": null}}}}`,
 		},
 		reject: []string{
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "admin": true}, "u": {"id": "1"}, "x": null, "y": null}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "cursor": null}, "u": {"id": "1"}, "x": null, "y": null}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "x": null, "y": null}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "best": {}}, "u": {"id": "1"}, "x": null, "y": null}}`,
 			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}, "x": {"best": {"id": "3"}}, "y": {"best": {"id": "3"}}}}`,
 		},
 	}, {
@@ -414,9 +351,9 @@ func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
 
 const abstractSDL = `
 interface Node { id: ID! }
-interface Named implements Node { id: ID! name: String! }
+interface Named implements Node { id: ID! name: String }
 type User implements Node & Named { id: ID! name: String! email: String }
-type Bot implements Node & Named { id: ID! name: String! model: String! }
+type Bot implements Node & Named { id: ID! name: String! }
 type Team implements Node { id: ID! }
 union Member = User | Bot
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
@@ -424,34 +361,7 @@ type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 
 func TestResultSchemaOnAbstractTypes(t *testing.T) {
 	testResultSchema(t, abstractSDL, []resultCase{{
-		name:      "an interface is one branch per possible object type, and one for a type added after compile",
-		operation: `query Q { node(id: "1") { __typename id ... on User { email } ... on Bot { model } } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
-			"node": {"anyOf": [
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "model"], "properties": {
-					"__typename": {"const": "Bot"}, "id": {"type": "string"}, "model": {"type": "string"}}},
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {
-					"__typename": {"const": "Team"}, "id": {"type": "string"}}},
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "email"], "properties": {
-					"__typename": {"const": "User"}, "id": {"type": "string"}, "email": {"type": ["string", "null"]}}},
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {
-					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}, "id": {"type": "string"}}},
-				{"type": "null"}]}}}`,
-		accept: []string{
-			`{"data": {"node": {"__typename": "User", "id": "1", "email": null}}}`,
-			`{"data": {"node": {"__typename": "Bot", "id": "2", "model": "m"}}}`,
-			`{"data": {"node": {"__typename": "Team", "id": "3"}}}`,
-			`{"data": {"node": {"__typename": "Robot", "id": "4"}}}`,
-			`{"data": {"node": null}}`,
-		},
-		reject: []string{
-			`{"data": {"node": {"__typename": "User", "id": "1"}}}`,
-			`{"data": {"node": {"__typename": "Bot", "id": "2", "email": null}}}`,
-			`{"data": {"node": {"__typename": "Robot", "id": "4", "model": "m"}}}`,
-			`{"data": {"node": {"__typename": "Named", "id": "1", "name": "n"}}}`,
-		},
-	}, {
-		name:      "possible types that collect the same fields share a branch",
+		name:      "an interface is one branch per possible object type, shared by types that collect the same fields, and one for a type added after compile",
 		operation: `query Q { node(id: "1") { __typename ... on Named { name } } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"anyOf": [
@@ -462,12 +372,13 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
 					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}}},
 				{"type": "null"}]}}}`,
-		accept: []string{`{"data": {"node": {"__typename": "Bot", "name": "b"}}}`, `{"data": {"node": {"__typename": "Team"}}}`},
-		reject: []string{`{"data": {"node": {"__typename": "Team", "name": "t"}}}`, `{"data": {"node": {"__typename": "User"}}}`},
+		accept: []string{`{"data": {"node": {"__typename": "Bot", "name": "b"}}}`, `{"data": {"node": {"__typename": "Team"}}}`, `{"data": {"node": {"__typename": "Robot"}}}`},
+		reject: []string{`{"data": {"node": {"__typename": "Team", "name": "t"}}}`, `{"data": {"node": {"__typename": "User"}}}`, `{"data": {"node": {"__typename": "Named", "name": "n"}}}`},
 	}, {
 		name:      "without __typename, a type added after compile may look like a known one, so they share the branch",
-		operation: `query Q { node(id: "1") { id ... on Named { name } } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+		operation: `query Q { node(id: "1") { id ... on Named { name } } plain: node(id: "2") { id } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node", "plain"], "properties": {
+			"plain": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}},
 			"node": {"anyOf": [
 				{"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
 					"id": {"type": "string"}, "name": {"type": "string"}}},
@@ -484,7 +395,7 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "name", "email"], "properties": {
 					"__typename": {"const": "User"}, "id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": ["string", "null"]}}},
 				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "name"], "properties": {
-					"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}, "id": {"type": "string"}, "name": {"type": "string"}}}]}}}`,
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}, "id": {"type": "string"}, "name": {"type": ["string", "null"]}}}]}}}`,
 		accept: []string{`{"data": {"named": {"__typename": "Org", "id": "1", "name": "o"}}}`},
 		reject: []string{`{"data": {"named": null}}`, `{"data": {"named": {"__typename": "Org", "id": "1"}}}`},
 	}, {

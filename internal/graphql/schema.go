@@ -326,16 +326,45 @@ func setDescription(schema map[string]any, description string) {
 	}
 }
 
-// resultSchema is a tool's output schema, from the selection set of operation: the envelope Operation.Result builds,
-// whose data is exactly what the selection set resolves to. data is never null there: a response without data is an
-// error result.
+// resultSchema is a tool's output schema, from the selection set of operation: the structured result Operation.Result
+// builds. Its data is exactly what the selection set resolves to, and never null: a response without data is an error
+// result. Its errors say which fields failed; many hosts give the model the structured result alone, so the description
+// of errors is one of the few places that says a result with errors is partial. Each error is the specification's
+// error shape without locations, which point into a document the agent never wrote.
+// https://spec.graphql.org/September2025/#sec-Errors
 func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
 	root := api.Query
 	if operation.Operation == ast.Mutation {
 		root = api.Mutation
 	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
-	return envelopeSchema(walk.selection(root, []occurrence{{set: operation.SelectionSet}}))
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"data": walk.selection(root, []occurrence{{set: operation.SelectionSet}}),
+			"errors": map[string]any{
+				"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
+				"type":        "array",
+				"minItems":    1,
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"message":    map[string]any{"type": "string"},
+						"path":       map[string]any{"type": "array", "items": map[string]any{"type": []any{"string", "integer"}}},
+						"extensions": map[string]any{"type": "object"},
+					},
+					"required":             []any{"message"},
+					"additionalProperties": false,
+				},
+			},
+			"extensions": map[string]any{
+				"description": "What the API reports beside the data, such as query cost or rate-limit state.",
+				"type":        "object",
+			},
+		},
+		"required":             []any{"data"},
+		"additionalProperties": false,
+	}
 }
 
 // selections builds the schemas of the values selection sets resolve to, following the specification's field
@@ -408,19 +437,15 @@ func (w selections) composite(definition *ast.Definition, occurrences []occurren
 	})
 	slices.SortFunc(objects, func(a, b *ast.Definition) int { return strings.Compare(a.Name, b.Name) })
 	// Group the possible types by the schema each collects, built with a placeholder __typename.
-	var groups [][]*ast.Definition
-	byShape := map[string]int{}
+	byShape := map[string][]*ast.Definition{}
 	for _, object := range objects {
 		shape := marshal(w.object(object, map[string]any{}, occurrences))
-		if group, shared := byShape[shape]; shared {
-			groups[group] = append(groups[group], object)
-			continue
-		}
-		byShape[shape] = len(groups)
-		groups = append(groups, []*ast.Definition{object})
+		byShape[shape] = append(byShape[shape], object)
 	}
 	schemas := []any{}
-	for _, group := range groups {
+	for _, group := range slices.SortedFunc(maps.Values(byShape), func(a, b []*ast.Definition) int {
+		return strings.Compare(a[0].Name, b[0].Name)
+	}) {
 		typename := map[string]any{"const": group[0].Name}
 		if len(group) > 1 {
 			typename = map[string]any{"enum": names(group)}
@@ -584,39 +609,4 @@ func (g guard) implies(h guard) bool {
 		}
 	}
 	return true
-}
-
-// envelopeSchema is a tool's output schema: the structured result Operation.Result builds, whose data is the
-// selection set's value and whose errors say which fields failed. Many hosts give the model the structured result
-// alone, so the description of errors is one of the few places that says a result with errors is partial. Its items
-// are the specification's error shape without locations, which point into a document the agent never wrote.
-// https://spec.graphql.org/September2025/#sec-Errors
-func envelopeSchema(data map[string]any) map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"data": data,
-			"errors": map[string]any{
-				"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
-				"type":        "array",
-				"minItems":    1,
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"message":    map[string]any{"type": "string"},
-						"path":       map[string]any{"type": "array", "items": map[string]any{"type": []any{"string", "integer"}}},
-						"extensions": map[string]any{"type": "object"},
-					},
-					"required":             []any{"message"},
-					"additionalProperties": false,
-				},
-			},
-			"extensions": map[string]any{
-				"description": "What the API reports beside the data, such as query cost or rate-limit state.",
-				"type":        "object",
-			},
-		},
-		"required":             []any{"data"},
-		"additionalProperties": false,
-	}
 }
