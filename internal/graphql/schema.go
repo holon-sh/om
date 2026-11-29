@@ -537,12 +537,16 @@ func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any
 	}
 	// Declarations whose values select the same shape are one alternative.
 	var schemas []any
-	seen := map[string]bool{}
+	seenType, seenShape := map[string]bool{}, map[string]bool{}
 	for _, o := range f {
-		schema := w.typed(o.field.Definition.Type, f)
-		if shape := marshal(schema); !seen[shape] {
-			seen[shape] = true
-			schemas = append(schemas, schema)
+		t := o.field.Definition.Type
+		if key := t.String(); !seenType[key] {
+			seenType[key] = true
+			schema := w.typed(t, f)
+			if shape := marshal(schema); !seenShape[shape] {
+				seenShape[shape] = true
+				schemas = append(schemas, schema)
+			}
 		}
 	}
 	if len(schemas) == 1 {
