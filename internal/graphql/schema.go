@@ -200,8 +200,8 @@ func scalarSchema(definition *ast.Definition) map[string]any {
 		return map[string]any{"type": "string"}
 	}
 	if specifiedBy := definition.Directives.ForName("specifiedBy"); specifiedBy != nil {
-		if schema, known := specifiedScalars[strings.TrimSuffix(specifiedBy.Arguments.ForName("url").Value.Raw, ".html")]; known {
-			return maps.Clone(schema)
+		if format, known := specifiedScalars[strings.TrimSuffix(specifiedBy.Arguments.ForName("url").Value.Raw, ".html")]; known {
+			return map[string]any{"type": "string", "format": format}
 		}
 	}
 	schema := map[string]any{}
@@ -209,7 +209,7 @@ func scalarSchema(definition *ast.Definition) map[string]any {
 	return schema
 }
 
-// specifiedScalars maps the @specifiedBy URLs om knows to the schema of the scalar's JSON value. An entry is a
+// specifiedScalars maps the @specifiedBy URLs om knows to the format of the scalar's JSON value. An entry is a
 // scalar specification whose JSON form is a string and every one of whose values satisfies a JSON Schema format of
 // the same meaning (https://json-schema.org/draft/2020-12/json-schema-validation#name-defined-formats). A scalar may
 // be stricter than its format: andimarek/date-time fixes three fraction digits, for example. A scalar looser than
@@ -219,17 +219,17 @@ func scalarSchema(definition *ast.Definition) map[string]any {
 //
 // A URL is written without the ".html" that scalars.graphql.org's index links to; scalarSchema reads either.
 // https://scalars.graphql.org
-var specifiedScalars = map[string]map[string]any{
-	"https://scalars.graphql.org/andimarek/date-time":          {"type": "string", "format": "date-time"},
-	"https://scalars.graphql.org/andimarek/local-date":         {"type": "string", "format": "date"},
-	"https://scalars.graphql.org/apollographql/instant-v0.1":   {"type": "string", "format": "date-time"},
-	"https://scalars.graphql.org/apollographql/localdate-v0.1": {"type": "string", "format": "date"},
-	"https://scalars.graphql.org/chillicream/date":             {"type": "string", "format": "date"},
-	"https://scalars.graphql.org/chillicream/date-time":        {"type": "string", "format": "date-time"},
-	"https://scalars.graphql.org/chillicream/local-date":       {"type": "string", "format": "date"},
-	"https://scalars.graphql.org/chillicream/uri":              {"type": "string", "format": "uri-reference"},
-	"https://scalars.graphql.org/chillicream/url":              {"type": "string", "format": "uri"},
-	"https://scalars.graphql.org/chillicream/uuid":             {"type": "string", "format": "uuid"},
+var specifiedScalars = map[string]string{
+	"https://scalars.graphql.org/andimarek/date-time":          "date-time",
+	"https://scalars.graphql.org/andimarek/local-date":         "date",
+	"https://scalars.graphql.org/apollographql/instant-v0.1":   "date-time",
+	"https://scalars.graphql.org/apollographql/localdate-v0.1": "date",
+	"https://scalars.graphql.org/chillicream/date":             "date",
+	"https://scalars.graphql.org/chillicream/date-time":        "date-time",
+	"https://scalars.graphql.org/chillicream/local-date":       "date",
+	"https://scalars.graphql.org/chillicream/uri":              "uri-reference",
+	"https://scalars.graphql.org/chillicream/url":              "uri",
+	"https://scalars.graphql.org/chillicream/uuid":             "uuid",
 }
 
 func enumValues(definition *ast.Definition) []any {
@@ -338,33 +338,23 @@ func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[strin
 		root = api.Mutation
 	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"data": walk.selection(root, []occurrence{{set: operation.SelectionSet}}),
-			"errors": map[string]any{
-				"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
-				"type":        "array",
-				"minItems":    1,
-				"items": map[string]any{
-					"type": "object",
-					"properties": map[string]any{
-						"message":    map[string]any{"type": "string"},
-						"path":       map[string]any{"type": "array", "items": map[string]any{"type": []any{"string", "integer"}}},
-						"extensions": map[string]any{"type": "object"},
-					},
-					"required":             []any{"message"},
-					"additionalProperties": false,
-				},
-			},
-			"extensions": map[string]any{
-				"description": "What the API reports beside the data, such as query cost or rate-limit state.",
-				"type":        "object",
-			},
+	return closed(map[string]any{
+		"data": walk.selection(root, []occurrence{{set: operation.SelectionSet}}),
+		"errors": map[string]any{
+			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
+			"type":        "array",
+			"minItems":    1,
+			"items": closed(map[string]any{
+				"message":    map[string]any{"type": "string"},
+				"path":       map[string]any{"type": "array", "items": map[string]any{"type": []any{"string", "integer"}}},
+				"extensions": map[string]any{"type": "object"},
+			}, []any{"message"}),
 		},
-		"required":             []any{"data"},
-		"additionalProperties": false,
-	}
+		"extensions": map[string]any{
+			"description": "What the API reports beside the data, such as query cost or rate-limit state.",
+			"type":        "object",
+		},
+	}, []any{"data"})
 }
 
 // selections builds the schemas of the values selection sets resolve to, following the specification's field

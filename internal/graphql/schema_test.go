@@ -186,11 +186,12 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 	if err != nil {
 		t.Fatal(err)
 	}
-	var gotValue, wantValue any
-	if err := json.Unmarshal(got, &gotValue); err != nil {
+	gotValue, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := json.Unmarshal([]byte(want), &wantValue); err != nil {
+	wantValue, err := jsonschema.UnmarshalJSON(strings.NewReader(want))
+	if err != nil {
 		t.Fatalf("want: %v", err)
 	}
 	if !reflect.DeepEqual(gotValue, wantValue) {
