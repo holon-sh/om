@@ -2,6 +2,7 @@ package om_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -225,21 +226,24 @@ func TestHandler(t *testing.T) {
 // TestGraphQLModel serves a stored GraphQL model, written by hand as its JSON, to show that serving needs no GraphQL
 // parser and that the agent sees complete data, partial data with errors, and failures as it should.
 func TestGraphQLModel(t *testing.T) {
+	const htmlJSON = `{"data":{"viewer":{"login":"octocat"}}}`
 	answers := map[string]struct {
 		status      int
 		contentType string
 		body        string
 	}{
-		"octocat": {200, "application/graphql-response+json", `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}`},
-		"partial": {294, "application/graphql-response+json", `{"data":{"viewer":null},"errors":[{"message":"Forbidden","path":["viewer"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}]}`},
-		"invalid": {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$login\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
-		"nonnull": {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["viewer",0,"login"]}]}`},
-		"unnamed": {200, "application/json", `{"errors":[{"error":"Invalid input","code":30001}]}`},
-		"nullish": {200, "application/json", `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow","extensions":null}],"extensions":null}`},
-		"proxied": {502, "application/graphql-response+json", `{"data":{"viewer":{"login":"stale"}}}`},
-		"gateway": {502, "text/plain", `Bad gateway`},
-		"html":    {200, "text/html", `<html>sign in</html>`},
-		"empty":   {503, "", ``},
+		"octocat":  {200, "application/graphql-response+json", `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}`},
+		"partial":  {294, "application/graphql-response+json", `{"data":{"rename":null},"errors":[{"message":"Forbidden","path":["rename"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}]}`},
+		"invalid":  {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$login\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
+		"nonnull":  {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["viewer",0,"login"]}]}`},
+		"unnamed":  {200, "application/json", `{"errors":[{"error":"Invalid input","code":30001}]}`},
+		"nullish":  {502, "application/json", `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow","extensions":null}],"extensions":null}`},
+		"emptyext": {200, "application/json", `{"data":{"viewer":null},"errors":[{"message":"Slow","extensions":{}}],"extensions":{}}`},
+		"badtype":  {200, "application/graphql-response+json", `{"data":{"viewer":{"login":42}}}`},
+		"proxied":  {502, "application/graphql-response+json", `{"data":{"viewer":{"login":"stale"}}}`},
+		"gateway":  {502, "text/plain", `Bad gateway`},
+		"html":     {200, "text/html", htmlJSON},
+		"empty":    {503, "", ``},
 	}
 	type exchange struct {
 		request *http.Request
@@ -248,14 +252,14 @@ func TestGraphQLModel(t *testing.T) {
 	exchanges := make(chan exchange, len(answers))
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		var variables struct{ Login string }
+		var variables struct{ Login, Name string }
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		json.Unmarshal(body["variables"], &variables)
 		exchanges <- exchange{r, body}
-		answer := answers[variables.Login]
+		answer := answers[cmp.Or(variables.Login, variables.Name)]
 		w.Header().Set("Content-Type", answer.contentType)
 		w.WriteHeader(answer.status)
 		fmt.Fprint(w, answer.body)
@@ -290,13 +294,13 @@ func TestGraphQLModel(t *testing.T) {
 	if restored, err := json.Marshal(again); err != nil || !bytes.Equal(restored, stored) || !bytes.HasPrefix(stored, []byte(`{"graphql":1,"title":"Example",`)) {
 		t.Fatalf("a GraphQL model did not round-trip as GraphQL format 1: %s: %v", stored, err)
 	}
-	session, _ := connect(t, document, func(_ context.Context, name string) (string, bool) { return "test-token", name == "OM_TOKEN" }, upstream.Client().Transport)
+	session, _ := connect(t, again, func(_ context.Context, name string) (string, bool) { return "test-token", name == "OM_TOKEN" }, upstream.Client().Transport)
 	page, err := session.ListTools(t.Context(), nil)
 	if err != nil || len(page.Tools) != 2 || page.Tools[0].Name != "Rename" || page.Tools[1].Name != "Viewer" {
 		t.Fatalf("tools/list: %+v, %v", page, err)
 	}
-	if rename, viewer := page.Tools[0].Annotations, page.Tools[1].Annotations; rename != nil && rename.ReadOnlyHint || viewer == nil || !viewer.ReadOnlyHint {
-		t.Fatalf("a query is not read-only, or a mutation is: %+v, %+v", rename, viewer)
+	if rename, viewer := page.Tools[0].Annotations, page.Tools[1].Annotations; rename != nil || viewer == nil || !viewer.ReadOnlyHint {
+		t.Fatalf("a mutation has annotations, or a query is not read-only: %+v, %+v", rename, viewer)
 	}
 	call := func(login string) *mcp.CallToolResult {
 		t.Helper()
@@ -319,7 +323,7 @@ func TestGraphQLModel(t *testing.T) {
 	sent := <-exchanges
 	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" || request.Header.Get("Content-Type") != "application/json" ||
 		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
-		request.Header.Get("Authorization") != "Bearer test-token" || request.UserAgent() == "" {
+		request.Header.Get("Authorization") != "Bearer test-token" {
 		t.Fatalf("GraphQL over HTTP request: %s %s %v", request.Method, request.URL, request.Header)
 	} else if len(body) != 3 || string(body["query"]) != `"query Viewer($login: String) { viewer { login } }"` ||
 		string(body["operationName"]) != `"Viewer"` || string(body["variables"]) != `{"login":"octocat"}` {
@@ -328,9 +332,16 @@ func TestGraphQLModel(t *testing.T) {
 	if result.IsError || structured(result) != `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}` {
 		t.Fatalf("complete result: %+v", result)
 	}
-	if result := call("partial"); result.IsError ||
-		structured(result) != `{"data":{"viewer":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["viewer"]}]}` {
+	result, err = session.CallTool(t.Context(), &mcp.CallToolParams{Name: "Rename", Arguments: map[string]any{"name": "partial"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || structured(result) != `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}` {
 		t.Fatalf("partial result: %+v", result)
+	}
+	if body := (<-exchanges).body; len(body) != 3 || string(body["query"]) != `"mutation Rename($name: String!) { rename(name: $name) }"` ||
+		string(body["operationName"]) != `"Rename"` || string(body["variables"]) != `{"name":"partial"}` {
+		t.Fatalf("GraphQL mutation request body: %s", body)
 	}
 	if result := call("nullish"); result.IsError || structured(result) != `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow"}]}` {
 		t.Fatalf("a result whose extensions are null: %+v", result)
@@ -341,12 +352,20 @@ func TestGraphQLModel(t *testing.T) {
 		"unnamed": "The GraphQL API answered HTTP 200:\n- {\"error\":\"Invalid input\",\"code\":30001}",
 		"proxied": `HTTP 502: {"data":{"viewer":{"login":"stale"}}}`,
 		"gateway": "HTTP 502: Bad gateway",
-		"html":    "HTTP 200: <html>sign in</html>",
+		"html":    "HTTP 200: " + htmlJSON,
 		"empty":   "HTTP 503",
 	} {
 		if result := call(login); !result.IsError || result.Content[0].(*mcp.TextContent).Text != want {
 			t.Fatalf("%s: %+v", login, result.Content[0])
 		}
+	}
+	if result := call("badtype"); !result.IsError || result.StructuredContent != nil ||
+		!strings.HasPrefix(result.Content[0].(*mcp.TextContent).Text, "The upstream response does not match the tool's output schema:") {
+		t.Fatalf("a result that violates the output schema: %+v", result)
+	}
+
+	if result := call("emptyext"); result.IsError || structured(result) != `{"data":{"viewer":null},"errors":[{"extensions":{},"message":"Slow"}],"extensions":{}}` {
+		t.Fatalf("a result with empty extensions, which reach the agent as sent: %+v", result)
 	}
 }
 

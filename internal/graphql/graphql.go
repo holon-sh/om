@@ -72,8 +72,6 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	return decoded, nil
 }
 
-func (o Operation) Listing() core.Tool { return o.Tool }
-
 // Annotations mark a query read-only, which the GraphQL specification makes it: "a read-only fetch". A mutation gets
 // no hints, so clients treat it as possibly destructive and not idempotent.
 // https://spec.graphql.org/September2025/#sec-Language.Operations
@@ -107,13 +105,13 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 }
 
 // envelope is a GraphQL response as om reads it, and, once read, the structured result the agent receives. Data is
-// nil when the response has no data entry, and "null" when execution failed before any field resolved. Extensions
-// are a map, as the specification says, so a server's null in their place reads as none.
+// nil when the response has no data or null data, which execution gives when it fails before any field resolves.
+// Extensions are a map, as the specification says, so a server's null in their place reads as none.
 // https://spec.graphql.org/September2025/#sec-Response-Format
 type envelope struct {
-	Data       json.RawMessage            `json:"data"`
+	Data       *json.RawMessage           `json:"data"`
 	Errors     []fieldError               `json:"errors,omitempty"`
-	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
+	Extensions map[string]json.RawMessage `json:"extensions,omitzero"`
 }
 
 // fieldError is the part of a GraphQL error the agent can act on. Locations are left out: they point into a document
@@ -121,7 +119,7 @@ type envelope struct {
 type fieldError struct {
 	Message    string                     `json:"message"`
 	Path       []any                      `json:"path,omitempty"`
-	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
+	Extensions map[string]json.RawMessage `json:"extensions,omitzero"`
 }
 
 // UnmarshalJSON reads one error. The specification requires a message; for an API whose error has none, the message
@@ -175,14 +173,12 @@ func read(response core.Response) (envelope, error) {
 	var answer envelope
 	parsed := (mediaType == graphQLResponse || mediaType == "application/json") && json.Unmarshal([]byte(response.Body), &answer) == nil
 	switch {
-	case parsed && answer.Data != nil && string(answer.Data) != "null" && (mediaType != graphQLResponse || response.Status/100 == 2):
+	case parsed && answer.Data != nil && (mediaType != graphQLResponse || response.Status/100 == 2):
 		return answer, nil
 	case parsed && len(answer.Errors) != 0:
 		return envelope{}, core.Refusal(failed(response.Status, answer.Errors))
-	case response.Body == "":
-		return envelope{}, core.Refusal(fmt.Sprintf("HTTP %d", response.Status))
 	default:
-		return envelope{}, core.Refusal(fmt.Sprintf("HTTP %d: %s", response.Status, response.Body))
+		return envelope{}, response.Refusal()
 	}
 }
 
@@ -196,7 +192,8 @@ func failed(status int, errors []fieldError) string {
 	for _, e := range errors {
 		text += "\n- " + e.Message
 		var code string
-		if json.Unmarshal(e.Extensions["code"], &code) == nil && code != "" {
+		json.Unmarshal(e.Extensions["code"], &code)
+		if code != "" {
 			text += " (" + code + ")"
 		}
 		if len(e.Path) != 0 {
