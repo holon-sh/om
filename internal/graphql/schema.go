@@ -527,13 +527,19 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	return closed(properties, required)
 }
 
-// declaredElsewhere is the schema of a key selected only under other interfaces or unions: any of the types they
-// declare its field with.
-func (w selections) declaredElsewhere(f field) map[string]any {
+// value is the schema of what the key f resolves to, declared being its field on the type collected for. Without one,
+// the key is selected only under other interfaces or unions, which may declare the field with different types: a type
+// added after compile resolves it with one of them, so the value is any of their whole schemas, never a list mixing
+// their items.
+func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
+	if declared != nil {
+		return w.typed(declared.Type, f)
+	}
+	// Declarations whose values select the same shape are one alternative.
 	var schemas []any
 	seen := map[string]bool{}
 	for _, o := range f {
-		schema := w.selection(w.api.Types[o.field.Definition.Type.Name()], f)
+		schema := w.typed(o.field.Definition.Type, f)
 		if shape := marshal(schema); !seen[shape] {
 			seen[shape] = true
 			schemas = append(schemas, schema)
@@ -545,12 +551,9 @@ func (w selections) declaredElsewhere(f field) map[string]any {
 	return map[string]any{"anyOf": schemas}
 }
 
-// value is the schema of what the key f resolves to, declared being its field on the type collected for. Without one,
-// the key is selected only under other interfaces or unions, which validation lets declare the field with different
-// composite types but the same list and non-null shape (https://spec.graphql.org/September2025/#SameResponseShape()),
-// so that shape is the first occurrence's and the named type any of theirs.
-func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
-	return typeSchema(w.api, cmp.Or(declared, f[0].field.Definition).Type, func(definition *ast.Definition) map[string]any {
+// typed is the schema of a value of type t that the occurrences f select on.
+func (w selections) typed(t *ast.Type, f field) map[string]any {
+	return typeSchema(w.api, t, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
 		case ast.Scalar:
 			return scalarSchema(definition)
@@ -558,9 +561,6 @@ func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any
 			// Open, because APIs add enum values without a new version and a result must not fail the tool when one
 			// does.
 			return map[string]any{"type": "string", "examples": enumValues(definition)}
-		}
-		if declared == nil {
-			return w.declaredElsewhere(f)
 		}
 		return w.selection(definition, f)
 	})

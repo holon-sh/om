@@ -364,14 +364,14 @@ func compile(t *testing.T, data []byte) *jsonschema.Schema {
 
 const abstractSDL = `
 interface Node { id: ID! }
-interface Named implements Node { id: ID! name: String friend: Node }
-type User implements Node & Named { id: ID! name: String! email: String friend: Node }
-type Bot implements Node & Named { id: ID! name: String! friend: Node }
-type Team implements Node & Owned { id: ID! friend: OwnedMember }
+interface Named implements Node { id: ID! name: String friend: Node pals: [Node!]! }
+type User implements Node & Named { id: ID! name: String! email: String friend: Node pals: [Node!]! }
+type Bot implements Node & Named { id: ID! name: String! friend: Node pals: [Node!]! }
+type Team implements Node & Owned { id: ID! pals: [OwnedMember!]! }
 union Member = User | Bot
 type OwnedOnly { handle: String! }
 union OwnedMember = Bot | OwnedOnly
-interface Owned { friend: OwnedMember }
+interface Owned { pals: [OwnedMember!]! }
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `
 
@@ -383,8 +383,8 @@ const friendSchema = `{"anyOf": [
 	{"type": "object", "additionalProperties": false, "properties": {"name": {"type": ["string", "null"]}}},
 	{"type": "null"}]}`
 
-// nodeFriendBranches are the branches of friend { __typename ... on Team { id } } on Node; botFriend and
-// unknownOwnedFriend are branches of friend { __typename ... on OwnedOnly { handle } } on OwnedMember.
+// nodeFriendBranches are the branches of pals { __typename ... on Team { id } } on Node; botFriend and
+// unknownOwnedFriend are branches of pals { __typename ... on OwnedOnly { handle } } on OwnedMember.
 const (
 	nodeFriendBranches = `
 		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"enum": ["Bot", "User"]}}},
@@ -427,51 +427,56 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
 	}, {
-		name: "a key a type added after compile has only under other interfaces is any of the types they declare it with",
+		name: "a key a type added after compile has only under other interfaces is any of the types they declare it with, whole",
 		operation: `query Q {
 			node(id: "1") {
 				__typename
-				... on Named { friend { __typename ... on Team { id } } }
+				... on Named { pals { __typename ... on Team { id } } }
 				...Friendly
-				... on Owned { friend { __typename ... on OwnedOnly { handle } } }
+				... on Owned { pals { __typename ... on OwnedOnly { handle } } }
 			}
 		}
-			fragment Friendly on Named { friend { __typename } }`,
+			fragment Friendly on Named { pals { __typename } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"anyOf": [
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
-					"__typename": {"enum": ["Bot", "User"]}, "friend": {"anyOf": [` + nodeFriendBranches + `, {"type": "null"}]}}},
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
-					"__typename": {"const": "Team"}, "friend": {"anyOf": [` + botFriend + `,
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "pals"], "properties": {
+					"__typename": {"enum": ["Bot", "User"]}, "pals": {"type": "array", "items": {"anyOf": [` + nodeFriendBranches + `]}}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "pals"], "properties": {
+					"__typename": {"const": "Team"}, "pals": {"type": "array", "items": {"anyOf": [` + botFriend + `,
 						{"type": "object", "additionalProperties": false, "required": ["__typename", "handle"], "properties": {"__typename": {"const": "OwnedOnly"}, "handle": {"type": "string"}}},
-						` + unknownOwnedFriend + `, {"type": "null"}]}}},
+						` + unknownOwnedFriend + `]}}}},
 				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
 					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}},
-					"friend": {"anyOf": [{"anyOf": [` + strings.Replace(nodeFriendBranches, `["__typename", "id"]`, `["__typename"]`, 1) + `]}, {"anyOf": [` + botFriend + `,
-						{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"const": "OwnedOnly"}, "handle": {"type": "string"}}},
-						` + unknownOwnedFriend + `]}, {"type": "null"}]}}},
+					"pals": {"anyOf": [
+						{"type": "array", "items": {"anyOf": [` + strings.Replace(nodeFriendBranches, `["__typename", "id"]`, `["__typename"]`, 1) + `]}},
+						{"type": "array", "items": {"anyOf": [` + botFriend + `,
+							{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"const": "OwnedOnly"}, "handle": {"type": "string"}}},
+							` + unknownOwnedFriend + `]}}]}}},
 				{"type": "null"}]}}}`,
 		accept: []string{
-			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "Guild"}}}}`,
 			`{"data": {"node": {"__typename": "Org"}}}`,
-			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "Team", "id": "1"}}}}`,
-			`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "OwnedOnly", "handle": "o"}}}}`,
+			`{"data": {"node": {"__typename": "Org", "pals": [{"__typename": "Team", "id": "1"}, {"__typename": "Guild"}]}}}`,
+			`{"data": {"node": {"__typename": "Org", "pals": [{"__typename": "OwnedOnly", "handle": "o"}]}}}`,
 		},
-		reject: []string{`{"data": {"node": {"__typename": "Org", "friend": {}}}}`},
+		reject: []string{
+			// A new type resolves pals with one interface's declaration: Node's or OwnedMember's items, never both.
+			`{"data": {"node": {"__typename": "Org", "pals": [{"__typename": "Team", "id": "1"}, {"__typename": "OwnedOnly", "handle": "o"}]}}}`,
+			`{"data": {"node": {"__typename": "Org", "pals": [{}]}}}`,
+		},
 	}, {
 		name: "other interfaces with the same selected shape share a branch",
 		operation: `query Q {
 			node(id: "1") {
-				... on Named { friend { __typename @skip(if: true) } }
-				... on Owned { friend { __typename @skip(if: true) } }
+				... on Named { pals { __typename @skip(if: true) } }
+				... on Owned { pals { __typename @skip(if: true) } }
 			}
 		}`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"anyOf": [
-				{"type": "object", "additionalProperties": false, "required": ["friend"], "properties": {
-					"friend": {"type": ["object", "null"], "additionalProperties": false, "properties": {}}}},
+				{"type": "object", "additionalProperties": false, "required": ["pals"], "properties": {
+					"pals": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {}}}}},
 				{"type": "object", "additionalProperties": false, "properties": {
-					"friend": {"type": ["object", "null"], "additionalProperties": false, "properties": {}}}},
+					"pals": {"type": "array", "items": {"type": "object", "additionalProperties": false, "properties": {}}}}},
 				{"type": "null"}]}}}`,
 	}, {
 		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
