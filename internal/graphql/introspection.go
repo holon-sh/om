@@ -17,7 +17,8 @@ import (
 // It asks twice, and never guesses. Servers that predate an edition reject the introspection fields it added, so
 // Introspect first asks which fields, and which arguments of those fields, the introspection types have, and then asks
 // for the whole schema with every field that server has: the schema's description, specifiedByURL and isRepeatable
-// (October 2021), and isOneOf and deprecated arguments and input fields (September 2025). Both requests are Operations
+// (October 2021), isOneOf and deprecated arguments and input fields (September 2025), and deprecated directives, which
+// graphql-js 17 lists only when asked, as its experimental directive deprecation. Both requests are Operations
 // sent like any tool's, and their responses are read as a tool's are: a request error or null data fails Introspect
 // with the API's errors.
 // https://spec.graphql.org/September2025/#sec-Schema-Introspection
@@ -73,7 +74,7 @@ func introspectionQuery(supported map[string]bool) string {
     mutationType { name }
     subscriptionType { name }
     types { ...FullType }
-    directives {
+    directives` + includeDeprecated("__Schema", "directives") + ` {
       name
       description
       ` + field("__Directive", "isRepeatable") + `
