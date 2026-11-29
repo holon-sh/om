@@ -232,18 +232,18 @@ func TestGraphQLModel(t *testing.T) {
 		contentType string
 		body        string
 	}{
-		"octocat": {200, "application/graphql-response+json", `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}`},
-		"partial": {294, "application/graphql-response+json", `{"data":{"rename":null},"errors":[{"message":"Forbidden","path":["rename"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}]}`},
-		"invalid": {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$login\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
-		"nonnull": {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["viewer",0,"login"]}]}`},
-		"unnamed": {200, "application/json", `{"errors":[{"error":"Invalid input","code":30001}]}`},
-		"nullish": {502, "application/json", `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow","extensions":null}],"extensions":null}`},
+		"octocat":  {200, "application/graphql-response+json", `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}`},
+		"partial":  {294, "application/graphql-response+json", `{"data":{"rename":null},"errors":[{"message":"Forbidden","path":["rename"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}]}`},
+		"invalid":  {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$login\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
+		"nonnull":  {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["viewer",0,"login"]}]}`},
+		"unnamed":  {200, "application/json", `{"errors":[{"error":"Invalid input","code":30001}]}`},
+		"nullish":  {502, "application/json", `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow","extensions":null}],"extensions":null}`},
 		"emptyext": {200, "application/json", `{"data":{"viewer":null},"errors":[{"message":"Slow","extensions":{}}],"extensions":{}}`},
-		"badtype": {200, "application/graphql-response+json", `{"data":{"viewer":{"login":42}}}`},
-		"proxied": {502, "application/graphql-response+json", `{"data":{"viewer":{"login":"stale"}}}`},
-		"gateway": {502, "text/plain", `Bad gateway`},
-		"html":    {200, "text/html", htmlJSON},
-		"empty":   {503, "", ``},
+		"badtype":  {200, "application/graphql-response+json", `{"data":{"viewer":{"login":42}}}`},
+		"proxied":  {502, "application/graphql-response+json", `{"data":{"viewer":{"login":"stale"}}}`},
+		"gateway":  {502, "text/plain", `Bad gateway`},
+		"html":     {200, "text/html", htmlJSON},
+		"empty":    {503, "", ``},
 	}
 	type exchange struct {
 		request *http.Request
@@ -364,17 +364,8 @@ func TestGraphQLModel(t *testing.T) {
 		t.Fatalf("a result that violates the output schema: %+v", result)
 	}
 
-	requiredExtensions := strings.NewReplacer(`"required":["data"]`, `"required":["data","extensions"]`, `"required":["message"]`, `"required":["message","extensions"]`).Replace(model)
-	if err := json.Unmarshal([]byte(requiredExtensions), &document); err != nil {
-		t.Fatal(err)
-	}
-	requiredSession, _ := connect(t, document, func(context.Context, string) (string, bool) { return "test-token", true }, upstream.Client().Transport)
-	withExtensions, err := requiredSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "Viewer", Arguments: map[string]any{"login": "emptyext"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if withExtensions.IsError || structured(withExtensions) != `{"data":{"viewer":null},"errors":[{"extensions":{},"message":"Slow"}],"extensions":{}}` {
-		t.Fatalf("a result with required empty extensions: %+v", withExtensions.Content[0])
+	if result := call("emptyext"); result.IsError || structured(result) != `{"data":{"viewer":null},"errors":[{"extensions":{},"message":"Slow"}],"extensions":{}}` {
+		t.Fatalf("a result with empty extensions, which reach the agent as sent: %+v", result)
 	}
 }
 

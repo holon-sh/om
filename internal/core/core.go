@@ -31,6 +31,7 @@ type Tool struct {
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 }
 
+// Listing is the tool as stored, which every protocol's operation lists by embedding Tool.
 func (t Tool) Listing() Tool { return t }
 
 // Operation is one tool and the way its protocol reaches the API.
@@ -83,6 +84,8 @@ type Response struct {
 	Body   string
 }
 
+// Refusal is what the agent sees for a response its protocol does not read as an answer: "HTTP 502: Bad gateway",
+// or "HTTP 503" when the body is empty.
 func (r Response) Refusal() Refusal {
 	if r.Body == "" {
 		return Refusal(fmt.Sprintf("HTTP %d", r.Status))

@@ -104,7 +104,9 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 	return core.Request{Method: http.MethodPost, Header: http.Header{"Accept": {accept}}, Body: body, Security: o.Security}, nil
 }
 
-// envelope is a GraphQL response as om reads it, and, once read, the structured result the agent receives.
+// envelope is a GraphQL response as om reads it, and, once read, the structured result the agent receives. Data is
+// nil when the response has no data or null data, which execution gives when it fails before any field resolves.
+// Extensions are a map, as the specification says, so a server's null in their place reads as none.
 // https://spec.graphql.org/September2025/#sec-Response-Format
 type envelope struct {
 	Data       *json.RawMessage           `json:"data"`
