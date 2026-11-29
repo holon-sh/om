@@ -75,6 +75,7 @@ components:
       properties:
         min:
           $ref: '#/components/schemas/Bounds/properties/minimum%25'
+          maximum: 5 # OpenAPI 3.0 ignores a $ref's siblings
         category:
           type: string
           nullable: true
