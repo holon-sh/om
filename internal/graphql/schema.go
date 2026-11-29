@@ -249,26 +249,22 @@ func typeSchema(api *ast.Schema, t *ast.Type, named func(*ast.Definition) map[st
 	} else {
 		schema = named(api.Types[t.NamedType])
 	}
-	switch {
-	case !t.NonNull:
-		schema = nullable(schema)
-	case unconstrained(schema):
-		schema = maps.Clone(schema)
-		schema["not"] = map[string]any{"type": "null"}
+	if _, described := schema["description"]; len(schema) == 0 || len(schema) == 1 && described {
+		if t.NonNull {
+			schema["not"] = map[string]any{"type": "null"}
+		}
+		return schema
+	}
+	if !t.NonNull {
+		return nullable(schema)
 	}
 	return schema
-}
-
-// unconstrained reports whether schema asserts nothing, as for a custom scalar om does not know, so it accepts null.
-func unconstrained(schema map[string]any) bool {
-	_, described := schema["description"]
-	return len(schema) == 0 || len(schema) == 1 && described
 }
 
 // nullable is schema that also accepts null. It is {"anyOf": [schema, {"type": "null"}]}, written more compactly
 // where that means the same: "null" added to a schema's type names, or one more branch of a lone anyOf. Adding "null"
 // to the type names means the same only because om puts no keyword that rejects null, such as enum or const, beside a
-// type. An unconstrained schema already accepts null.
+// type.
 func nullable(schema map[string]any) map[string]any {
 	null := map[string]any{"type": "null"}
 	widened := maps.Clone(schema)
@@ -283,9 +279,6 @@ func nullable(schema map[string]any) map[string]any {
 	if branches, ok := schema["anyOf"].([]any); ok && len(schema) == 1 {
 		widened["anyOf"] = append(slices.Clone(branches), null)
 		return widened
-	}
-	if unconstrained(schema) {
-		return schema
 	}
 	return map[string]any{"anyOf": []any{schema, null}}
 }
@@ -309,8 +302,12 @@ func nonNull(t *ast.Type) *ast.Type {
 // (https://spec.graphql.org/September2025/#sec-List.Input-Coercion); within an input object, t is what validation
 // expects of the field, when validation walked the value.
 func literal(value *ast.Value, t *ast.Type) any {
-	if t != nil && t.Elem != nil && value.Kind != ast.ListValue && value.Kind != ast.NullValue {
-		return []any{literal(value, t.Elem)}
+	var item *ast.Type
+	if t != nil {
+		item = t.Elem
+	}
+	if item != nil && value.Kind != ast.ListValue && value.Kind != ast.NullValue {
+		return []any{literal(value, item)}
 	}
 	switch value.Kind {
 	case ast.IntValue, ast.FloatValue:
@@ -320,10 +317,6 @@ func literal(value *ast.Value, t *ast.Type) any {
 	case ast.NullValue:
 		return nil
 	case ast.ListValue:
-		var item *ast.Type
-		if t != nil {
-			item = t.Elem
-		}
 		items := make([]any, len(value.Children))
 		for i, child := range value.Children {
 			items[i] = literal(child.Value, item)

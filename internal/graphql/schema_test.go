@@ -47,7 +47,7 @@ directive @tag(name: String) on FRAGMENT_DEFINITION
 
 type Query {
   scalars(i: Int, f: Float, s: String, b: Boolean, id: ID): Int
-  list(ids: [ID!], tags: [String], counts: [Int], grid: [[Int]]): Int
+  list(ids: [ID!], tags: [String], counts: [Int], grid: [[Int]], none: [Int], deep: [[Int]]): Int
   widgets(filter: Filter, direction: Direction, preset: Filter): Int
   widget(by: By!): Int
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
@@ -76,13 +76,17 @@ func TestVariablesSchema(t *testing.T) {
 		accept: []string{`{}`, `{"i": null, "id": 7}`, `{"b": null, "id": "7"}`},
 		reject: []string{`{"f": null}`, `{"i": 2147483648}`, `{"id": 1.5}`, `{"other": 1}`},
 	}, {
-		name:      "lists",
-		operation: `query Q($ids: [ID!]!, $tags: [String] = [], $one: [Int] = 1, $grid: [[Int]] = [1]) { list(ids: $ids, tags: $tags, counts: $one, grid: $grid) }`,
+		name: "lists",
+		operation: `query Q($ids: [ID!]!, $tags: [String] = [], $one: [Int] = 1, $grid: [[Int]] = [1], $none: [Int] = null, $deep: [[Int]] = 1) {
+			list(ids: $ids, tags: $tags, counts: $one, grid: $grid, none: $none, deep: $deep)
+		}`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["ids"], "properties": {
 			"ids":  {"type": "array", "items": {"type": ["string", "integer"]}},
 			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []},
 			"one":  {"type": "array", "items": {"type": ["integer", "null"], ` + int32Schema + `}, "default": [1]},
-			"grid": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]}}}`,
+			"grid": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]},
+			"none": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}, "default": null},
+			"deep": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]}}}`,
 		accept: []string{`{"ids": []}`, `{"ids": ["a", 1], "tags": ["x", null]}`},
 		reject: []string{`{"ids": "a"}`, `{"ids": [null]}`},
 	}, {
@@ -206,7 +210,7 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 		json.Indent(&indented, got, "", "  ")
 		t.Errorf("schema:\n%s", indented.String())
 	}
-	return compile(t, generated)
+	return compile(t, got)
 }
 
 // validates fails unless compiled accepts every instance of accept and rejects every instance of reject.
@@ -263,7 +267,7 @@ func testResultSchema(t *testing.T, sdl string, tests []resultCase) {
 		t.Run(test.name, func(t *testing.T) {
 			output := resultSchema(api, parse(t, api, test.operation))
 			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
-			validates(t, compile(t, output), test.accept, test.reject)
+			validates(t, compile(t, []byte(marshal(output))), test.accept, test.reject)
 		})
 	}
 }
@@ -347,12 +351,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 }
 
 // compile is generated compiled as JSON Schema 2020-12.
-func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
+func compile(t *testing.T, data []byte) *jsonschema.Schema {
 	t.Helper()
-	data, err := json.Marshal(generated)
-	if err != nil {
-		t.Fatal(err)
-	}
 	compiled, err := schema.Compiler{}.Compile(data)
 	if err != nil {
 		t.Fatalf("the schema does not compile: %v", err)
