@@ -27,14 +27,16 @@ func Introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err != nil {
 		return nil, err
 	}
-	var types map[string]introspectionType
-	if err := json.Unmarshal(data, &types); err != nil {
+	var fields struct {
+		Schema introspectionSchema `json:"__schema"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
 	// supported holds the schema coordinate of every field and argument of the introspection types the server has.
 	// https://spec.graphql.org/September2025/#sec-Schema-Coordinates
 	supported := map[string]bool{}
-	for _, typ := range types {
+	for _, typ := range fields.Schema.Types {
 		for _, f := range typ.Fields {
 			supported[typ.Name+"."+f.Name] = true
 			for _, a := range f.Args {
@@ -45,16 +47,8 @@ func Introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	return introspect(ctx, upstream, security, "IntrospectionQuery", introspectionQuery(supported))
 }
 
-// introspectionFields asks for the fields, and their arguments, of each introspection type whose fields differ between
-// editions.
-const introspectionFields = `query IntrospectionFields {
-  schema: __type(name: "__Schema") { ...Fields }
-  type: __type(name: "__Type") { ...Fields }
-  field: __type(name: "__Field") { ...Fields }
-  inputValue: __type(name: "__InputValue") { ...Fields }
-  directive: __type(name: "__Directive") { ...Fields }
-}
-fragment Fields on __Type { name fields { name args { name } } }`
+// introspectionFields asks for the fields, and their arguments, of every type, the introspection types among them.
+const introspectionFields = `query IntrospectionFields { __schema { types { name fields { name args { name } } } } }`
 
 // introspectionQuery is graphql-js's getIntrospectionQuery, with each field and argument that is not in every edition
 // asked for only when supported holds its schema coordinate. A type reference reads nine levels of ofType, as
