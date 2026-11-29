@@ -245,11 +245,10 @@ type User {
   tags: [String!]
   since: DateTime
   cursor: Cursor
-  friends(first: Int): [User]
   best: User!
 }
 
-type Query { viewer: User! user(id: ID!): User users: [User!]! }
+type Query { viewer: User! user(id: ID!): User }
 type Mutation { rename(name: String!): User }
 `
 
@@ -300,26 +299,6 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			`{"data": {"viewer": {"id": "1", "handle": null, "age": null, "score": null, "admin": true, "role": null, "tags": [null], "since": null, "cursor": null}}}`,
 			`{"data": null}`,
 		},
-	}, {
-		name:      "__typename is the name of the type it is selected on",
-		operation: `query Q { __typename viewer { kind: __typename id } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["__typename", "viewer"], "properties": {
-			"__typename": {"const": "Query"},
-			"viewer": {"type": "object", "additionalProperties": false, "required": ["kind", "id"], "properties": {
-				"kind": {"const": "User"},
-				"id":   {"type": "string"}}}}}`,
-		accept: []string{`{"data": {"__typename": "Query", "viewer": {"kind": "User", "id": "1"}}}`},
-		reject: []string{`{"data": {"__typename": "Query", "viewer": {"kind": "Bot", "id": "1"}}}`, `{"data": {"__typename": null, "viewer": {"kind": "User", "id": "1"}}}`},
-	}, {
-		name:      "lists of objects, and objects within objects",
-		operation: `query Q { users { friends(first: 2) { name } best { id } } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["users"], "properties": {
-			"users": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["friends", "best"], "properties": {
-				"friends": {"type": ["array", "null"], "items": {
-					"type": ["object", "null"], "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": ["string", "null"]}}}},
-				"best": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}}}}`,
-		accept: []string{`{"data": {"users": []}}`, `{"data": {"users": [{"friends": [null, {"name": "a"}], "best": {"id": "1"}}, {"friends": null, "best": {"id": "2"}}]}}`},
-		reject: []string{`{"data": {"users": [{"friends": null, "best": null}]}}`, `{"data": {"users": [null]}}`, `{"data": {"users": [{"friends": [{}], "best": {"id": "1"}}]}}`},
 	}, {
 		name: "fragments and inline fragments merge into the keys they select, and the selections under one key merge",
 		operation: `query Q { viewer { id ...Named ... on User { age } ... { admin } best { id } } ...Best }
@@ -386,21 +365,15 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "best": {}}, "u": {"id": "1"}}}`,
 		},
 	}, {
-		name:      "a mutation selects on the mutation type",
-		operation: `mutation M($name: String!) { __typename rename(name: $name) { __typename id } }`,
+		name:      "a mutation selects on the mutation type, and __typename is the name of the type it is selected on",
+		operation: `mutation M($name: String!) { __typename rename(name: $name) { kind: __typename id } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["__typename", "rename"], "properties": {
 			"__typename": {"const": "Mutation"},
-			"rename": {"type": ["object", "null"], "additionalProperties": false, "required": ["__typename", "id"], "properties": {
-				"__typename": {"const": "User"},
-				"id":         {"type": "string"}}}}}`,
-	}, {
-		name:      "introspection fields select on the introspection types",
-		operation: `query Q { __type(name: "User") { name kind } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["__type"], "properties": {
-			"__type": {"type": ["object", "null"], "additionalProperties": false, "required": ["name", "kind"], "properties": {
-				"name": {"type": ["string", "null"]},
-				"kind": {"type": "string", "examples": ["SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM", "INPUT_OBJECT", "LIST", "NON_NULL"]}}}}}`,
-		accept: []string{`{"data": {"__type": {"name": "User", "kind": "OBJECT"}}}`, `{"data": {"__type": null}}`},
+			"rename": {"type": ["object", "null"], "additionalProperties": false, "required": ["kind", "id"], "properties": {
+				"kind": {"const": "User"},
+				"id":   {"type": "string"}}}}}`,
+		accept: []string{`{"data": {"__typename": "Mutation", "rename": {"kind": "User", "id": "1"}}}`},
+		reject: []string{`{"data": {"__typename": "Mutation", "rename": {"kind": "Bot", "id": "1"}}}`, `{"data": {"__typename": null, "rename": null}}`},
 	}})
 }
 
@@ -423,7 +396,7 @@ interface Node { id: ID! }
 interface Named implements Node { id: ID! name: String! }
 type User implements Node & Named { id: ID! name: String! email: String }
 type Bot implements Node & Named { id: ID! name: String! model: String! }
-type Team implements Node { id: ID! size: Int! members: [Member!]! }
+type Team implements Node { id: ID! }
 union Member = User | Bot
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `

@@ -175,24 +175,30 @@ func passedTo(operation *ast.OperationDefinition) map[string]string {
 	return descriptions
 }
 
-// rootType is the object type operation selects on.
-func rootType(api *ast.Schema, operation *ast.OperationDefinition) *ast.Definition {
-	if operation.Operation == ast.Mutation {
-		return api.Mutation
-	}
-	return api.Query
-}
-
-// scalarSchema is the schema of a scalar value: the built-in scalars by builtinScalar; a custom scalar by what its
-// @specifiedBy URL says when om knows the URL (specifiedScalars), otherwise {} with the scalar's description, since
-// a custom scalar's coercion is the API's own (https://spec.graphql.org/September2025/#sec-Scalars.Custom-Scalars).
+// scalarSchema is the schema of a scalar value, one the agent sends when input is set. Int is 32-bit, Float a number,
+// and ID a string or, as input coercion also accepts, an integer; result coercion serializes an ID as a string. A
+// custom scalar is what its @specifiedBy URL says when om knows the URL (specifiedScalars), otherwise {} with the
+// scalar's description, since a custom scalar's coercion is the API's own
+// (https://spec.graphql.org/September2025/#sec-Scalars.Custom-Scalars).
 func scalarSchema(definition *ast.Definition, input bool) map[string]any {
-	if schema := builtinScalar(definition.Name, input); schema != nil {
-		return schema
+	switch definition.Name {
+	case "Int":
+		return map[string]any{"type": "integer", "minimum": -1 << 31, "maximum": 1<<31 - 1}
+	case "Float":
+		return map[string]any{"type": "number"}
+	case "String":
+		return map[string]any{"type": "string"}
+	case "Boolean":
+		return map[string]any{"type": "boolean"}
+	case "ID":
+		if input {
+			return map[string]any{"type": []any{"string", "integer"}}
+		}
+		return map[string]any{"type": "string"}
 	}
 	if specifiedBy := definition.Directives.ForName("specifiedBy"); specifiedBy != nil {
-		if schema, known := specifiedScalar(specifiedBy.Arguments.ForName("url").Value.Raw); known {
-			return schema
+		if schema, known := specifiedScalars[strings.TrimSuffix(specifiedBy.Arguments.ForName("url").Value.Raw, ".html")]; known {
+			return maps.Clone(schema)
 		}
 	}
 	schema := map[string]any{}
@@ -208,7 +214,7 @@ func scalarSchema(definition *ast.Definition, input bool) map[string]any {
 // sign that RFC 3339's duration does not, and the local times of chillicream and apollographql have no offset, which
 // RFC 3339's time and date-time require.
 //
-// A URL is written without the ".html" that scalars.graphql.org's index links to; specifiedScalar reads either.
+// A URL is written without the ".html" that scalars.graphql.org's index links to; scalarSchema reads either.
 // https://scalars.graphql.org
 var specifiedScalars = map[string]map[string]any{
 	"https://scalars.graphql.org/andimarek/date-time":          {"type": "string", "format": "date-time"},
@@ -221,34 +227,6 @@ var specifiedScalars = map[string]map[string]any{
 	"https://scalars.graphql.org/chillicream/uri":              {"type": "string", "format": "uri-reference"},
 	"https://scalars.graphql.org/chillicream/url":              {"type": "string", "format": "uri"},
 	"https://scalars.graphql.org/chillicream/uuid":             {"type": "string", "format": "uuid"},
-}
-
-// specifiedScalar is the schema specifiedScalars holds for url, with or without ".html".
-func specifiedScalar(url string) (map[string]any, bool) {
-	schema, known := specifiedScalars[strings.TrimSuffix(url, ".html")]
-	return maps.Clone(schema), known
-}
-
-// builtinScalar is the schema of a value of a scalar the specification defines, or nil for a custom scalar. Int is
-// 32-bit, Float a number, and ID a string or, as input coercion also accepts, an integer; result coercion serializes
-// an ID as a string.
-func builtinScalar(name string, input bool) map[string]any {
-	switch name {
-	case "Int":
-		return map[string]any{"type": "integer", "minimum": -1 << 31, "maximum": 1<<31 - 1}
-	case "Float":
-		return map[string]any{"type": "number"}
-	case "String":
-		return map[string]any{"type": "string"}
-	case "Boolean":
-		return map[string]any{"type": "boolean"}
-	case "ID":
-		if input {
-			return map[string]any{"type": []any{"string", "integer"}}
-		}
-		return map[string]any{"type": "string"}
-	}
-	return nil
 }
 
 func enumValues(definition *ast.Definition) []any {
@@ -348,8 +326,12 @@ func setDescription(schema map[string]any, description string) {
 // whose data is exactly what the selection set resolves to. data is never null there: a response without data is an
 // error result.
 func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
+	root := api.Query
+	if operation.Operation == ast.Mutation {
+		root = api.Mutation
+	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
-	return envelopeSchema(walk.selection(rootType(api, operation), []occurrence{{set: operation.SelectionSet}}))
+	return envelopeSchema(walk.selection(root, []occurrence{{set: operation.SelectionSet}}))
 }
 
 // selections builds the schemas of the values selection sets resolve to, following the specification's field
@@ -381,10 +363,11 @@ type occurrence struct {
 	guard guard
 }
 
-// field is one response key that field collection gathers, with every occurrence of the field selected for it.
-// Validation makes every field selected for one key the same field with the same arguments.
+// field is one response key that field collection gathers: the first selection of it, whose alias is the key, and
+// every occurrence of the field selected for it. Validation makes every field selected for one key the same field
+// with the same arguments.
 type field struct {
-	key, name   string
+	*ast.Field
 	occurrences []occurrence
 }
 
@@ -422,9 +405,7 @@ func (w selections) composite(definition *ast.Definition, occurrences []occurren
 	// Group the possible types by the schema each collects, built with a placeholder __typename.
 	var groups [][]*ast.Definition
 	byShape := map[string]int{}
-	known := make([]any, len(objects))
-	for i, object := range objects {
-		known[i] = object.Name
+	for _, object := range objects {
 		shape := marshal(w.object(object, map[string]any{}, occurrences))
 		if group, shared := byShape[shape]; shared {
 			groups[group] = append(groups[group], object)
@@ -438,19 +419,15 @@ func (w selections) composite(definition *ast.Definition, occurrences []occurren
 	for _, group := range groups {
 		typename := map[string]any{"const": group[0].Name}
 		if len(group) > 1 {
-			names := make([]any, len(group))
-			for i, object := range group {
-				names[i] = object.Name
-			}
-			typename = map[string]any{"enum": names}
+			typename = map[string]any{"enum": names(group)}
 		}
 		schema := w.object(group[0], typename, occurrences)
 		schemas = append(schemas, schema)
 		shapes[marshal(schema)] = true
 	}
 	unknown := map[string]any{"type": "string"}
-	if len(known) != 0 {
-		unknown["not"] = map[string]any{"enum": known}
+	if len(objects) != 0 {
+		unknown["not"] = map[string]any{"enum": names(objects)}
 	}
 	if fallback := w.object(definition, unknown, occurrences); !shapes[marshal(fallback)] {
 		schemas = append(schemas, fallback)
@@ -459,6 +436,14 @@ func (w selections) composite(definition *ast.Definition, occurrences []occurren
 		return schemas[0].(map[string]any)
 	}
 	return map[string]any{"anyOf": schemas}
+}
+
+func names(definitions []*ast.Definition) []any {
+	names := make([]any, len(definitions))
+	for i, definition := range definitions {
+		names[i] = definition.Name
+	}
+	return names
 }
 
 // marshal is schema's JSON, deterministic because encoding/json sorts object keys. A schema om builds holds only
@@ -482,13 +467,13 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	properties := map[string]any{}
 	required := []any{}
 	for _, f := range collect(applies, parents) {
-		if f.name == "__typename" {
-			properties[f.key] = typename
+		if f.Name == "__typename" {
+			properties[f.Alias] = typename
 		} else {
-			properties[f.key] = w.value(definition.Fields.ForName(f.name).Type, f.occurrences)
+			properties[f.Alias] = w.value(definition.Fields.ForName(f.Name).Type, f.occurrences)
 		}
 		if f.always(parents) {
-			required = append(required, f.key)
+			required = append(required, f.Alias)
 		}
 	}
 	return closed(properties, required)
@@ -523,8 +508,8 @@ func collect(applies func(typeCondition string) bool, parents []occurrence) []*f
 				if inner, included := outer.with(selection.Directives); included {
 					f := byKey[selection.Alias]
 					if f == nil {
-						f = &field{key: selection.Alias, name: selection.Name}
-						byKey[f.key] = f
+						f = &field{Field: selection}
+						byKey[selection.Alias] = f
 						fields = append(fields, f)
 					}
 					f.occurrences = append(f.occurrences, occurrence{selection.SelectionSet, inner})
