@@ -268,7 +268,7 @@ func TestGraphQLModel(t *testing.T) {
 	const errors = `"errors":{"type":"array","minItems":1,"items":{"type":"object","properties":{"message":{"type":"string"},"path":{"type":"array"},"extensions":{"type":"object"}},"required":["message"],"additionalProperties":false}},"extensions":{"type":"object"}`
 	model := `{"graphql":1,"title":"Example","version":"","server":"` + upstream.URL + `/graphql","inputs":[{"name":"OM_TOKEN"}],
 	"operations":[{"name":"Rename",
-	  "document":"mutation Rename($name: String!) { rename(name: $name) }",
+	  "document":"\nmutation\tRename($name: String!) { rename(name: $name) }",
 	  "inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false},
 	  "outputSchema":{"type":"object","properties":{"data":{"type":"object"},` + errors + `},"required":["data"],"additionalProperties":false},
 	  "security":[{"kind":"bearer","input":"OM_TOKEN"}]},
@@ -339,7 +339,7 @@ func TestGraphQLModel(t *testing.T) {
 	if result.IsError || structured(result) != `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}` {
 		t.Fatalf("partial result: %+v", result)
 	}
-	if body := (<-exchanges).body; len(body) != 3 || string(body["query"]) != `"mutation Rename($name: String!) { rename(name: $name) }"` ||
+	if body := (<-exchanges).body; len(body) != 3 || string(body["query"]) != `"\nmutation\tRename($name: String!) { rename(name: $name) }"` ||
 		string(body["operationName"]) != `"Rename"` || string(body["variables"]) != `{"name":"partial"}` {
 		t.Fatalf("GraphQL mutation request body: %s", body)
 	}

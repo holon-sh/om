@@ -53,10 +53,14 @@ const (
 )
 
 // Kind is the operation type the document begins with, as the grammar begins every operation om stores: om prints
-// it without the description that could come first. https://spec.graphql.org/September2025/#OperationDefinition
+// it without the description that could come first. Any white space may surround it, as GraphQL ignores it.
+// https://spec.graphql.org/September2025/#OperationDefinition
 func (o Operation) Kind() Kind {
-	kind, _, _ := strings.Cut(o.Document, " ")
-	return Kind(kind)
+	words := strings.Fields(o.Document)
+	if len(words) == 0 {
+		return ""
+	}
+	return Kind(words[0])
 }
 
 // Decode reads the operations of a model whose format is Format. It refuses an operation it could not send as stored:
