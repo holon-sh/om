@@ -423,10 +423,12 @@ func (w selections) selection(definition *ast.Definition, occurrences []occurren
 //
 // On an interface or union it is one closed branch per possible object type, collecting the fields that apply to
 // that type, as "anyOf". Possible types that collect the same fields share a branch, whose __typename is an enum of
-// their names. One more branch is for an object type the schema did not have when om compiled: it holds only the keys
-// collected under type conditions every new possible type meets, which is exactly what field collection returns for
-// such a type, and its __typename is none of the known names. So an API that adds a member to a union or an
-// implementation of an interface does not break the tool.
+// their names. One more branch is for an object type the schema did not have when om compiled, which is none of its
+// object types but may implement any interface or join any union: the keys collected outside type conditions it is
+// sure to meet are required, those under a condition on another interface or union optional, those under a condition
+// on an object type absent, and its __typename is none of the known names. That is what field collection can return
+// for such a type, so an API that adds a member to a union or an implementation of an interface does not break the
+// tool.
 func (w selections) composite(definition *ast.Definition, occurrences []occurrence) map[string]any {
 	if definition.Kind == ast.Object {
 		return w.object(definition, map[string]any{"const": definition.Name}, occurrences)
@@ -487,12 +489,20 @@ func marshal(schema map[string]any) string {
 // of schema typename. definition is an object type, or for the branch of a type added after compile, the interface or
 // union.
 func (w selections) object(definition *ast.Definition, typename map[string]any, parents []occurrence) map[string]any {
-	// A type condition applies when it names the type, an interface it implements or a union it belongs to, as the
-	// specification's DoesFragmentTypeApply says.
-	applies := func(typeCondition string) bool {
-		return typeCondition == definition.Name || slices.ContainsFunc(w.api.GetImplements(definition), func(implemented *ast.Definition) bool {
+	// A type condition applies when there is none, or when it names the type, an interface it implements or a union it
+	// belongs to, as the specification's DoesFragmentTypeApply says. A type added after compile is no object type the
+	// schema has, but may implement another interface or join another union: a condition on one is an unknown, as a
+	// variable of @include is, so the keys under it are optional. The unknown is this value's own.
+	applies := func(typeCondition string) (guard, bool) {
+		if typeCondition == "" || typeCondition == definition.Name || slices.ContainsFunc(w.api.GetImplements(definition), func(implemented *ast.Definition) bool {
 			return implemented.Name == typeCondition
-		})
+		}) {
+			return nil, true
+		}
+		if definition.Kind != ast.Object && w.api.Types[typeCondition].IsAbstractType() {
+			return guard{fmt.Sprintf("%p on %s", parents, typeCondition): true}, true
+		}
+		return nil, false
 	}
 	properties := map[string]any{}
 	required := []any{}
@@ -500,7 +510,9 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 		if f.Name == "__typename" {
 			properties[f.Alias] = typename
 		} else {
-			properties[f.Alias] = w.value(definition.Fields.ForName(f.Name).Type, f.occurrences)
+			// A key selected only under another interface or union has the type that interface's field has.
+			declared := cmp.Or(definition.Fields.ForName(f.Name), f.Definition)
+			properties[f.Alias] = w.value(declared.Type, f.occurrences)
 		}
 		if f.always(parents) {
 			required = append(required, f.Alias)
@@ -525,8 +537,8 @@ func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any 
 }
 
 // collect is field collection over the selection sets of parents, keeping the fragments whose type conditions applies
-// accepts. A fragment reached twice under one guard adds nothing the first time did not.
-func collect(applies func(typeCondition string) bool, parents []occurrence) []*field {
+// accepts, under the guard it gives. A fragment reached twice under one guard adds nothing the first time did not.
+func collect(applies func(typeCondition string) (guard, bool), parents []occurrence) []*field {
 	var fields []*field
 	byKey := map[string]*field{}
 	visited := map[string]bool{}
@@ -545,13 +557,16 @@ func collect(applies func(typeCondition string) bool, parents []occurrence) []*f
 					f.occurrences = append(f.occurrences, occurrence{selection.SelectionSet, inner})
 				}
 			case *ast.InlineFragment:
-				if inner, included := outer.with(selection.Directives); included && (selection.TypeCondition == "" || applies(selection.TypeCondition)) {
-					walk(selection.SelectionSet, inner)
+				condition, applied := applies(selection.TypeCondition)
+				if inner, included := outer.with(selection.Directives); included && applied {
+					walk(selection.SelectionSet, inner.and(condition))
 				}
 			case *ast.FragmentSpread:
 				fragment := selection.Definition
+				condition, applied := applies(fragment.TypeCondition)
 				inner, included := outer.with(selection.Directives)
-				if key := fmt.Sprint(fragment.Name, " ", inner); included && applies(fragment.TypeCondition) && !visited[key] {
+				inner = inner.and(condition)
+				if key := fmt.Sprint(fragment.Name, " ", inner); included && applied && !visited[key] {
 					visited[key] = true
 					walk(fragment.SelectionSet, inner)
 				}
@@ -599,6 +614,16 @@ func (g guard) with(directives ast.DirectiveList) (guard, bool) {
 		inner[condition.Raw] = includes
 	}
 	return inner, true
+}
+
+// and is the guard that holds when both g and h do.
+func (g guard) and(h guard) guard {
+	if len(h) == 0 {
+		return g
+	}
+	both := maps.Clone(h)
+	maps.Copy(both, g)
+	return both
 }
 
 // implies reports whether h holds whenever g does.

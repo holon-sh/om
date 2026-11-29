@@ -351,40 +351,54 @@ func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
 
 const abstractSDL = `
 interface Node { id: ID! }
-interface Named implements Node { id: ID! name: String }
-type User implements Node & Named { id: ID! name: String! email: String }
-type Bot implements Node & Named { id: ID! name: String! }
+interface Named implements Node { id: ID! name: String friend: Node }
+type User implements Node & Named { id: ID! name: String! email: String friend: Node }
+type Bot implements Node & Named { id: ID! name: String! friend: Node }
 type Team implements Node { id: ID! }
 union Member = User | Bot
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `
 
+// friendSchema is friend { ...Name } on Node, Name being a fragment on Named: name is required of Bot and User, absent from Team, and
+// optional for a type added after compile, whichever value friend is selected on.
+const friendSchema = `{"anyOf": [
+	{"type": "object", "additionalProperties": false, "required": ["name"], "properties": {"name": {"type": "string"}}},
+	{"type": "object", "additionalProperties": false, "properties": {}},
+	{"type": "object", "additionalProperties": false, "properties": {"name": {"type": ["string", "null"]}}},
+	{"type": "null"}]}`
+
 func TestResultSchemaOnAbstractTypes(t *testing.T) {
 	testResultSchema(t, abstractSDL, []resultCase{{
-		name:      "an interface is one branch per possible object type, shared by types that collect the same fields, and one for a type added after compile",
-		operation: `query Q { node(id: "1") { __typename ... on Named { name } } }`,
+		name: "an interface is one branch per possible object type, shared by types that collect the same fields, and one " +
+			"for a type added after compile, which may implement another interface but is no known object type",
+		operation: `query Q { node(id: "1") { __typename ... on Named { name friend { ...Name } } ... on Team { id } } } fragment Name on Named { name }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"anyOf": [
-				{"type": "object", "additionalProperties": false, "required": ["__typename", "name"], "properties": {
-					"__typename": {"enum": ["Bot", "User"]}, "name": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "name", "friend"], "properties": {
+					"__typename": {"enum": ["Bot", "User"]}, "name": {"type": "string"}, "friend": ` + friendSchema + `}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {
+					"__typename": {"const": "Team"}, "id": {"type": "string"}}},
 				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
-					"__typename": {"const": "Team"}}},
-				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
-					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}}},
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}, "name": {"type": ["string", "null"]},
+					"friend": ` + friendSchema + `}},
 				{"type": "null"}]}}}`,
-		accept: []string{`{"data": {"node": {"__typename": "Bot", "name": "b"}}}`, `{"data": {"node": {"__typename": "Team"}}}`, `{"data": {"node": {"__typename": "Robot"}}}`},
-		reject: []string{`{"data": {"node": {"__typename": "Team", "name": "t"}}}`, `{"data": {"node": {"__typename": "User"}}}`, `{"data": {"node": {"__typename": "Named", "name": "n"}}}`},
+		accept: []string{
+			`{"data": {"node": {"__typename": "Bot", "name": "b", "friend": null}}}`,
+			`{"data": {"node": {"__typename": "Team", "id": "1"}}}`,
+			// Org, added after compile, implements Node & Named, and its friend is another Org that does too.
+			`{"data": {"node": {"__typename": "Org", "name": "o", "friend": {"name": "p"}}}}`,
+			`{"data": {"node": {"__typename": "Robot"}}}`,
+		},
+		reject: []string{
+			`{"data": {"node": {"__typename": "Team", "name": "t"}}}`,
+			`{"data": {"node": {"__typename": "User"}}}`,
+			`{"data": {"node": {"__typename": "Org", "id": "1"}}}`,
+		},
 	}, {
-		name:      "without __typename, a type added after compile may look like a known one, so they share the branch",
-		operation: `query Q { node(id: "1") { id ... on Named { name } } plain: node(id: "2") { id } }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["node", "plain"], "properties": {
-			"plain": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}},
-			"node": {"anyOf": [
-				{"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
-					"id": {"type": "string"}, "name": {"type": "string"}}},
-				{"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
-					"id": {"type": "string"}}},
-				{"type": "null"}]}}}`,
+		name:      "without __typename, a type added after compile may look like every known one, and branches that are one schema are one",
+		operation: `query Q { node(id: "1") { id } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
 	}, {
 		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
 		operation: `query Q { named { __typename ... on Node { id } ... on Named { name } ... on User { email } } }`,
