@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
@@ -11,6 +12,8 @@ import (
 	"github.com/vektah/gqlparser/v2/formatter"
 	"github.com/vektah/gqlparser/v2/parser"
 	"github.com/vektah/gqlparser/v2/validator"
+	rule "github.com/vektah/gqlparser/v2/validator/core"
+	"github.com/vektah/gqlparser/v2/validator/rules"
 )
 
 // This file is om's seam over github.com/vektah/gqlparser/v2, at v2.5.64 or later: the first release that reads
@@ -78,8 +81,8 @@ type operation struct {
 //   - it, or a fragment it spreads, uses @defer or @stream, whose incremental responses are not one result;
 //   - a variable definition carries a directive, which gqlparser's printer drops (vektah/gqlparser#540), so the
 //     document om would send is not the one the author wrote;
-//   - its document fails the specification's validation against schema. @stream is not in gqlparser's prelude, so
-//     it would fail here as an unknown directive, were it not omitted first.
+//   - its document fails the specification's validation against schema, by gqlparser's rules and intRange. @stream is
+//     not in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
 func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []core.Omission, error) {
 	var candidates ast.OperationList
 	fragments := map[string]*ast.FragmentDefinition{}
@@ -125,7 +128,7 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: om's print of the operation does not parse: %w", where, err)
 		}
-		if invalid := validator.ValidateWithRules(schema, own, nil); len(invalid) != 0 {
+		if invalid := validator.ValidateWithRules(schema, own, validation); len(invalid) != 0 {
 			reasons := make([]string, len(invalid))
 			for i, e := range invalid {
 				reasons[i] = e.Message
@@ -182,6 +185,27 @@ func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (
 	return slices.SortedFunc(maps.Values(spread), func(a, b *ast.FragmentDefinition) int { return strings.Compare(a.Name, b.Name) }), incremental
 }
 
+// validation is the specification's validation rules: gqlparser's, and intRange, the one part of Values of Correct
+// Type it skips. https://spec.graphql.org/September2025/#sec-Values-of-Correct-Type
+var validation = func() *rules.Rules {
+	all := rules.NewDefaultRules()
+	all.AddRule("IntRange", intRange)
+	return all
+}()
+
+// intRange refuses an Int literal outside 32 bits, which gqlparser's ValuesOfCorrectType accepts and an API rejects
+// at every call. https://spec.graphql.org/September2025/#sec-Int
+func intRange(observers *rule.Events, addError rule.AddErrFunc) {
+	observers.OnValue(func(_ *rule.Walker, value *ast.Value) {
+		if value.Kind != ast.IntValue || value.ExpectedType == nil || value.ExpectedType.Name() != "Int" {
+			return
+		}
+		if _, err := strconv.ParseInt(value.Raw, 10, 32); err != nil {
+			addError(rule.Message("Int cannot represent non 32-bit signed integer value: %s", value.Raw), rule.At(value.Position))
+		}
+	})
+}
+
 // format prints document: its operations, then its fragments, in order.
 func format(document *ast.QueryDocument, options ...formatter.FormatterOption) string {
 	var text strings.Builder
@@ -200,7 +224,9 @@ const partialResult = "A result may be partial: errors then lists each path wher
 //
 //	Query.viewer: The currently authenticated user.
 //
-// Either way it ends with partialResult.
+// Meta-fields such as __typename are left out: names that begin with "__" are the introspection system's, and say
+// nothing of what the tool does (https://spec.graphql.org/September2025/#sec-Names). Either way the
+// description ends with partialResult.
 func describe(definition *ast.OperationDefinition) string {
 	if definition.Description != "" {
 		return definition.Description + "\n\n" + partialResult
@@ -211,6 +237,9 @@ func describe(definition *ast.OperationDefinition) string {
 		for _, selection := range set {
 			switch selection := selection.(type) {
 			case *ast.Field:
+				if strings.HasPrefix(selection.Name, "__") {
+					continue
+				}
 				line := selection.ObjectDefinition.Name + "." + selection.Name
 				if selection.Definition.Description != "" {
 					line += ": " + selection.Definition.Description

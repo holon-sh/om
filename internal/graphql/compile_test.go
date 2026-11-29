@@ -49,7 +49,7 @@ query Few($first: Int = 3) { viewer { ...Repositories } }
 query Many($first: Int!) { viewer { ...Repositories } }
 fragment Repositories on User { repositories(first: $first) { totalCount } }
 `),
-		"star.graphql": []byte(`mutation Star($id: ID!) { addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }`),
+		"star.graphql": []byte(`mutation Star($id: ID!) { __typename addStar(input: {starrableId: $id}) { starrable { stargazerCount } } }`),
 		"viewer.graphql": []byte(`
 """
 The signed-in user's login and their most recently pushed repositories.
@@ -71,6 +71,7 @@ query SpreadsDeferred { viewer { ...Lazy } }
 query Streamed { viewer { repositories(first: 2) { nodes @stream { name } } } }
 query Tagged($login: String @deprecated) { viewer { login } }
 query Invalid { viewer { nmae } }
+query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 `),
 	}
 	kept, omitted, err := operations(github(t), files)
@@ -92,6 +93,7 @@ query Invalid { viewer { nmae } }
 		"query Streamed: @stream delivers its result incrementally, which a tool call cannot return",
 		"query Tagged: om cannot yet send a directive on a variable definition (vektah/gqlparser#540)",
 		`query Invalid: Cannot query field "nmae" on type "User". Did you mean "name"?`,
+		"query Huge: Int cannot represent non 32-bit signed integer value: 3000000000",
 	}; !slices.Equal(reasons, want) {
 		t.Fatalf("omitted:\n%s", strings.Join(reasons, "\n"))
 	}
