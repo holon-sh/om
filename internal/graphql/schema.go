@@ -396,10 +396,19 @@ type selections struct {
 	built map[string]map[string]any
 }
 
-// guard is the condition under which a selection is included: each variable a @skip or @include on the way to it
-// names, with the value that includes it. The empty guard always holds. fmt prints a map with its keys sorted, so a
-// guard's printed text tells guards apart.
-type guard map[string]bool
+// guard is what must hold for a selection to be included: each condition on the way to it, with the value that
+// includes it. The empty guard always holds. fmt prints a map with its keys sorted, so a guard's printed text tells
+// guards apart.
+type guard map[condition]bool
+
+// condition is one thing a selection's inclusion depends on: the variable a @skip or @include names, or, in the branch
+// of a type added after compile, whether the value the occurrences select on meets a type condition on another
+// interface or union.
+type condition struct {
+	variable string
+	on       string
+	value    *occurrence
+}
 
 // occurrence is one selection of a field, reached for one value, with the guard that includes it.
 type occurrence struct {
@@ -507,7 +516,7 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 			return nil, true
 		}
 		if definition.Kind != ast.Object && w.api.Types[typeCondition].IsAbstractType() {
-			return guard{fmt.Sprintf("%p on %s", parents, typeCondition): true}, true
+			return guard{{on: typeCondition, value: &parents[0]}: true}, true
 		}
 		return nil, false
 	}
@@ -632,20 +641,21 @@ func (g guard) with(directives ast.DirectiveList) (guard, bool) {
 			continue
 		}
 		includes := directive.Name == "include"
-		condition := directive.Arguments.ForName("if").Value
-		if condition.Kind != ast.Variable {
-			if (condition.Raw == "true") != includes {
+		test := directive.Arguments.ForName("if").Value
+		if test.Kind != ast.Variable {
+			if (test.Raw == "true") != includes {
 				return nil, false
 			}
 			continue
 		}
-		if value, named := inner[condition.Raw]; named && value != includes {
+		variable := condition{variable: test.Raw}
+		if value, named := inner[variable]; named && value != includes {
 			return nil, false
 		}
 		if inner == nil {
 			inner = guard{}
 		}
-		inner[condition.Raw] = includes
+		inner[variable] = includes
 	}
 	return inner, true
 }
@@ -662,8 +672,8 @@ func (g guard) and(h guard) guard {
 
 // implies reports whether h holds whenever g does.
 func (g guard) implies(h guard) bool {
-	for variable, value := range h {
-		if given, named := g[variable]; !named || given != value {
+	for condition, value := range h {
+		if given, named := g[condition]; !named || given != value {
 			return false
 		}
 	}
