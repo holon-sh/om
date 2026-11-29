@@ -73,8 +73,6 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	return decoded, nil
 }
 
-func (o Operation) Listing() core.Tool { return o.Tool }
-
 // Annotations follow HTTP's method semantics: GET, HEAD and OPTIONS are safe, PUT and DELETE idempotent.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2
 func (o Operation) Annotations() *mcp.ToolAnnotations {
@@ -157,11 +155,8 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 // Result treats any 2xx as success. The whole body is the text, and, when the operation has an output schema, the
 // structured result: the body parsed as JSON, or null when it is empty.
 func (o Operation) Result(response core.Response) (core.Outcome, error) {
-	switch {
-	case response.Status/100 != 2 && response.Body != "":
-		return core.Outcome{}, core.Refusal(fmt.Sprintf("HTTP %d: %s", response.Status, response.Body))
-	case response.Status/100 != 2:
-		return core.Outcome{}, core.Refusal(fmt.Sprintf("HTTP %d", response.Status))
+	if response.Status/100 != 2 {
+		return core.Outcome{}, response.Refusal()
 	}
 	outcome := core.Outcome{Text: response.Body}
 	if o.OutputSchema != nil {
