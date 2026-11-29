@@ -117,7 +117,7 @@ type coordinate struct{ typ, field, argument string }
 
 // introspect sends document as a query and returns its data, read as a tool's response is.
 func introspect(ctx context.Context, upstream core.Upstream, security core.Security, name, document string) (json.RawMessage, error) {
-	operation := Operation{Tool: core.Tool{Name: name}, Kind: Query, Document: document, Security: security}
+	operation := Operation{Tool: core.Tool{Name: name}, Document: document, Security: security}
 	request, err := operation.Request(core.Arguments{Raw: json.RawMessage(`{}`)})
 	if err != nil {
 		return nil, err
@@ -130,5 +130,5 @@ func introspect(ctx context.Context, upstream core.Upstream, security core.Secur
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL introspection: %w", err)
 	}
-	return answer.Data, nil
+	return *answer.Data, nil
 }
