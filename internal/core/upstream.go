@@ -23,6 +23,7 @@ type Upstream struct {
 	Inputs []Input
 	lookup Lookup
 	client *http.Client
+	limit  int
 }
 
 // NewUpstream is the upstream of the API at server, whose inputs lookup supplies and whose requests transport carries.
@@ -31,7 +32,14 @@ func NewUpstream(server string, inputs []Input, lookup Lookup, transport http.Ro
 		Transport:     transport,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Timeout:       30 * time.Second,
-	}}
+	}, limit: 1 << 20}
+}
+
+// ForDocument is u for an exchange that reads a document rather than a tool's result: it reads up to 32 MiB, the
+// limit discover.Get reads a description within, where a tool's result may hold 1 MiB.
+func (u Upstream) ForDocument() Upstream {
+	u.limit = 32 << 20
+	return u
 }
 
 // Exchange sends request and reads the answer within core's limits.
@@ -76,7 +84,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 		return Response{}, unanswered(err)
 	}
 	defer response.Body.Close()
-	text, err := responseText(response)
+	text, err := responseText(response, u.limit)
 	if err != nil {
 		return Response{}, unanswered(err)
 	}
@@ -114,14 +122,13 @@ func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) 
 	return server, nil
 }
 
-func responseText(response *http.Response) (string, error) {
-	const limit = 1 << 20
-	data, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
+func responseText(response *http.Response, limit int) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	switch {
 	case err != nil:
 		return "", err
 	case len(data) > limit:
-		return "", Refusal("The upstream response exceeds 1 MiB.")
+		return "", Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", limit>>20))
 	case !utf8.Valid(data) && response.Header.Get("Content-Type") != "":
 		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", response.Header.Get("Content-Type")))
 	case !utf8.Valid(data):
