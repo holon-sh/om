@@ -106,25 +106,26 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 	return core.Request{Method: http.MethodPost, Header: http.Header{"Accept": {accept}}, Body: body, Security: o.Security}, nil
 }
 
-// envelope is a GraphQL response as om reads it. Data is nil when the response has no data entry, and "null" when
-// execution failed before any field resolved.
+// envelope is a GraphQL response as om reads it, and, once read, the structured result the agent receives. Data is
+// nil when the response has no data entry, and "null" when execution failed before any field resolved. Extensions
+// are a map, as the specification says, so a server's null in their place reads as none.
+// https://spec.graphql.org/September2025/#sec-Response-Format
 type envelope struct {
-	Data       json.RawMessage `json:"data"`
-	Errors     []fieldError    `json:"errors"`
-	Extensions json.RawMessage `json:"extensions"`
+	Data       json.RawMessage            `json:"data"`
+	Errors     []fieldError               `json:"errors,omitempty"`
+	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 // fieldError is the part of a GraphQL error the agent can act on. Locations are left out: they point into a document
-// the agent never wrote.
+// the agent never wrote. https://spec.graphql.org/September2025/#sec-Errors.Error-Result-Format
 type fieldError struct {
-	Message    string            `json:"message"`
-	Path       []json.RawMessage `json:"path,omitempty"`
-	Extensions json.RawMessage   `json:"extensions,omitempty"`
+	Message    string                     `json:"message"`
+	Path       []any                      `json:"path,omitempty"`
+	Extensions map[string]json.RawMessage `json:"extensions,omitempty"`
 }
 
 // UnmarshalJSON reads one error. The specification requires a message; for an API whose error has none, the message
 // is the error as the API sent it, so the agent still reads what went wrong.
-// https://spec.graphql.org/September2025/#sec-Errors.Error-Result-Format
 func (e *fieldError) UnmarshalJSON(data []byte) error {
 	type fields fieldError
 	if err := json.Unmarshal(data, (*fields)(e)); err != nil {
@@ -133,18 +134,7 @@ func (e *fieldError) UnmarshalJSON(data []byte) error {
 	if e.Message == "" {
 		e.Message = string(data)
 	}
-	e.Extensions = object(e.Extensions)
 	return nil
-}
-
-// object is raw when it is a JSON object, and nothing otherwise. The specification makes extensions a map, so a
-// server that sends null or another value in its place has sent none, and its results still match the output schema.
-// https://spec.graphql.org/September2025/#sec-Response-Format
-func object(raw json.RawMessage) json.RawMessage {
-	if len(raw) == 0 || raw[0] != '{' {
-		return nil
-	}
-	return raw
 }
 
 // Result turns the response into what the agent receives.
@@ -162,34 +152,38 @@ func object(raw json.RawMessage) json.RawMessage {
 // Partial data is a success, never an error result. An error result reaches a typed client as a thrown error and
 // reaches some hosts' models without its structured content, and it invites a retry, which repeats the side effects
 // of a mutation that partly succeeded.
-//
-// Status codes follow GraphQL over HTTP: with application/graphql-response+json, a response with data is 2xx (294
-// when it also has errors), and the data of a non-2xx response is not relied on, since an intermediary may have sent
-// it; with legacy application/json, the body decides.
 func (o Operation) Result(response core.Response) (core.Outcome, error) {
-	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
-	var answer envelope
-	parsed := (mediaType == graphQLResponse || mediaType == "application/json") && json.Unmarshal([]byte(response.Body), &answer) == nil
-	executed := parsed && answer.Data != nil && string(answer.Data) != "null" && (mediaType != graphQLResponse || response.Status/100 == 2)
-	if !executed {
-		switch {
-		case parsed && len(answer.Errors) != 0:
-			return core.Outcome{}, core.Refusal(failed(response.Status, answer.Errors))
-		case response.Body == "":
-			return core.Outcome{}, core.Refusal(fmt.Sprintf("HTTP %d", response.Status))
-		default:
-			return core.Outcome{}, core.Refusal(fmt.Sprintf("HTTP %d: %s", response.Status, response.Body))
-		}
+	answer, err := read(response)
+	if err != nil {
+		return core.Outcome{}, err
 	}
-	structured, err := json.Marshal(struct {
-		Data       json.RawMessage `json:"data"`
-		Errors     []fieldError    `json:"errors,omitempty"`
-		Extensions json.RawMessage `json:"extensions,omitempty"`
-	}{answer.Data, answer.Errors, object(answer.Extensions)})
+	structured, err := json.Marshal(answer)
 	if err != nil {
 		return core.Outcome{}, err
 	}
 	return core.Outcome{Text: string(structured), Structured: structured}, nil
+}
+
+// read is response as a GraphQL response that executed, with data that is not null, or the refusal Result gives for
+// any other response.
+//
+// Status codes follow GraphQL over HTTP: with application/graphql-response+json, a response with data is 2xx (294
+// when it also has errors), and the data of a non-2xx response is not relied on, since an intermediary may have sent
+// it; with legacy application/json, the body decides.
+func read(response core.Response) (envelope, error) {
+	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	var answer envelope
+	parsed := (mediaType == graphQLResponse || mediaType == "application/json") && json.Unmarshal([]byte(response.Body), &answer) == nil
+	switch {
+	case parsed && answer.Data != nil && string(answer.Data) != "null" && (mediaType != graphQLResponse || response.Status/100 == 2):
+		return answer, nil
+	case parsed && len(answer.Errors) != 0:
+		return envelope{}, core.Refusal(failed(response.Status, answer.Errors))
+	case response.Body == "":
+		return envelope{}, core.Refusal(fmt.Sprintf("HTTP %d", response.Status))
+	default:
+		return envelope{}, core.Refusal(fmt.Sprintf("HTTP %d: %s", response.Status, response.Body))
+	}
 }
 
 // failed is the text of an error result: the status and each GraphQL error with its code and path.
@@ -201,14 +195,14 @@ func failed(status int, errors []fieldError) string {
 	text := fmt.Sprintf("The GraphQL API answered HTTP %d:", status)
 	for _, e := range errors {
 		text += "\n- " + e.Message
-		var extensions struct{ Code string }
-		if json.Unmarshal(e.Extensions, &extensions) == nil && extensions.Code != "" {
-			text += " (" + extensions.Code + ")"
+		var code string
+		if json.Unmarshal(e.Extensions["code"], &code) == nil && code != "" {
+			text += " (" + code + ")"
 		}
 		if len(e.Path) != 0 {
 			segments := make([]string, len(e.Path))
 			for i, segment := range e.Path {
-				segments[i] = strings.Trim(string(segment), `"`)
+				segments[i] = fmt.Sprint(segment)
 			}
 			text += " at " + strings.Join(segments, ".")
 		}
