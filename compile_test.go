@@ -1,8 +1,11 @@
-package compile_test
+package om_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"reflect"
@@ -11,15 +14,15 @@ import (
 	"testing"
 
 	"github.com/holon-sh/om"
-	"github.com/holon-sh/om/compile"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestCompile(t *testing.T) {
-	data, err := os.ReadFile("../testdata/widgets.yaml")
+	data, err := os.ReadFile("testdata/widgets.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := compile.Compile(t.Context(), data, nil)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: data})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +43,7 @@ func TestCompile(t *testing.T) {
 	if key.Name != "OM_WIDGET_KEY" || key.Default != nil {
 		t.Fatalf("key input: %+v", key)
 	}
-	if len(omitted) != 1 || omitted[0].Path != "/upload" {
+	if len(omitted) != 1 || omitted[0].Operation != "POST /upload" {
 		t.Fatalf("omissions: %+v", omitted)
 	}
 }
@@ -60,7 +63,7 @@ components:
     Unused: {type: string, enum: [a], default: b, pattern: '(a)\1'}
 `
 	base := &url.URL{Scheme: "https", Host: "spec.example.test:8443", Path: "/api/specs/openapi.yaml"}
-	compiled, err := compile.Compile(t.Context(), []byte("openapi: '3.1.1'"+api), base)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + api), Location: base})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +77,7 @@ components:
 		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := compile.Compile(t.Context(), []byte(test.doc), base); err == nil {
+			if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(test.doc), Location: base}); err == nil {
 				t.Fatal("compiled a document outside the boundary")
 			}
 		})
@@ -219,13 +222,13 @@ servers:
     variables:
       api-key: {default: eu}
 %s`, test.doc)
-			compiled, err := compile.Compile(t.Context(), []byte(document), nil)
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document)})
 			if err != nil {
 				t.Fatal(err)
 			}
 			var omitted []string
 			for _, omission := range compiled.Omitted {
-				omitted = append(omitted, omission.Method+" "+omission.Path)
+				omitted = append(omitted, omission.Operation)
 			}
 			if !slices.Equal(omitted, []string{test.omitted}) {
 				t.Fatalf("omitted %q, want [%q]", omitted, test.omitted)
@@ -255,7 +258,7 @@ components:
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`, "https://id.example.test/tenant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := compile.Compile(t.Context(), []byte(fmt.Sprintf(api, test.scheme)), nil)
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme))})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -264,10 +267,28 @@ components:
 			if !reflect.DeepEqual(document.Inputs, want) {
 				t.Fatalf("inputs %+v, want %+v", document.Inputs, want)
 			}
-			for _, operation := range document.Operations {
-				if !reflect.DeepEqual(operation.Security, om.Security{om.Bearer{Input: "OM_SIGN_IN"}}) {
-					t.Fatalf("%s %s sends %+v, want the access token as a bearer token", operation.Method, operation.Path, operation.Security)
+			sent := make(chan string, 2)
+			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				sent <- r.Header.Get("Authorization")
+			}))
+			defer upstream.Close()
+			document.Server = upstream.URL
+			session, _ := connect(t, document, func(_ context.Context, name string) (string, bool) { return "access-token", name == "OM_SIGN_IN" }, upstream.Client().Transport)
+			called := 0
+			for tool, err := range session.Tools(t.Context(), nil) {
+				if err != nil {
+					t.Fatal(err)
 				}
+				called++
+				if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name}); err != nil || result.IsError {
+					t.Fatalf("%s: %+v, %v", tool.Name, result, err)
+				}
+				if got := <-sent; got != "Bearer access-token" {
+					t.Fatalf("%s sent Authorization %q, want the access token as a bearer token", tool.Name, got)
+				}
+			}
+			if called != 2 {
+				t.Fatalf("called %d tools, want both operations", called)
 			}
 		})
 	}
@@ -321,24 +342,24 @@ components:
     Job: {type: object, properties: {id: {type: integer}}}
     Error: {type: object, properties: {message: {type: string}}}
 `
-	compiled, err := compile.Compile(t.Context(), []byte(api), nil)
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools, err := compiled.Document.Tools("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]any{}
-	for _, operation := range compiled.Document.Operations {
-		if operation.OutputSchema == nil {
+	for _, tool := range tools.Tools {
+		if tool.OutputSchema == nil {
 			continue
-		}
-		tool, err := compiled.Document.Tool(operation)
-		if err != nil {
-			t.Fatal(err)
 		}
 		var schema any
 		if err := json.Unmarshal(tool.OutputSchema.(json.RawMessage), &schema); err != nil {
 			t.Fatal(err)
 		}
-		got[operation.Name] = schema
+		got[tool.Name] = schema
 	}
 	const pet = `"Pet": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "secret": {"type": "string", "writeOnly": true}, "owner": {"$ref": "#/$defs/Owner"}}},
     "Owner": {"type": "object", "properties": {"name": {"type": "string"}}}`

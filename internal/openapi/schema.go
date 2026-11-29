@@ -1,4 +1,4 @@
-package compile
+package openapi
 
 import (
 	"bytes"
@@ -11,11 +11,14 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/holon-sh/om/internal/schema"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // schemaBuilder converts OpenAPI schemas, adding the components they reference to definitions.
 type schemaBuilder struct {
-	doc         *openapi3.T
+	doc *openapi3.T
+	// openAPI30 is whether doc was OpenAPI 3.0 before Draft upgraded its schemas, which also changes its version.
+	openAPI30   bool
 	definitions map[string]any
 	added       *[]string
 }
@@ -28,10 +31,8 @@ func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
 		return nil, err
 	}
 	if fields, ok := value.(map[string]any); ok && fields["$schema"] == nil {
@@ -53,7 +54,7 @@ func (b schemaBuilder) normalize(value any) error {
 		if err != nil {
 			return err
 		}
-		if b.doc.IsOpenAPI30() {
+		if b.openAPI30 {
 			clear(fields)
 		}
 		fields["$ref"] = reference
@@ -73,9 +74,6 @@ func (b schemaBuilder) normalize(value any) error {
 		if _, err := regexp.Compile(pattern); err != nil {
 			delete(fields, "pattern")
 		}
-	}
-	if b.doc.IsOpenAPI30() {
-		normalize30(fields)
 	}
 	for _, subschema := range schema.Subschemas(fields) {
 		if err := b.normalize(subschema); err != nil {
@@ -111,27 +109,6 @@ func (b schemaBuilder) reference(reference string) (string, error) {
 		b.definitions[name] = value
 	}
 	return (&url.URL{Fragment: "/$defs/" + fragment}).String(), nil
-}
-
-func normalize30(fields map[string]any) {
-	if nullable, _ := fields["nullable"].(bool); nullable {
-		if kind, ok := fields["type"].(string); ok {
-			fields["type"] = []string{kind, "null"}
-		}
-	}
-	delete(fields, "nullable")
-	for _, bound := range []struct{ flag, limit string }{
-		{"exclusiveMinimum", "minimum"},
-		{"exclusiveMaximum", "maximum"},
-	} {
-		if exclusive, ok := fields[bound.flag].(bool); ok {
-			delete(fields, bound.flag)
-			if number, ok := fields[bound.limit]; exclusive && ok {
-				fields[bound.flag] = number
-				delete(fields, bound.limit)
-			}
-		}
-	}
 }
 
 func supportedDialect(dialect string) bool {
