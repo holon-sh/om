@@ -1,15 +1,6 @@
 # A closed subset of GitHub's public schema, https://docs.github.com/public/fpt/schema.docs.graphql as fetched on
 # 28 Nov 2026: its types and fields, descriptions and directives as published, less what reaches outside the subset.
 """
-Marks an element of a GraphQL schema as only available via a preview header
-"""
-directive @preview(
-  """
-  The identifier of the API preview that toggles this field.
-  """
-  toggledBy: String!
-) on ARGUMENT_DEFINITION | ENUM | ENUM_VALUE | FIELD_DEFINITION | INPUT_FIELD_DEFINITION | INPUT_OBJECT | INTERFACE | OBJECT | SCALAR | UNION
-"""
 Defines what type of global IDs are accepted for a mutation argument of type ID.
 """
 directive @possibleTypes(
@@ -75,28 +66,6 @@ type AddStarPayload {
   The starrable.
   """
   starrable: Starrable
-}
-"""
-A special type of user which takes actions on behalf of GitHub Apps.
-"""
-type Bot implements Actor & Node @docsCategory(name: "apps") {
-  """
-  A URL pointing to the GitHub App's public avatar.
-  """
-  avatarUrl(
-    """
-    The size of the resulting square image.
-    """
-    size: Int
-  ): URI!
-  """
-  The Node ID of the Bot object
-  """
-  id: ID!
-  """
-  The username of the actor.
-  """
-  login: String!
 }
 """
 An Issue is a place to discuss ideas, enhancements, tasks, and bugs for a project.
