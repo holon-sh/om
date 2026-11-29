@@ -407,3 +407,104 @@ func compile(t *testing.T, generated map[string]any) *jsonschema.Schema {
 	}
 	return compiled
 }
+
+const abstractSDL = `
+interface Node { id: ID! }
+interface Named implements Node { id: ID! name: String! }
+type User implements Node & Named { id: ID! name: String! email: String }
+type Bot implements Node & Named { id: ID! name: String! model: String! }
+type Team implements Node { id: ID! size: Int! members: [Member!]! }
+union Member = User | Bot
+type Query { node(id: ID!): Node named: Named! members: [Member!]! }
+`
+
+func TestResultSchemaOnAbstractTypes(t *testing.T) {
+	api := load(t, abstractSDL)
+	for _, test := range []struct {
+		name, operation, data string
+		accept, reject        []string
+	}{{
+		name:      "an interface is one branch per possible object type, and one for a type added after compile",
+		operation: `query Q { node(id: "1") { __typename id ... on User { email } ... on Bot { model } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "model"], "properties": {
+					"__typename": {"const": "Bot"}, "id": {"type": "string"}, "model": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {
+					"__typename": {"const": "Team"}, "id": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "email"], "properties": {
+					"__typename": {"const": "User"}, "id": {"type": "string"}, "email": {"type": ["string", "null"]}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}, "id": {"type": "string"}}},
+				{"type": "null"}]}}}`,
+		accept: []string{
+			`{"data": {"node": {"__typename": "User", "id": "1", "email": null}}}`,
+			`{"data": {"node": {"__typename": "Bot", "id": "2", "model": "m"}}}`,
+			`{"data": {"node": {"__typename": "Team", "id": "3"}}}`,
+			`{"data": {"node": {"__typename": "Robot", "id": "4"}}}`,
+			`{"data": {"node": null}}`,
+		},
+		reject: []string{
+			`{"data": {"node": {"__typename": "User", "id": "1"}}}`,
+			`{"data": {"node": {"__typename": "Bot", "id": "2", "email": null}}}`,
+			`{"data": {"node": {"__typename": "Robot", "id": "4", "model": "m"}}}`,
+			`{"data": {"node": {"__typename": "Named", "id": "1", "name": "n"}}}`,
+		},
+	}, {
+		name:      "possible types that collect the same fields share a branch",
+		operation: `query Q { node(id: "1") { __typename ... on Named { name } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "name"], "properties": {
+					"__typename": {"enum": ["Bot", "User"]}, "name": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
+					"__typename": {"const": "Team"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}}},
+				{"type": "null"}]}}}`,
+		accept: []string{`{"data": {"node": {"__typename": "Bot", "name": "b"}}}`, `{"data": {"node": {"__typename": "Team"}}}`},
+		reject: []string{`{"data": {"node": {"__typename": "Team", "name": "t"}}}`, `{"data": {"node": {"__typename": "User"}}}`},
+	}, {
+		name:      "without __typename, a type added after compile may look like a known one, so they share the branch",
+		operation: `query Q { node(id: "1") { id ... on Named { name } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["id", "name"], "properties": {
+					"id": {"type": "string"}, "name": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
+					"id": {"type": "string"}}},
+				{"type": "null"}]}}}`,
+	}, {
+		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
+		operation: `query Q { named { __typename ... on Node { id } ... on Named { name } ... on User { email } } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["named"], "properties": {
+			"named": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "name"], "properties": {
+					"__typename": {"const": "Bot"}, "id": {"type": "string"}, "name": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "name", "email"], "properties": {
+					"__typename": {"const": "User"}, "id": {"type": "string"}, "name": {"type": "string"}, "email": {"type": ["string", "null"]}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "id", "name"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}, "id": {"type": "string"}, "name": {"type": "string"}}}]}}}`,
+		accept: []string{`{"data": {"named": {"__typename": "Org", "id": "1", "name": "o"}}}`},
+		reject: []string{`{"data": {"named": null}}`, `{"data": {"named": {"__typename": "Org", "id": "1"}}}`},
+	}, {
+		name:      "a union, with a fragment on another union member and keys optional per branch",
+		operation: `query Q($full: Boolean!) { members { __typename ... on User { name email @include(if: $full) } ...Bot } } fragment Bot on Bot { name }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["members"], "properties": {
+			"members": {"type": "array", "items": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "name"], "properties": {
+					"__typename": {"const": "Bot"}, "name": {"type": "string"}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "name"], "properties": {
+					"__typename": {"const": "User"}, "name": {"type": "string"}, "email": {"type": ["string", "null"]}}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}}}]}}}}`,
+		accept: []string{`{"data": {"members": [{"__typename": "User", "name": "u"}, {"__typename": "User", "name": "u", "email": null}, {"__typename": "Bot", "name": "b"}, {"__typename": "Org"}]}}`},
+		reject: []string{`{"data": {"members": [{"__typename": "Bot", "name": "b", "email": null}]}}`, `{"data": {"members": [{"__typename": "Org", "name": "o"}]}}`},
+	}} {
+		t.Run(test.name, func(t *testing.T) {
+			output := resultSchema(api, parse(t, api, test.operation))
+			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
+			validates(t, compile(t, output), test.accept, test.reject)
+		})
+	}
+}

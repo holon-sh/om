@@ -384,8 +384,76 @@ type field struct {
 }
 
 // selection is the schema of a value of composite type definition that the occurrences select on.
+//
+// On an interface or union it is one closed branch per possible object type, collecting the fields that apply to
+// that type, as "anyOf". Possible types that collect the same fields share a branch, whose __typename is an enum of
+// their names. One more branch is for an object type the schema did not have when om compiled: it holds only the keys
+// collected outside type conditions that a new type might not meet, which is exactly what field collection returns
+// for such a type, and its __typename is none of the known names. So an API that adds a member to a union or an
+// implementation of an interface does not break the tool.
 func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
-	return w.object(definition.Fields, map[string]any{"const": definition.Name}, w.is(definition), occurrences)
+	if definition.Kind == ast.Object {
+		return w.object(definition.Fields, map[string]any{"const": definition.Name}, w.is(definition), occurrences)
+	}
+	// GetPossibleTypes of an interface also holds the interfaces that implement it; only objects have values.
+	objects := slices.DeleteFunc(slices.Clone(w.api.GetPossibleTypes(definition)), func(possible *ast.Definition) bool {
+		return possible.Kind != ast.Object
+	})
+	slices.SortFunc(objects, func(a, b *ast.Definition) int { return strings.Compare(a.Name, b.Name) })
+	type branch struct {
+		names    []any
+		typename map[string]any
+		schema   map[string]any
+	}
+	var branches []*branch
+	byShape := map[string]*branch{}
+	known := make([]any, len(objects))
+	for i, object := range objects {
+		known[i] = object.Name
+		// typename is filled in once every type sharing the branch is known; until then it shapes every branch alike.
+		typename := map[string]any{}
+		schema := w.object(object.Fields, typename, w.is(object), occurrences)
+		shape := marshal(schema)
+		if shared := byShape[shape]; shared != nil {
+			shared.names = append(shared.names, object.Name)
+			continue
+		}
+		byShape[shape] = &branch{[]any{object.Name}, typename, schema}
+		branches = append(branches, byShape[shape])
+	}
+	schemas := []any{}
+	shapes := map[string]bool{}
+	for _, b := range branches {
+		if len(b.names) == 1 {
+			b.typename["const"] = b.names[0]
+		} else {
+			b.typename["enum"] = b.names
+		}
+		schemas = append(schemas, b.schema)
+		shapes[marshal(b.schema)] = true
+	}
+	unknown := map[string]any{"type": "string"}
+	if len(known) != 0 {
+		unknown["not"] = map[string]any{"enum": known}
+	}
+	// A new possible type meets the definition's own type conditions, and those of the interfaces it implements.
+	fallback := w.object(definition.Fields, unknown, func(typeCondition string) bool {
+		return typeCondition == definition.Name || slices.Contains(definition.Interfaces, typeCondition)
+	}, occurrences)
+	if !shapes[marshal(fallback)] {
+		schemas = append(schemas, fallback)
+	}
+	if len(schemas) == 1 {
+		return schemas[0].(map[string]any)
+	}
+	return map[string]any{"anyOf": schemas}
+}
+
+// marshal is schema's JSON, deterministic because encoding/json sorts object keys. A schema om builds holds only
+// JSON values, so it always marshals.
+func marshal(schema map[string]any) string {
+	data, _ := json.Marshal(schema)
+	return string(data)
 }
 
 // object is the schema of an object whose fields are declared by fields and whose __typename has schema typename,
