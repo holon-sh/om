@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"slices"
 	"time"
+
+	"github.com/holon-sh/om/internal/core"
 )
 
 // Target is an HTTPS URL without credentials or a fragment. It is the only
@@ -36,13 +38,11 @@ func httpsURL(u *url.URL) bool {
 	return u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Fragment == ""
 }
 
-const limit = 32 << 20
-
 // Read reads one document, refusing more than 32 MiB.
 func Read(reader io.Reader) ([]byte, error) {
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
-	if len(data) > limit {
-		return nil, errors.New("OpenAPI document exceeds 32 MiB")
+	data, err := io.ReadAll(io.LimitReader(reader, core.DocumentLimit+1))
+	if len(data) > core.DocumentLimit {
+		return nil, fmt.Errorf("OpenAPI document exceeds %d MiB", core.DocumentLimit>>20)
 	}
 	return data, err
 }

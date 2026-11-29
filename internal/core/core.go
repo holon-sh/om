@@ -76,8 +76,7 @@ type Request struct {
 // Pair is one name and value, already encoded for where it is sent.
 type Pair struct{ Name, Value string }
 
-// Response is the API's answer, read within core's limits: at most 1 MiB of UTF-8 text, after at most 30 seconds, with
-// no redirect followed.
+// Response is the API's answer, read within the limits of the [Upstream] that exchanged it.
 type Response struct {
 	Status int
 	Header http.Header

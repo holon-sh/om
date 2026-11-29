@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -13,15 +12,7 @@ import (
 // github is the trimmed copy of GitHub's published schema in testdata.
 func github(t *testing.T) *ast.Schema {
 	t.Helper()
-	sdl, err := os.ReadFile("testdata/github.graphql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema, err := loadSchema(sdl)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return schema
+	return load(t, readFile(t, "testdata/github.graphql"))
 }
 
 // TestOperations compiles operations files over GitHub's schema. Viewer is the design note's operation: its

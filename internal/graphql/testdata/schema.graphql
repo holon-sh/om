@@ -1,0 +1,83 @@
+"""
+A schema that uses every part of the type system an introspection result
+reports, so a schema built from one can be compared with this SDL.
+"""
+schema {
+  query: Root
+  mutation: Change
+}
+
+"An instant, as RFC 3339 prints it."
+scalar DateTime @specifiedBy(url: "https://scalars.graphql.org/andimarek/date-time")
+
+scalar JSON
+
+"Something with an identity."
+interface Node {
+  id: ID!
+}
+
+interface Named implements Node {
+  id: ID!
+  "What the thing is called, with a \"quoted\" word."
+  name: String!
+}
+
+type User implements Named & Node {
+  id: ID!
+  name: String!
+  login: String @deprecated(reason: "Use `name`.")
+  friends(
+    first: Int = 10
+    after: String @deprecated(reason: "Pages are numbered now.")
+    page: Int = null
+    order: [Order!] = [NEWEST, OLDEST]
+  ): [User!]!
+  joined: DateTime
+}
+
+type Bot implements Node {
+  id: ID!
+  owner: User
+  matrix: [[[Int!]!]]!
+}
+
+union Actor = User | Bot
+
+enum Order {
+  NEWEST
+  "Oldest first."
+  OLDEST
+  RANDOM @deprecated(reason: "Never random.")
+}
+
+"Exactly one way to find someone."
+input Filter @oneOf {
+  id: ID
+  name: String
+  any: [Filter!]
+}
+
+input Window {
+  from: DateTime!
+  limit: Int = 20
+  label: String = "line\nbreak \"and\" é"
+  window: Window
+  filter: Filter = {name: "x"}
+  legacy: Boolean @deprecated(reason: "Ignored.")
+}
+
+type Root {
+  node(id: ID!): Node
+  actors(filter: Filter!, window: Window = {from: "2026-01-01T00:00:00Z", limit: 5}): [Actor!]!
+  raw: JSON
+}
+
+type Change {
+  rename(id: ID!, name: String!): User
+}
+
+"Marks a field for a team."
+directive @tag(name: String!, weight: Float = 1.5) repeatable on FIELD_DEFINITION | OBJECT | ARGUMENT_DEFINITION
+
+directive @cost(value: Int!) on FIELD_DEFINITION
