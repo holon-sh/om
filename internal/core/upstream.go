@@ -35,10 +35,13 @@ func NewUpstream(server string, inputs []Input, lookup Lookup, transport http.Ro
 	}, limit: 1 << 20}
 }
 
-// ForDocument is u for an exchange that reads a document rather than a tool's result: it reads up to 32 MiB, the
-// limit discover.Get reads a description within, where a tool's result may hold 1 MiB.
+// DocumentLimit is the most om reads of a document, such as an API's description, where a tool's result may hold
+// 1 MiB.
+const DocumentLimit = 32 << 20
+
+// ForDocument is u for an exchange that reads a document rather than a tool's result, within DocumentLimit.
 func (u Upstream) ForDocument() Upstream {
-	u.limit = 32 << 20
+	u.limit = DocumentLimit
 	return u
 }
 
