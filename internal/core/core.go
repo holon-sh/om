@@ -12,6 +12,7 @@ package core
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -29,6 +30,8 @@ type Tool struct {
 	InputSchema  json.RawMessage `json:"inputSchema"`
 	OutputSchema json.RawMessage `json:"outputSchema,omitempty"`
 }
+
+func (t Tool) Listing() Tool { return t }
 
 // Operation is one tool and the way its protocol reaches the API.
 type Operation interface {
@@ -78,6 +81,13 @@ type Response struct {
 	Status int
 	Header http.Header
 	Body   string
+}
+
+func (r Response) Refusal() Refusal {
+	if r.Body == "" {
+		return Refusal(fmt.Sprintf("HTTP %d", r.Status))
+	}
+	return Refusal(fmt.Sprintf("HTTP %d: %s", r.Status, r.Body))
 }
 
 // Outcome is a call's result before core checks it.
