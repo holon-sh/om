@@ -232,6 +232,7 @@ func describe(definition *ast.OperationDefinition) string {
 		return definition.Description + "\n\n" + partialResult
 	}
 	var lines []string
+	seenFragments := make(map[*ast.FragmentDefinition]bool)
 	var walk func(ast.SelectionSet)
 	walk = func(set ast.SelectionSet) {
 		for _, selection := range set {
@@ -250,7 +251,10 @@ func describe(definition *ast.OperationDefinition) string {
 			case *ast.InlineFragment:
 				walk(selection.SelectionSet)
 			case *ast.FragmentSpread:
-				walk(selection.Definition.SelectionSet)
+				if fragment := selection.Definition; !seenFragments[fragment] {
+					seenFragments[fragment] = true
+					walk(fragment.SelectionSet)
+				}
 			}
 		}
 	}
