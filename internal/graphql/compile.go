@@ -58,7 +58,7 @@ func Draft(source Source) (core.Draft, error) {
 		// The description is cloned so the model does not keep the whole SDL alive: gqlparser returns a description
 		// without escapes as a slice of its input.
 		Title: server.Host, Description: strings.Clone(api.Description), Server: server.String(),
-		Definitions: map[string]json.RawMessage{}, Omitted: omitted,
+		Inputs: source.Needs, Definitions: map[string]json.RawMessage{}, Omitted: omitted,
 	}
 	for _, o := range kept {
 		input, definitions := variablesSchema(api, o.definition)
@@ -71,7 +71,6 @@ func Draft(source Source) (core.Draft, error) {
 		}
 		draft.Candidates = append(draft.Candidates, core.Candidate{
 			Operation: Operation{Tool: tool, Kind: Kind(o.definition.Operation), Document: o.document, Security: source.Security},
-			Needs:     source.Needs,
 			Where:     label(o.definition),
 		})
 	}

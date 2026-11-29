@@ -64,8 +64,7 @@ var errUsage = errors.New("usage")
 func sourceOf(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Source, error) {
 	switch graphQL := schema != "" || bearer || header != ""; {
 	case len(args) == 1 && !graphQL:
-		data, location, err := load(ctx, args[0])
-		return om.OpenAPI{Data: data, Location: location}, err
+		return load(ctx, args[0])
 	case len(args) < 2 || bearer && header != "":
 		return nil, errUsage
 	}
@@ -128,29 +127,29 @@ func serve(ctx context.Context, source om.Source) error {
 	return http.Serve(listener, mux)
 }
 
-func load(ctx context.Context, source string) ([]byte, *url.URL, error) {
+func load(ctx context.Context, source string) (om.OpenAPI, error) {
 	if !strings.Contains(source, "://") {
 		file, err := os.Open(source)
 		if err != nil {
-			return nil, nil, err
+			return om.OpenAPI{}, err
 		}
 		defer file.Close()
 		data, err := discover.Read(file)
-		return data, nil, err
+		return om.OpenAPI{Data: data}, err
 	}
 	target, err := discover.ParseTarget(source)
 	if err != nil {
-		return nil, nil, err
+		return om.OpenAPI{}, err
 	}
 	chosen, err := choose(target, discover.Offers(ctx, http.DefaultTransport, target))
 	if err != nil {
-		return nil, nil, err
+		return om.OpenAPI{}, err
 	}
 	if chosen.String() != target.String() {
 		fmt.Fprintln(os.Stderr, "Found", chosen)
 	}
 	data, at, err := discover.Get(ctx, http.DefaultTransport, chosen)
-	return data, at.URL(), err
+	return om.OpenAPI{Data: data, Location: at.URL()}, err
 }
 
 // choose is the description to serve for target among the offers it publishes: the first whose API is target, else
