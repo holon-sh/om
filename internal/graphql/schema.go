@@ -42,7 +42,7 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schem
 				t = nonNull(t)
 			}
 			property = inputs.schema(t)
-			property["default"] = literal(variable.DefaultValue)
+			property["default"] = literal(variable.DefaultValue, variable.Type)
 		} else {
 			property = inputs.schema(variable.Type)
 			if variable.Type.NonNull {
@@ -113,7 +113,7 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 		} else {
 			property = b.schema(field.Type)
 			if field.DefaultValue != nil {
-				property["default"] = literal(field.DefaultValue)
+				property["default"] = literal(field.DefaultValue, field.Type)
 			} else if field.Type.NonNull {
 				required = append(required, field.Name)
 			}
@@ -241,7 +241,7 @@ func enumValues(definition *ast.Definition) []any {
 }
 
 // typeSchema is the schema of a value of type t whose named type has the schema named gives: an array for a list,
-// and null allowed unless t is non-null.
+// and null allowed exactly when t is nullable.
 func typeSchema(api *ast.Schema, t *ast.Type, named func(*ast.Definition) map[string]any) map[string]any {
 	var schema map[string]any
 	if t.Elem != nil {
@@ -249,16 +249,26 @@ func typeSchema(api *ast.Schema, t *ast.Type, named func(*ast.Definition) map[st
 	} else {
 		schema = named(api.Types[t.NamedType])
 	}
-	if !t.NonNull {
+	switch {
+	case !t.NonNull:
 		schema = nullable(schema)
+	case unconstrained(schema):
+		schema = maps.Clone(schema)
+		schema["not"] = map[string]any{"type": "null"}
 	}
 	return schema
+}
+
+// unconstrained reports whether schema asserts nothing, as for a custom scalar om does not know, so it accepts null.
+func unconstrained(schema map[string]any) bool {
+	_, described := schema["description"]
+	return len(schema) == 0 || len(schema) == 1 && described
 }
 
 // nullable is schema that also accepts null. It is {"anyOf": [schema, {"type": "null"}]}, written more compactly
 // where that means the same: "null" added to a schema's type names, or one more branch of a lone anyOf. Adding "null"
 // to the type names means the same only because om puts no keyword that rejects null, such as enum or const, beside a
-// type. A schema that asserts nothing, as for a custom scalar om does not know, already accepts null.
+// type. An unconstrained schema already accepts null.
 func nullable(schema map[string]any) map[string]any {
 	null := map[string]any{"type": "null"}
 	widened := maps.Clone(schema)
@@ -274,7 +284,7 @@ func nullable(schema map[string]any) map[string]any {
 		widened["anyOf"] = append(slices.Clone(branches), null)
 		return widened
 	}
-	if _, described := schema["description"]; len(schema) == 0 || len(schema) == 1 && described {
+	if unconstrained(schema) {
 		return schema
 	}
 	return map[string]any{"anyOf": []any{schema, null}}
@@ -294,9 +304,14 @@ func nonNull(t *ast.Type) *ast.Type {
 	return &ast.Type{NamedType: t.NamedType, Elem: t.Elem, NonNull: true}
 }
 
-// literal is the JSON value of a constant GraphQL value, such as a default. GraphQL's number grammars are JSON's, so
-// numbers keep their text.
-func literal(value *ast.Value) any {
+// literal is the JSON value of a constant GraphQL value of type t, such as a default. GraphQL's number grammars are
+// JSON's, so numbers keep their text. A lone value for a list is the list of it, as input coercion makes it
+// (https://spec.graphql.org/September2025/#sec-List.Input-Coercion); within an input object, t is what validation
+// expects of the field, when validation walked the value.
+func literal(value *ast.Value, t *ast.Type) any {
+	if t != nil && t.Elem != nil && value.Kind != ast.ListValue && value.Kind != ast.NullValue {
+		return []any{literal(value, t.Elem)}
+	}
 	switch value.Kind {
 	case ast.IntValue, ast.FloatValue:
 		return json.Number(value.Raw)
@@ -305,15 +320,19 @@ func literal(value *ast.Value) any {
 	case ast.NullValue:
 		return nil
 	case ast.ListValue:
+		var item *ast.Type
+		if t != nil {
+			item = t.Elem
+		}
 		items := make([]any, len(value.Children))
 		for i, child := range value.Children {
-			items[i] = literal(child.Value)
+			items[i] = literal(child.Value, item)
 		}
 		return items
 	case ast.ObjectValue:
 		fields := make(map[string]any, len(value.Children))
 		for _, child := range value.Children {
-			fields[child.Name] = literal(child.Value)
+			fields[child.Name] = literal(child.Value, child.Value.ExpectedType)
 		}
 		return fields
 	}
@@ -569,12 +588,12 @@ func collect(applies func(typeCondition string) (guard, bool), parents []occurre
 	return fields
 }
 
-// always reports whether the key is in every value that the parents select on: whether one of its occurrences is
-// included under every parent's guard. When unsure it says no, so a key it calls optional may in fact be in every
+// always reports whether the key is in every value that the parents select on: whether, under each parent's guard,
+// one of its occurrences is included. When unsure it says no, so a key it calls optional may in fact be in every
 // response, but a key it calls required always is.
 func (f *field) always(parents []occurrence) bool {
-	return slices.ContainsFunc(f.occurrences, func(o occurrence) bool {
-		return !slices.ContainsFunc(parents, func(parent occurrence) bool { return !parent.guard.implies(o.guard) })
+	return !slices.ContainsFunc(parents, func(parent occurrence) bool {
+		return !slices.ContainsFunc(f.occurrences, func(o occurrence) bool { return parent.guard.implies(o.guard) })
 	})
 }
 

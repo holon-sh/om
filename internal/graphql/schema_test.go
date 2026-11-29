@@ -37,17 +37,18 @@ input Filter {
   limit: Int = 20
   "All of these filters."
   and: [Filter!]
+  tags: [String] = "new"
 }
 
 "Finds one widget."
-input By @oneOf { id: ID name: String }
+input By @oneOf { id: ID name: String json: JSON }
 
 directive @tag(name: String) on FRAGMENT_DEFINITION
 
 type Query {
   scalars(i: Int, f: Float, s: String, b: Boolean, id: ID): Int
-  list(ids: [ID!], tags: [String]): Int
-  widgets(filter: Filter, direction: Direction): Int
+  list(ids: [ID!], tags: [String], counts: [Int], grid: [[Int]]): Int
+  widgets(filter: Filter, direction: Direction, preset: Filter): Int
   widget(by: By!): Int
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
   described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, "Which widgets." filter: Filter): Int
@@ -76,18 +77,23 @@ func TestVariablesSchema(t *testing.T) {
 		reject: []string{`{"f": null}`, `{"i": 2147483648}`, `{"id": 1.5}`, `{"other": 1}`},
 	}, {
 		name:      "lists",
-		operation: `query Q($ids: [ID!]!, $tags: [String] = []) { list(ids: $ids, tags: $tags) }`,
+		operation: `query Q($ids: [ID!]!, $tags: [String] = [], $one: [Int] = 1, $grid: [[Int]] = [1]) { list(ids: $ids, tags: $tags, counts: $one, grid: $grid) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["ids"], "properties": {
 			"ids":  {"type": "array", "items": {"type": ["string", "integer"]}},
-			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []}}}`,
+			"tags": {"type": "array", "items": {"type": ["string", "null"]}, "default": []},
+			"one":  {"type": "array", "items": {"type": ["integer", "null"], ` + int32Schema + `}, "default": [1]},
+			"grid": {"type": "array", "items": {"type": ["array", "null"], "items": {"type": ["integer", "null"], ` + int32Schema + `}}, "default": [[1]]}}}`,
 		accept: []string{`{"ids": []}`, `{"ids": ["a", 1], "tags": ["x", null]}`},
 		reject: []string{`{"ids": "a"}`, `{"ids": [null]}`},
 	}, {
-		name:      "enums and input objects are definitions, and input objects may recurse",
-		operation: `query Q($filter: Filter, $direction: Direction = DESC) { widgets(filter: $filter, direction: $direction) }`,
+		name: "enums and input objects are definitions, and input objects may recurse",
+		operation: `query Q($filter: Filter, $direction: Direction = DESC, $preset: Filter = {state: OPEN, tags: "mine"}) {
+			widgets(filter: $filter, direction: $direction, preset: $preset)
+		}`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
 			"filter":    {"anyOf": [{"$ref": "#/$defs/Filter"}, {"type": "null"}]},
-			"direction": {"$ref": "#/$defs/Direction", "default": "DESC"}},
+			"direction": {"$ref": "#/$defs/Direction", "default": "DESC"},
+			"preset":    {"$ref": "#/$defs/Filter", "default": {"state": "OPEN", "tags": ["mine"]}}},
 		"$defs": {
 			"Direction": {"type": "string", "enum": ["ASC", "DESC"], "description": "Which way to sort."},
 			"State":     {"type": "string", "enum": ["OPEN", "CLOSED"]},
@@ -95,7 +101,8 @@ func TestVariablesSchema(t *testing.T) {
 				"name":  {"type": ["string", "null"], "description": "Widgets with this name."},
 				"state": {"$ref": "#/$defs/State", "description": "Widgets in this state."},
 				"limit": {"type": ["integer", "null"], ` + int32Schema + `, "default": 20},
-				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."}}}}}`,
+				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."},
+				"tags":  {"type": ["array", "null"], "items": {"type": ["string", "null"]}, "default": ["new"]}}}}}`,
 		accept: []string{`{}`, `{"filter": null}`, `{"filter": {"state": "OPEN", "limit": null, "and": [{"state": "CLOSED", "name": null}]}}`},
 		reject: []string{`{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`},
 	}, {
@@ -103,19 +110,19 @@ func TestVariablesSchema(t *testing.T) {
 		operation: `query Q($by: By!) { widget(by: $by) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["by"], "properties": {"by": {"$ref": "#/$defs/By"}},
 		"$defs": {"By": {"type": "object", "description": "Finds one widget.", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
-			"properties": {"id": {"type": ["string", "integer"]}, "name": {"type": "string"}}}}}`,
+			"properties": {"id": {"type": ["string", "integer"]}, "name": {"type": "string"}, "json": {"description": "Arbitrary JSON.", "not": {"type": "null"}}}}}}`,
 		accept: []string{`{"by": {"id": "1"}}`, `{"by": {"name": "x"}}`},
-		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`},
+		reject: []string{`{"by": {}}`, `{"by": {"id": "1", "name": "x"}}`, `{"by": {"id": null}}`, `{"by": {"json": null}}`},
 	}, {
-		name:      "custom scalars by their @specifiedBy URL, else anything with their description",
+		name:      "custom scalars by their @specifiedBy URL, else anything with their description, null only where nullable",
 		operation: `query Q($since: DateTime, $on: Day!, $data: JSON, $price: Money!) { custom(since: $since, on: $on, data: $data, price: $price) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["on", "price"], "properties": {
 			"since": {"type": ["string", "null"], "format": "date-time"},
 			"on":    {"type": "string", "format": "date"},
 			"data":  {"description": "Arbitrary JSON."},
-			"price": {}}}`,
+			"price": {"not": {"type": "null"}}}}`,
 		accept: []string{`{"on": "2026-11-28", "price": {"amount": 1}, "data": null}`},
-		reject: []string{`{"on": 20261128, "price": 1}`},
+		reject: []string{`{"on": 20261128, "price": 1}`, `{"on": "2026-11-28", "price": null}`},
 	}, {
 		name: "a variable's description is its own, else that of the arguments every use passes it to",
 		operation: `query Q(
@@ -286,6 +293,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			w: user(id: "2") @skip(if: $with) { name }
 			x: user(id: "3") { ...Id ...Name @include(if: $with) }
 			y: user(id: "3") { ...Id @include(if: $with) ...Name }
+			v: user(id: "4") @include(if: $with) { id }
+			v: user(id: "4") @include(if: $without) { id }
 		}
 		fragment Since on User { since }
 		fragment Id on User { best { id } }
@@ -314,7 +323,8 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			"y": {"type": ["object", "null"], "additionalProperties": false, "required": ["best"], "properties": {
 				"best": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
 					"id":   {"type": "string"},
-					"name": {"type": ["string", "null"]}}}}}}}`,
+					"name": {"type": ["string", "null"]}}}}},
+			"v": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
 		accept: []string{
 			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}, "x": null, "y": null}}`,
 			`{"data": {"viewer": {"id": "1", "name": "a", "age": 1, "score": 1, "role": null, "tags": null, "best": {"id": "2"}, "since": null}, "user": null, "u": {"id": "1", "name": null}, "w": {"id": "2"},
@@ -461,7 +471,7 @@ query Viewer("How many repositories, at most 100." $count: Int = 10) {
 					"nodes": {"type": ["array", "null"], "items": {"type": ["object", "null"], "additionalProperties": false,
 						"required": ["name", "url", "isPrivate"], "properties": {
 						"name":      {"type": "string"},
-						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string."},
+						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string.", "not": {"type": "null"}},
 						"isPrivate": {"type": "boolean"}}}}}}}}}},
 		"errors": {
 			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
