@@ -527,6 +527,8 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	return closed(properties, required)
 }
 
+// declaredElsewhere is the schema of a key selected only under other interfaces or unions: any of the types they
+// declare its field with.
 func (w selections) declaredElsewhere(f field) map[string]any {
 	var schemas []any
 	seen := map[string]bool{}
