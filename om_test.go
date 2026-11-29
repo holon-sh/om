@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -222,89 +223,149 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// TestGraphQLModel serves a stored GraphQL model, written by hand as its JSON, to show that serving needs no GraphQL
-// parser and that the agent sees complete data, partial data with errors, and failures as it should.
-func TestGraphQLModel(t *testing.T) {
+// TestGraphQL compiles a GraphQL API as om serve does, from the schema the endpoint answers introspection with and a
+// set of operations files, stores and decodes the model, serves it, and calls its tools. Every successful result
+// passes through core's check against the output schema om compiled, so a change to the result schema or to the
+// structured result that breaks the other fails here.
+func TestGraphQL(t *testing.T) {
+	introspected, err := os.ReadFile("internal/graphql/testdata/schema.graphql-js.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// answers are by operation name, and for Rename by its name variable.
 	answers := map[string]struct {
 		status      int
 		contentType string
 		body        string
 	}{
-		"octocat": {200, "application/graphql-response+json", `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}`},
-		"partial": {294, "application/graphql-response+json", `{"data":{"viewer":null},"errors":[{"message":"Forbidden","path":["viewer"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}]}`},
-		"invalid": {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$login\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
-		"nonnull": {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["viewer",0,"login"]}]}`},
-		"unnamed": {200, "application/json", `{"errors":[{"error":"Invalid input","code":30001}]}`},
-		"nullish": {200, "application/json", `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow","extensions":null}],"extensions":null}`},
-		"proxied": {502, "application/graphql-response+json", `{"data":{"viewer":{"login":"stale"}}}`},
-		"gateway": {502, "text/plain", `Bad gateway`},
-		"html":    {200, "text/html", `<html>sign in</html>`},
-		"empty":   {503, "", ``},
+		"IntrospectionFields": {200, "application/graphql-response+json", `{"data":{}}`},
+		"IntrospectionQuery":  {200, "application/json", string(introspected)},
+		"Actors":              {200, "application/graphql-response+json", `{"data":{"actors":[{"__typename":"User","name":"Ada"},{"__typename":"Bot","id":"b1"}]},"extensions":{"cost":{"requested":1}}}`},
+		"partial":             {294, "application/graphql-response+json", `{"data":{"rename":null},"errors":[{"message":"Forbidden","path":["rename"],"locations":[{"line":1,"column":20}],"extensions":{"code":"FORBIDDEN"}}],"extensions":null}`},
+		"unnamed":             {200, "application/json", `{"data":{"rename":null},"errors":[{"code":30001}]}`},
+		"invalid":             {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$name\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
+		"nonnull":             {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["rename",0,"id"]}]}`},
+		"bare":                {200, "application/json", `{"errors":[{"error":"Invalid input"}]}`},
+		"proxied":             {502, "application/graphql-response+json", `{"data":{"rename":{"id":"1","name":"stale"}}}`},
+		"gateway":             {502, "text/plain", `Bad gateway`},
+		"html":                {200, "text/html", `<html>sign in</html>`},
+		"empty":               {503, "", ``},
 	}
 	type exchange struct {
 		request *http.Request
 		body    map[string]json.RawMessage
 	}
-	exchanges := make(chan exchange, len(answers))
+	exchanges := make(chan exchange, 16)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
-		var variables struct{ Login string }
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		var request struct {
+			OperationName string
+			Variables     struct{ Name string }
+		}
+		raw, err := io.ReadAll(r.Body)
+		if err == nil {
+			err = errors.Join(json.Unmarshal(raw, &body), json.Unmarshal(raw, &request))
+		}
+		exchanges <- exchange{r, body}
+		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		json.Unmarshal(body["variables"], &variables)
-		exchanges <- exchange{r, body}
-		answer := answers[variables.Login]
-		w.Header().Set("Content-Type", answer.contentType)
-		w.WriteHeader(answer.status)
-		fmt.Fprint(w, answer.body)
+		reply, known := answers[request.OperationName]
+		if !known {
+			reply = answers[request.Variables.Name]
+		}
+		w.Header().Set("Content-Type", reply.contentType)
+		w.WriteHeader(reply.status)
+		fmt.Fprint(w, reply.body)
 	}))
 	defer upstream.Close()
-	const errors = `"errors":{"type":"array","minItems":1,"items":{"type":"object","properties":{"message":{"type":"string"},"path":{"type":"array"},"extensions":{"type":"object"}},"required":["message"],"additionalProperties":false}},"extensions":{"type":"object"}`
-	model := `{"graphql":1,"title":"Example","version":"","server":"` + upstream.URL + `/graphql","inputs":[{"name":"OM_TOKEN"}],
-	"operations":[{"name":"Rename","kind":"mutation",
-	  "document":"mutation Rename($name: String!) { rename(name: $name) }",
-	  "inputSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"],"additionalProperties":false},
-	  "outputSchema":{"type":"object","properties":{"data":{"type":"object"},` + errors + `},"required":["data"],"additionalProperties":false},
-	  "security":[{"kind":"bearer","input":"OM_TOKEN"}]},
-	 {"name":"Viewer","description":"The signed-in user.","kind":"query",
-	  "document":"query Viewer($login: String) { viewer { login } }",
-	  "inputSchema":{"type":"object","properties":{"login":{"type":["string","null"]}},"additionalProperties":false},
-	  "outputSchema":{"type":"object","properties":{
-	    "data":{"type":"object","properties":{"viewer":{"anyOf":[{"type":"object","properties":{"login":{"type":"string"}},"required":["login"],"additionalProperties":false},{"type":"null"}]}},"required":["viewer"],"additionalProperties":false},
-	    ` + errors + `},"required":["data"],"additionalProperties":false},
-	  "security":[{"kind":"bearer","input":"OM_TOKEN"}]}]}`
-	var document om.Document
-	if err := json.Unmarshal([]byte(model), &document); err != nil {
-		t.Fatal(err)
-	}
-	stored, err := json.Marshal(document)
+	lookup := func(_ context.Context, name string) (string, bool) { return "test-token", name == "OM_TOKEN" }
+	endpoint := upstream.URL + "/graphql"
+
+	schema, err := om.Introspect(t.Context(), endpoint, om.BearerToken{}, lookup, upstream.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var again om.Document
-	if err := json.Unmarshal(stored, &again); err != nil {
+	<-exchanges
+	<-exchanges
+	long := strings.Repeat("A", 129)
+	compiled, err := om.Compile(t.Context(), om.GraphQL{
+		Endpoint: endpoint,
+		Schema:   schema,
+		Operations: map[string][]byte{
+			"actors.graphql": []byte(`
+"Everyone who matches the filter."
+query Actors($filter: Filter!) { actors(filter: $filter) { __typename ... on User { name } ... on Bot { id } } }
+query ` + long + ` { raw }
+`),
+			"change.graphql": []byte(`
+mutation Rename($id: ID!, $name: String!) { rename(id: $id, name: $name) { id name } }
+subscription Changes { node(id: "1") { id } }
+`),
+			"duplicate.graphql": []byte(`query Actors { raw }`),
+		},
+		Credential: om.BearerToken{},
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if restored, err := json.Marshal(again); err != nil || !bytes.Equal(restored, stored) || !bytes.HasPrefix(stored, []byte(`{"graphql":1,"title":"Example",`)) {
-		t.Fatalf("a GraphQL model did not round-trip as GraphQL format 1: %s: %v", stored, err)
+	var omitted []string
+	for _, omission := range compiled.Omitted {
+		omitted = append(omitted, omission.String())
 	}
-	session, _ := connect(t, document, func(_ context.Context, name string) (string, bool) { return "test-token", name == "OM_TOKEN" }, upstream.Client().Transport)
+	if want := []string{
+		"subscription Changes: a subscription answers with a stream, which a tool call cannot return",
+		`query ` + long + `: "` + long + `" is not an MCP tool name`,
+		`query Actors: tool name "Actors" is already used by query Actors`,
+	}; !reflect.DeepEqual(omitted, want) {
+		t.Fatalf("omitted:\n%s", strings.Join(omitted, "\n"))
+	}
+	stored, err := json.Marshal(compiled.Document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prefix := `{"graphql":1,"title":"` + strings.TrimPrefix(upstream.URL, "https://") + `","version":"",`; !bytes.HasPrefix(stored, []byte(prefix)) ||
+		!reflect.DeepEqual(compiled.Document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
+		t.Fatalf("model: %.200s; inputs %+v", stored, compiled.Document.Inputs)
+	}
+	var document om.Document
+	if err := json.Unmarshal(stored, &document); err != nil {
+		t.Fatal(err)
+	}
+
+	session, _ := connect(t, document, lookup, upstream.Client().Transport)
 	page, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(page.Tools) != 2 || page.Tools[0].Name != "Rename" || page.Tools[1].Name != "Viewer" {
+	if err != nil || len(page.Tools) != 2 {
 		t.Fatalf("tools/list: %+v, %v", page, err)
 	}
-	if rename, viewer := page.Tools[0].Annotations, page.Tools[1].Annotations; rename != nil && rename.ReadOnlyHint || viewer == nil || !viewer.ReadOnlyHint {
-		t.Fatalf("a query is not read-only, or a mutation is: %+v, %+v", rename, viewer)
+	actors, rename := page.Tools[0], page.Tools[1]
+	input, err := json.Marshal(actors.InputSchema)
+	if err != nil {
+		t.Fatal(err)
 	}
-	call := func(login string) *mcp.CallToolResult {
+	if actors.Name != "Actors" || actors.Annotations == nil || !actors.Annotations.ReadOnlyHint ||
+		!strings.HasPrefix(actors.Description, "Everyone who matches the filter.\n\n") ||
+		!bytes.Contains(input, []byte(`"required":["filter"]`)) || !bytes.Contains(input, []byte(`"Filter"`)) {
+		t.Fatalf("query tool: %+v %s", actors, input)
+	}
+	if rename.Name != "Rename" || rename.Annotations != nil && rename.Annotations.ReadOnlyHint {
+		t.Fatalf("a mutation is listed read-only: %+v", rename)
+	}
+
+	call := func(name string, arguments map[string]any) (*mcp.CallToolResult, exchange) {
 		t.Helper()
-		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "Viewer", Arguments: map[string]any{"login": login}})
+		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: arguments})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return result
+		select {
+		case sent := <-exchanges:
+			return result, sent
+		default:
+			t.Fatalf("%s sent no request: %+v", name, result.Content)
+			return nil, exchange{}
+		}
 	}
 	structured := func(result *mcp.CallToolResult) string {
 		t.Helper()
@@ -314,38 +375,40 @@ func TestGraphQLModel(t *testing.T) {
 		}
 		return string(data)
 	}
-
-	result := call("octocat")
-	sent := <-exchanges
-	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" || request.Header.Get("Content-Type") != "application/json" ||
-		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
-		request.Header.Get("Authorization") != "Bearer test-token" || request.UserAgent() == "" {
-		t.Fatalf("GraphQL over HTTP request: %s %s %v", request.Method, request.URL, request.Header)
-	} else if len(body) != 3 || string(body["query"]) != `"query Viewer($login: String) { viewer { login } }"` ||
-		string(body["operationName"]) != `"Viewer"` || string(body["variables"]) != `{"login":"octocat"}` {
-		t.Fatalf("GraphQL request body, which carries exactly query, operationName and variables: %s", body)
-	}
-	if result.IsError || structured(result) != `{"data":{"viewer":{"login":"octocat"}},"extensions":{"cost":{"requested":1}}}` {
+	result, sent := call("Actors", map[string]any{"filter": map[string]any{"name": "Ada"}})
+	if result.IsError || structured(result) != `{"data":{"actors":[{"__typename":"User","name":"Ada"},{"__typename":"Bot","id":"b1"}]},"extensions":{"cost":{"requested":1}}}` {
 		t.Fatalf("complete result: %+v", result)
 	}
-	if result := call("partial"); result.IsError ||
-		structured(result) != `{"data":{"viewer":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["viewer"]}]}` {
-		t.Fatalf("partial result: %+v", result)
+	var query string
+	json.Unmarshal(sent.body["query"], &query)
+	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" ||
+		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
+		request.Header.Get("Authorization") != "Bearer test-token" || len(body) != 3 || !strings.HasPrefix(query, "query Actors (") ||
+		string(body["operationName"]) != `"Actors"` || string(body["variables"]) != `{"filter":{"name":"Ada"}}` {
+		t.Fatalf("GraphQL over HTTP request: %s %s %v %s", request.Method, request.URL, request.Header, body)
 	}
-	if result := call("nullish"); result.IsError || structured(result) != `{"data":{"viewer":{"login":"nullish"}},"errors":[{"message":"Slow"}]}` {
-		t.Fatalf("a result whose extensions are null: %+v", result)
+	if _, sent := call("Rename", map[string]any{"id": json.Number("12345678901234567890"), "name": "partial"}); string(sent.body["variables"]) != `{"id":12345678901234567890,"name":"partial"}` {
+		t.Fatalf("a mutation did not send its variables verbatim: %s", sent.body)
 	}
-	for login, want := range map[string]string{
-		"invalid": "The GraphQL API answered HTTP 400:\n- Variable \"$login\" got invalid value 5 (BAD_USER_INPUT)",
-		"nonnull": "The GraphQL API answered HTTP 200:\n- Not found at viewer.0.login",
-		"unnamed": "The GraphQL API answered HTTP 200:\n- {\"error\":\"Invalid input\",\"code\":30001}",
-		"proxied": `HTTP 502: {"data":{"viewer":{"login":"stale"}}}`,
+	for name, want := range map[string]string{
+		"partial": `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}`,
+		"unnamed": `{"data":{"rename":null},"errors":[{"message":"{\"code\":30001}"}]}`,
+	} {
+		if result, _ := call("Rename", map[string]any{"id": "1", "name": name}); result.IsError || structured(result) != want {
+			t.Fatalf("%s result, a success: %+v", name, result)
+		}
+	}
+	for name, want := range map[string]string{
+		"invalid": "The GraphQL API answered HTTP 400:\n- Variable \"$name\" got invalid value 5 (BAD_USER_INPUT)",
+		"nonnull": "The GraphQL API answered HTTP 200:\n- Not found at rename.0.id",
+		"bare":    "The GraphQL API answered HTTP 200:\n- {\"error\":\"Invalid input\"}",
+		"proxied": `HTTP 502: {"data":{"rename":{"id":"1","name":"stale"}}}`,
 		"gateway": "HTTP 502: Bad gateway",
 		"html":    "HTTP 200: <html>sign in</html>",
 		"empty":   "HTTP 503",
 	} {
-		if result := call(login); !result.IsError || result.Content[0].(*mcp.TextContent).Text != want {
-			t.Fatalf("%s: %+v", login, result.Content[0])
+		if result, _ := call("Rename", map[string]any{"id": "1", "name": name}); !result.IsError || result.Content[0].(*mcp.TextContent).Text != want {
+			t.Fatalf("%s: %+v", name, result.Content[0])
 		}
 	}
 }

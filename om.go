@@ -1,5 +1,5 @@
-// Package om serves an API as an MCP server, one tool per operation. [Compile] turns an OpenAPI document into a
-// [Document]: a model a host stores as JSON and serves with [Document.Handler].
+// Package om serves an API as an MCP server, one tool per operation. [Compile] turns an OpenAPI document, or a GraphQL
+// schema and trusted documents, into a [Document]: a model a host stores as JSON and serves with [Document.Handler].
 //
 // This package is the whole public surface for compiling and serving. A host never sees an operation's protocol.
 package om

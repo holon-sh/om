@@ -1,8 +1,12 @@
 package graphql
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -17,6 +21,89 @@ import (
 // descriptions on operations, fragments and variable definitions (September 2025), which TestOperations keeps.
 // gqlparser parses schemas and executable documents, validates documents with the specification's rules, and prints
 // them. What it lacks, om carries here: one operation's own document, and the guards against what its printer drops.
+
+// Source is a GraphQL API and the trusted documents that choose its tools, after om.GraphQL's credential became the
+// security every operation sends and the inputs that security reads.
+type Source struct {
+	Endpoint   string
+	Schema     []byte
+	Operations map[string][]byte
+	Security   core.Security
+	Needs      []core.Need
+}
+
+// Draft compiles source: one candidate per named query or mutation, whose tool is named after the operation and
+// whose schemas are its variables' and its result's. It fails as a whole when the endpoint is not an API server om
+// sends to, when the schema does not load, or when an operations file does not parse: those are the author's
+// mistakes, and no tool list is right until they are fixed. An operation that parses but cannot be a tool is omitted
+// with its reason, as operations decides; core.Finish then omits one whose name is longer than an MCP tool name
+// allows or is already taken.
+//
+// The draft's title is the endpoint's host, and its description the schema's. Its version is empty: a schema declares
+// none, and every host that needs one substitutes its own. Its server is the endpoint, so it has no inputs of its own.
+func Draft(source Source) (core.Draft, error) {
+	server, err := Endpoint(source.Endpoint)
+	if err != nil {
+		return core.Draft{}, err
+	}
+	api, err := parseSchema(source.Schema)
+	if err != nil {
+		return core.Draft{}, fmt.Errorf("GraphQL schema: %w", err)
+	}
+	kept, omitted, err := operations(api, source.Operations)
+	if err != nil {
+		return core.Draft{}, err
+	}
+	draft := core.Draft{
+		// The description is cloned so the model does not keep the whole SDL alive: gqlparser returns a description
+		// without escapes as a slice of its input.
+		Title: server.Host, Description: strings.Clone(api.Description), Server: server.String(),
+		Definitions: map[string]json.RawMessage{}, Omitted: omitted,
+	}
+	for _, o := range kept {
+		input, definitions := variablesSchema(api, o.definition)
+		for name, definition := range definitions {
+			draft.Definitions[name] = json.RawMessage(marshal(definition))
+		}
+		tool := core.Tool{
+			Name: o.definition.Name, Description: describe(o.definition),
+			InputSchema: json.RawMessage(marshal(input)), OutputSchema: json.RawMessage(marshal(resultSchema(api, o.definition))),
+		}
+		draft.Candidates = append(draft.Candidates, core.Candidate{
+			Operation: Operation{Tool: tool, Kind: Kind(o.definition.Operation), Document: o.document, Security: source.Security},
+			Needs:     source.Needs,
+			Where:     label(o.definition),
+		})
+	}
+	return draft, nil
+}
+
+// Endpoint is raw as the server of a model: an API server om sends to, with a lowercase host. It has no server
+// variables, so it is a plain URL a host may replace.
+func Endpoint(raw string) (*url.URL, error) {
+	address, err := url.Parse(raw)
+	if err != nil {
+		return nil, errors.New("invalid GraphQL endpoint URL")
+	}
+	address.Host = strings.ToLower(address.Host)
+	if err := core.CheckServer(address, address.Hostname()); err != nil {
+		return nil, fmt.Errorf("GraphQL endpoint %w", err)
+	}
+	return address, nil
+}
+
+// parseSchema reads schema as SDL, or as the JSON of an introspection result, which om.Introspect fetches: a JSON
+// object, where SDL never begins with "{".
+func parseSchema(schema []byte) (*ast.Schema, error) {
+	switch trimmed := bytes.TrimSpace(schema); {
+	case len(trimmed) == 0:
+		return nil, errors.New("it is empty")
+	case trimmed[0] == '{':
+		return buildSchema(schema)
+	default:
+		return loadSchema(schema)
+	}
+}
 
 // loadSchema reads a schema's SDL. https://spec.graphql.org/September2025/#sec-Type-System
 func loadSchema(sdl []byte) (*ast.Schema, error) {
