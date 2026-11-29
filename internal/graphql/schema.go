@@ -29,8 +29,8 @@ import (
 // an agent rarely means (https://spec.graphql.org/September2025/#sec-Coercing-Variable-Values). A variable's
 // description is its own (September 2025 allows one on a variable definition); without one, when every use passes it
 // to an argument of one description, it is that description, so the agent reads what the schema says the value means.
-func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schema, definitions map[string]any) {
-	inputs := inputSchemas{api: api, definitions: map[string]any{}}
+func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schema map[string]any, definitions map[string]map[string]any) {
+	inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
 	arguments := passedTo(operation)
 	properties := map[string]any{}
 	required := []any{}
@@ -60,7 +60,7 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schem
 // operations.
 type inputSchemas struct {
 	api         *ast.Schema
-	definitions map[string]any
+	definitions map[string]map[string]any
 }
 
 // schema is the schema of a value of type t:
