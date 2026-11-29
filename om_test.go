@@ -248,7 +248,10 @@ func TestGraphQL(t *testing.T) {
 		"bare":                {200, "application/json", `{"errors":[{"error":"Invalid input"}]}`},
 		"proxied":             {502, "application/graphql-response+json", `{"data":{"rename":{"id":"1","name":"stale"}}}`},
 		"gateway":             {502, "text/plain", `Bad gateway`},
-		"html":                {200, "text/html", `<html>sign in</html>`},
+		"legacy":              {502, "application/json", `{"data":{"rename":{"id":"1","name":"legacy"}},"errors":[{"message":"Slow","extensions":null}]}`},
+		"emptyext":            {200, "application/json", `{"data":{"rename":null},"errors":[{"message":"Slow","extensions":{}}],"extensions":{}}`},
+		"badtype":             {200, "application/graphql-response+json", `{"data":{"rename":{"id":1,"name":"badtype"}}}`},
+		"html":                {200, "text/html", `{"data":{"rename":{"id":"1","name":"html"}}}`},
 		"empty":               {503, "", ``},
 	}
 	type exchange struct {
@@ -394,8 +397,10 @@ subscription Changes { node(id: "1") { id } }
 		t.Fatalf("a mutation did not send its variables verbatim: %s", sent.body)
 	}
 	for name, want := range map[string]string{
-		"partial": `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}`,
-		"unnamed": `{"data":{"rename":null},"errors":[{"message":"{\"code\":30001}"}]}`,
+		"partial":  `{"data":{"rename":null},"errors":[{"extensions":{"code":"FORBIDDEN"},"message":"Forbidden","path":["rename"]}]}`,
+		"unnamed":  `{"data":{"rename":null},"errors":[{"message":"{\"code\":30001}"}]}`,
+		"legacy":   `{"data":{"rename":{"id":"1","name":"legacy"}},"errors":[{"message":"Slow"}]}`,
+		"emptyext": `{"data":{"rename":null},"errors":[{"extensions":{},"message":"Slow"}],"extensions":{}}`,
 	} {
 		if result, _ := call("Rename", map[string]any{"id": "1", "name": name}); result.IsError || structured(result) != want {
 			t.Fatalf("%s result, a success: %+v", name, result)
@@ -407,12 +412,16 @@ subscription Changes { node(id: "1") { id } }
 		"bare":    "The GraphQL API answered HTTP 200:\n- {\"error\":\"Invalid input\"}",
 		"proxied": `HTTP 502: {"data":{"rename":{"id":"1","name":"stale"}}}`,
 		"gateway": "HTTP 502: Bad gateway",
-		"html":    "HTTP 200: <html>sign in</html>",
+		"html":    `HTTP 200: {"data":{"rename":{"id":"1","name":"html"}}}`,
 		"empty":   "HTTP 503",
 	} {
 		if result, _ := call("Rename", map[string]any{"id": "1", "name": name}); !result.IsError || result.Content[0].(*mcp.TextContent).Text != want {
 			t.Fatalf("%s: %+v", name, result.Content[0])
 		}
+	}
+	if result, _ := call("Rename", map[string]any{"id": "1", "name": "badtype"}); !result.IsError || result.StructuredContent != nil ||
+		!strings.HasPrefix(result.Content[0].(*mcp.TextContent).Text, "The upstream response does not match the tool's output schema:") {
+		t.Fatalf("a result that violates the output schema reached the agent: %+v", result)
 	}
 }
 
