@@ -14,7 +14,6 @@ import (
 	"slices"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/getkin/kin-openapi/openapi3conv"
 	"github.com/holon-sh/om/internal/core"
 )
 
@@ -40,10 +39,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL) (core.Draft, err
 	draft := core.Draft{
 		Title: doc.Info.Title, Version: doc.Info.Version, Description: doc.Info.Description, Server: server, Inputs: inputs,
 	}
-	builder := schemaBuilder{doc: doc, openAPI30: doc.IsOpenAPI30(), definitions: map[string]any{}, added: &[]string{}}
-	if builder.openAPI30 {
-		openapi3conv.Upgrade(doc)
-	}
+	builder := schemaBuilder{doc: doc, definitions: map[string]any{}, added: &[]string{}}
 	paths := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		item := paths[path]

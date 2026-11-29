@@ -51,6 +51,9 @@ paths:
       responses:
         '200':
           description: Updated
+      callbacks:
+        changed:
+          $ref: '#/components/callbacks/Changed'
   /upload:
     post:
       requestBody:
@@ -63,6 +66,16 @@ paths:
         '200':
           description: Uploaded
 components:
+  callbacks:
+    Changed:
+      '{$request.body#/name}':
+        post:
+          responses:
+            '200':
+              description: Received
+          callbacks:
+            again:
+              $ref: '#/components/callbacks/Changed'
   securitySchemes:
     widget-key:
       type: apiKey
