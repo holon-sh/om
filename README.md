@@ -10,7 +10,7 @@
 
 ----
 
-`om` serves an OpenAPI document as an [MCP server](https://modelcontextprotocol.io/docs/learn/server-concepts), with one tool per API operation.
+`om` serves an OpenAPI document or a GraphQL API as an [MCP server](https://modelcontextprotocol.io/docs/learn/server-concepts), with one tool per API operation.
 
 ## Install
 
@@ -30,6 +30,32 @@ The server listens at `http://127.0.0.1:3000/mcp`; set `HOST` and `PORT` to chan
 
 The server has no authentication of its own. Put it behind one before exposing it beyond localhost.
 
+### GraphQL
+
+```sh
+om serve -bearer https://api.github.com/graphql operations/*.graphql
+```
+
+An endpoint followed by operations files is a GraphQL source. Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another:
+
+```graphql
+"""
+The signed-in user's login and their most recently pushed repositories.
+"""
+query Viewer("How many repositories, at most 100." $count: Int = 10) {
+  viewer {
+    login
+    repositories(first: $count, orderBy: {field: PUSHED_AT, direction: DESC}) {
+      nodes { name url isPrivate }
+    }
+  }
+}
+```
+
+The tool's input is the operation's variables, and its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only. `om serve` lists any operation it skipped, such as a subscription or one that does not validate against the schema.
+
+om reads the schema by introspection at startup, sending the same credential its tools will send, unless `-schema` names a file of SDL or an introspection result. `-bearer` sends `OM_TOKEN` as a bearer token. `-header X-Api-Key` sends `OM_X_API_KEY` in that header. Without either, om sends no credential.
+
 ## Embed
 
 Compile a document once, store the model, and serve it wherever you need it:
@@ -45,6 +71,19 @@ var served om.Document
 err = json.Unmarshal(model, &served)
 handler, err := served.Handler(func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }, http.DefaultTransport)
 http.Handle("/mcp", handler)
+```
+
+A GraphQL API compiles the same way, from its schema and operations:
+
+```go
+lookup := func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) } // OM_TOKEN
+schema, err := om.Introspect(ctx, "https://api.github.com/graphql", om.BearerToken{}, lookup, http.DefaultTransport) // or SDL
+compiled, err := om.Compile(ctx, om.GraphQL{
+	Endpoint:   "https://api.github.com/graphql",
+	Schema:     schema,
+	Operations: map[string][]byte{"viewer.graphql": viewer},
+	Credential: om.BearerToken{},
+})
 ```
 
 ## License
