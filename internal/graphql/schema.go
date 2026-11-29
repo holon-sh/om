@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -23,11 +24,11 @@ import (
 // "#/$defs/<Name>": the input objects and enums its variables reach, by type name.
 //
 // The schema is an object with one property per variable, closed, so the validated arguments are the variables
-// verbatim. A variable is required when it is non-null and has no default. A variable with a default is optional and
-// not nullable: omitting it gives the default, and an explicit null would bypass it, which an agent rarely means
-// (https://spec.graphql.org/September2025/#sec-Coercing-Variable-Values). A variable's description is its own
-// (September 2025 allows one on a variable definition); without one, when every use passes it to one argument, it is
-// that argument's description, so the agent reads what the schema says the value means.
+// verbatim. A variable is required when it is non-null and has no default. A variable with a default is optional and,
+// unless the default is null, not nullable: omitting it gives the default, and an explicit null would bypass it, which
+// an agent rarely means (https://spec.graphql.org/September2025/#sec-Coercing-Variable-Values). A variable's
+// description is its own (September 2025 allows one on a variable definition); without one, when every use passes it
+// to an argument of one description, it is that description, so the agent reads what the schema says the value means.
 func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schema, definitions map[string]any) {
 	inputs := inputSchemas{api: api, definitions: map[string]any{}}
 	arguments := passedTo(operation)
@@ -36,7 +37,11 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schem
 	for _, variable := range operation.VariableDefinitions {
 		var property map[string]any
 		if variable.DefaultValue != nil {
-			property = inputs.schema(nonNull(variable.Type))
+			t := variable.Type
+			if variable.DefaultValue.Kind != ast.NullValue {
+				t = nonNull(t)
+			}
+			property = inputs.schema(t)
 			property["default"] = literal(variable.DefaultValue)
 		} else {
 			property = inputs.schema(variable.Type)
@@ -75,8 +80,12 @@ func (b inputSchemas) schema(t *ast.Type) map[string]any {
 }
 
 func (b inputSchemas) named(definition *ast.Definition) map[string]any {
-	if definition.Kind != ast.Enum && definition.Kind != ast.InputObject {
-		return scalarSchema(definition, true)
+	if definition.Kind == ast.Scalar {
+		if definition.Name == "ID" {
+			// Input coercion accepts an integer for an ID as well as a string.
+			return map[string]any{"type": []any{"string", "integer"}}
+		}
+		return scalarSchema(definition)
 	}
 	if _, defined := b.definitions[definition.Name]; !defined {
 		// Claim the name before building, so an input object that reaches itself refers to the definition being built.
@@ -119,26 +128,27 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 	return schema
 }
 
-// passedTo is, for each variable that every use in operation passes to one argument, that argument's description.
-// A use inside a list or an input object passes the variable to no argument.
+// passedTo is, for each variable that every use in operation passes to an argument of one description, that
+// description. A use inside a list or an input object passes the variable to no argument, so to no description.
 func passedTo(operation *ast.OperationDefinition) map[string]string {
-	// only is the one argument every use so far passes a variable to, or nil when there is none.
-	only := map[string]*ast.ArgumentDefinition{}
-	var value func(*ast.Value, *ast.ArgumentDefinition)
-	value = func(v *ast.Value, argument *ast.ArgumentDefinition) {
+	described := map[string]string{}
+	// A fragment passes the same variables to the same arguments wherever it is spread, so one walk of it is enough.
+	walked := map[string]bool{}
+	var value func(*ast.Value, string)
+	value = func(v *ast.Value, description string) {
 		if v.Kind == ast.Variable {
-			if previous, seen := only[v.Raw]; seen && previous != argument {
-				argument = nil
+			if previous, seen := described[v.Raw]; seen && previous != description {
+				description = ""
 			}
-			only[v.Raw] = argument
+			described[v.Raw] = description
 		}
 		for _, child := range v.Children {
-			value(child.Value, nil)
+			value(child.Value, "")
 		}
 	}
 	arguments := func(given ast.ArgumentList, declared ast.ArgumentDefinitionList) {
 		for _, argument := range given {
-			value(argument.Value, declared.ForName(argument.Name))
+			value(argument.Value, declared.ForName(argument.Name).Description)
 		}
 	}
 	directives := func(list ast.DirectiveList) {
@@ -159,31 +169,27 @@ func passedTo(operation *ast.OperationDefinition) map[string]string {
 				selections(selection.SelectionSet)
 			case *ast.FragmentSpread:
 				directives(selection.Directives)
-				// Validation forbids fragment cycles, so the walk ends.
-				selections(selection.Definition.SelectionSet)
+				if fragment := selection.Definition; !walked[fragment.Name] {
+					walked[fragment.Name] = true
+					directives(fragment.Directives)
+					selections(fragment.SelectionSet)
+				}
 			}
 		}
 	}
 	directives(operation.Directives)
 	selections(operation.SelectionSet)
-	descriptions := map[string]string{}
-	for variable, argument := range only {
-		if argument != nil {
-			descriptions[variable] = argument.Description
-		}
-	}
-	return descriptions
+	return described
 }
 
-// scalarSchema is the schema of a scalar value, one the agent sends when input is set. Int is 32-bit, Float a number,
-// and ID a string or, as input coercion also accepts, an integer; result coercion serializes an ID as a string. A
-// custom scalar is what its @specifiedBy URL says when om knows the URL (specifiedScalars), otherwise {} with the
-// scalar's description, since a custom scalar's coercion is the API's own
+// scalarSchema is the schema of a scalar value. Int is 32-bit, Float a number, and ID a string, as result coercion
+// serializes it. A custom scalar is what its @specifiedBy URL says when om knows the URL (specifiedScalars), otherwise
+// {} with the scalar's description, since a custom scalar's coercion is the API's own
 // (https://spec.graphql.org/September2025/#sec-Scalars.Custom-Scalars).
-func scalarSchema(definition *ast.Definition, input bool) map[string]any {
+func scalarSchema(definition *ast.Definition) map[string]any {
 	switch definition.Name {
 	case "Int":
-		return map[string]any{"type": "integer", "minimum": -1 << 31, "maximum": 1<<31 - 1}
+		return map[string]any{"type": "integer", "minimum": math.MinInt32, "maximum": math.MaxInt32}
 	case "Float":
 		return map[string]any{"type": "number"}
 	case "String":
@@ -191,9 +197,6 @@ func scalarSchema(definition *ast.Definition, input bool) map[string]any {
 	case "Boolean":
 		return map[string]any{"type": "boolean"}
 	case "ID":
-		if input {
-			return map[string]any{"type": []any{"string", "integer"}}
-		}
 		return map[string]any{"type": "string"}
 	}
 	if specifiedBy := definition.Directives.ForName("specifiedBy"); specifiedBy != nil {
@@ -253,8 +256,9 @@ func typeSchema(api *ast.Schema, t *ast.Type, named func(*ast.Definition) map[st
 }
 
 // nullable is schema that also accepts null. It is {"anyOf": [schema, {"type": "null"}]}, written more compactly
-// where that means the same: "null" added to a schema's type names, or one more branch of a lone anyOf. A schema that
-// asserts nothing, as for a custom scalar om does not know, already accepts null.
+// where that means the same: "null" added to a schema's type names, or one more branch of a lone anyOf. Adding "null"
+// to the type names means the same only because om puts no keyword that rejects null, such as enum or const, beside a
+// type. A schema that asserts nothing, as for a custom scalar om does not know, already accepts null.
 func nullable(schema map[string]any) map[string]any {
 	null := map[string]any{"type": "null"}
 	widened := maps.Clone(schema)
@@ -285,7 +289,7 @@ func closed(properties map[string]any, required []any) map[string]any {
 	return schema
 }
 
-// nonNull is t without its nullability, for a variable whose default stands in for null.
+// nonNull is t without its nullability, for a variable whose default stands in for null and a OneOf input field.
 func nonNull(t *ast.Type) *ast.Type {
 	return &ast.Type{NamedType: t.NamedType, Elem: t.Elem, NonNull: true}
 }
@@ -354,7 +358,8 @@ type selections struct {
 }
 
 // guard is the condition under which a selection is included: each variable a @skip or @include on the way to it
-// names, with the value that includes it. The empty guard always holds.
+// names, with the value that includes it. The empty guard always holds. fmt prints a map with its keys sorted, so a
+// guard's printed text tells guards apart.
 type guard map[string]bool
 
 // occurrence is a selection set reached for one value, with the guard that includes it.
@@ -375,7 +380,7 @@ type field struct {
 func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
 	key := definition.Name
 	for _, o := range occurrences {
-		key += fmt.Sprintf(" %p/%d/%s", o.set, len(o.set), o.guard)
+		key += fmt.Sprintf(" %p/%v", o.set, o.guard)
 	}
 	if schema, built := w.built[key]; built {
 		return schema
@@ -415,21 +420,21 @@ func (w selections) composite(definition *ast.Definition, occurrences []occurren
 		groups = append(groups, []*ast.Definition{object})
 	}
 	schemas := []any{}
-	shapes := map[string]bool{}
 	for _, group := range groups {
 		typename := map[string]any{"const": group[0].Name}
 		if len(group) > 1 {
 			typename = map[string]any{"enum": names(group)}
 		}
-		schema := w.object(group[0], typename, occurrences)
-		schemas = append(schemas, schema)
-		shapes[marshal(schema)] = true
+		schemas = append(schemas, w.object(group[0], typename, occurrences))
 	}
 	unknown := map[string]any{"type": "string"}
 	if len(objects) != 0 {
 		unknown["not"] = map[string]any{"enum": names(objects)}
 	}
-	if fallback := w.object(definition, unknown, occurrences); !shapes[marshal(fallback)] {
+	// The fallback is its own branch unless it is a group's schema. With __typename it never is: its __typename differs
+	// from every group's. Without it, a group's schema is the shape it was grouped by.
+	fallback := w.object(definition, unknown, occurrences)
+	if _, shared := byShape[marshal(fallback)]; !shared {
 		schemas = append(schemas, fallback)
 	}
 	if len(schemas) == 1 {
@@ -484,7 +489,7 @@ func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any 
 	return typeSchema(w.api, t, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
 		case ast.Scalar:
-			return scalarSchema(definition, false)
+			return scalarSchema(definition)
 		case ast.Enum:
 			// Open, because APIs add enum values without a new version and a result must not fail the tool when one
 			// does.
@@ -521,7 +526,7 @@ func collect(applies func(typeCondition string) bool, parents []occurrence) []*f
 			case *ast.FragmentSpread:
 				fragment := selection.Definition
 				inner, included := outer.with(selection.Directives)
-				if key := fragment.Name + " " + inner.String(); included && applies(fragment.TypeCondition) && !visited[key] {
+				if key := fmt.Sprint(fragment.Name, " ", inner); included && applies(fragment.TypeCondition) && !visited[key] {
 					visited[key] = true
 					walk(fragment.SelectionSet, inner)
 				}
@@ -579,15 +584,6 @@ func (g guard) implies(h guard) bool {
 		}
 	}
 	return true
-}
-
-// String is g with its variables in order, to tell guards apart.
-func (g guard) String() string {
-	var text strings.Builder
-	for _, variable := range slices.Sorted(maps.Keys(g)) {
-		fmt.Fprintf(&text, "$%s=%v ", variable, g[variable])
-	}
-	return text.String()
 }
 
 // envelopeSchema is a tool's output schema: the structured result Operation.Result builds, whose data is the

@@ -42,6 +42,8 @@ input Filter {
 "Finds one widget."
 input By @oneOf { id: ID name: String }
 
+directive @tag(name: String) on FRAGMENT_DEFINITION
+
 type Widget { id: ID! name: String }
 
 type Query {
@@ -51,6 +53,7 @@ type Query {
   widget(by: By!): Widget
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
   described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, "Which widgets." filter: Filter): Int
+  more("How many, at most 100." first: Int): Int
 }
 `
 
@@ -77,13 +80,14 @@ func TestVariablesSchema(t *testing.T) {
 			`{"i": null, "f": 1.5, "s": "", "b": false, "id": 7}`},
 	}, {
 		name:      "nullable and defaulted variables",
-		operation: `query Q($i: Int, $f: Float = 1.5, $s: String! = "a \"quote\"", $id: ID = 7) { scalars(i: $i, f: $f, s: $s, id: $id) }`,
+		operation: `query Q($i: Int, $f: Float = 1.5, $s: String! = "a \"quote\"", $id: ID = 7, $b: Boolean = null) { scalars(i: $i, f: $f, s: $s, id: $id, b: $b) }`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
 			"i":  {"type": ["integer", "null"], ` + int32Schema + `},
 			"f":  {"type": "number", "default": 1.5},
 			"s":  {"type": "string", "default": "a \"quote\""},
-			"id": {"type": ["string", "integer"], "default": 7}}}`,
-		accept: []string{`{}`, `{"i": null}`},
+			"id": {"type": ["string", "integer"], "default": 7},
+			"b":  {"type": ["boolean", "null"], "default": null}}}`,
+		accept: []string{`{}`, `{"i": null}`, `{"b": null}`},
 		reject: []string{`{"f": null}`, `{"s": null}`, `{"id": null}`},
 	}, {
 		name:      "lists",
@@ -129,7 +133,7 @@ func TestVariablesSchema(t *testing.T) {
 		accept: []string{`{"on": "2026-11-28", "price": {"amount": 1}, "data": null}`},
 		reject: []string{`{"on": 20261128, "price": 1}`, `{"on": "2026-11-28"}`},
 	}, {
-		name: "a variable's description is its own, else that of the one argument every use passes it to",
+		name: "a variable's description is its own, else that of the arguments every use passes it to",
 		operation: `query Q(
 			"Its own words." $own: Int,
 			$first: Int,
@@ -138,15 +142,17 @@ func TestVariablesSchema(t *testing.T) {
 			$two: Int,
 			$nested: String,
 			$mixed: String,
+			$tagged: String,
 			$flag: Boolean!
 		) {
 			a: described(first: $first, count: $twice, filter: {name: $nested, state: OPEN}) @include(if: $flag)
 			b: described(first: $own, count: $twice, after: $mixed)
 			c: described(first: $two, filter: {name: $mixed, state: OPEN})
 			d: described(count: $two)
+			m: more(first: $first)
 			...F
 		}
-		fragment F on Query { e: described(after: $after) }`,
+		fragment F on Query @tag(name: $tagged) { e: described(after: $after) f: described(after: $tagged) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["flag"], "properties": {
 			"own":    {"type": ["integer", "null"], ` + int32Schema + `, "description": "Its own words."},
 			"first":  {"type": ["integer", "null"], ` + int32Schema + `, "description": "How many, at most 100."},
@@ -155,6 +161,7 @@ func TestVariablesSchema(t *testing.T) {
 			"two":    {"type": ["integer", "null"], ` + int32Schema + `},
 			"nested": {"type": ["string", "null"]},
 			"mixed":  {"type": ["string", "null"]},
+			"tagged": {"type": ["string", "null"]},
 			"flag":   {"type": "boolean", "description": "Included when true."}}}`,
 	}} {
 		t.Run(test.name, func(t *testing.T) {
@@ -335,9 +342,13 @@ func TestResultSchemaOnObjects(t *testing.T) {
 			u: user(id: "1") @include(if: $without) { name }
 			w: user(id: "2") @include(if: $with) { id }
 			w: user(id: "2") @skip(if: $with) { name }
+			x: user(id: "3") { ...Id ...Name @include(if: $with) }
+			y: user(id: "3") { ...Id @include(if: $with) ...Name }
 		}
-		fragment Since on User { since }`,
-		data: `{"type": "object", "additionalProperties": false, "required": ["viewer", "u"], "properties": {
+		fragment Since on User { since }
+		fragment Id on User { best { id } }
+		fragment Name on User { best { name } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["viewer", "u", "x", "y"], "properties": {
 			"viewer": {"type": "object", "additionalProperties": false, "required": ["id", "score", "role", "since"], "properties": {
 				"id":    {"type": "string"},
 				"name":  {"type": ["string", "null"]},
@@ -353,16 +364,26 @@ func TestResultSchemaOnObjects(t *testing.T) {
 				"name": {"type": ["string", "null"]}}},
 			"w": {"type": ["object", "null"], "additionalProperties": false, "properties": {
 				"id":   {"type": "string"},
-				"name": {"type": ["string", "null"]}}}}}`,
+				"name": {"type": ["string", "null"]}}},
+			"x": {"type": ["object", "null"], "additionalProperties": false, "required": ["best"], "properties": {
+				"best": {"type": "object", "additionalProperties": false, "required": ["id"], "properties": {
+					"id":   {"type": "string"},
+					"name": {"type": ["string", "null"]}}}}},
+			"y": {"type": ["object", "null"], "additionalProperties": false, "required": ["best"], "properties": {
+				"best": {"type": "object", "additionalProperties": false, "required": ["name"], "properties": {
+					"id":   {"type": "string"},
+					"name": {"type": ["string", "null"]}}}}}}}`,
 		accept: []string{
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}}}`,
-			`{"data": {"viewer": {"id": "1", "name": "a", "age": 1, "score": 1, "role": null, "tags": null, "best": {"id": "2"}, "since": null}, "user": null, "u": {"id": "1", "name": null}, "w": {"id": "2"}}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}, "x": null, "y": null}}`,
+			`{"data": {"viewer": {"id": "1", "name": "a", "age": 1, "score": 1, "role": null, "tags": null, "best": {"id": "2"}, "since": null}, "user": null, "u": {"id": "1", "name": null}, "w": {"id": "2"},
+			  "x": {"best": {"id": "3"}}, "y": {"best": {"name": null}}}}`,
 		},
 		reject: []string{
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "admin": true}, "u": {"id": "1"}}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "cursor": null}, "u": {"id": "1"}}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}}}`,
-			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "best": {}}, "u": {"id": "1"}}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "admin": true}, "u": {"id": "1"}, "x": null, "y": null}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "cursor": null}, "u": {"id": "1"}, "x": null, "y": null}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "x": null, "y": null}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null, "best": {}}, "u": {"id": "1"}, "x": null, "y": null}}`,
+			`{"data": {"viewer": {"id": "1", "score": 1, "role": null, "since": null}, "u": {"id": "1"}, "x": {"best": {"id": "3"}}, "y": {"best": {"id": "3"}}}}`,
 		},
 	}, {
 		name:      "a mutation selects on the mutation type, and __typename is the name of the type it is selected on",
