@@ -383,6 +383,8 @@ const friendSchema = `{"anyOf": [
 	{"type": "object", "additionalProperties": false, "properties": {"name": {"type": ["string", "null"]}}},
 	{"type": "null"}]}`
 
+// nodeFriendBranches are the branches of friend { __typename ... on Team { id } } on Node; botFriend and
+// unknownOwnedFriend are branches of friend { __typename ... on OwnedOnly { handle } } on OwnedMember.
 const (
 	nodeFriendBranches = `
 		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"enum": ["Bot", "User"]}}},

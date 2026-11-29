@@ -544,6 +544,10 @@ func (w selections) declaredElsewhere(f field) map[string]any {
 	return map[string]any{"anyOf": schemas}
 }
 
+// value is the schema of what the key f resolves to, declared being its field on the type collected for. Without one,
+// the key is selected only under other interfaces or unions, which validation lets declare the field with different
+// composite types but the same list and non-null shape (https://spec.graphql.org/September2025/#SameResponseShape()),
+// so that shape is the first occurrence's and the named type any of theirs.
 func (w selections) value(declared *ast.FieldDefinition, f field) map[string]any {
 	return typeSchema(w.api, cmp.Or(declared, f[0].field.Definition).Type, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
