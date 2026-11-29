@@ -533,9 +533,10 @@ func (w selections) declaredElsewhere(f field) map[string]any {
 	var schemas []any
 	seen := map[string]bool{}
 	for _, o := range f {
-		if name := o.field.Definition.Type.Name(); !seen[name] {
-			seen[name] = true
-			schemas = append(schemas, w.selection(w.api.Types[name], f))
+		schema := w.selection(w.api.Types[o.field.Definition.Type.Name()], f)
+		if shape := marshal(schema); !seen[shape] {
+			seen[shape] = true
+			schemas = append(schemas, schema)
 		}
 	}
 	if len(schemas) == 1 {

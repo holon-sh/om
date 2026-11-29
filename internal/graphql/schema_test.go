@@ -459,6 +459,21 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 		},
 		reject: []string{`{"data": {"node": {"__typename": "Org", "friend": {}}}}`},
 	}, {
+		name: "other interfaces with the same selected shape share a branch",
+		operation: `query Q {
+			node(id: "1") {
+				... on Named { friend { __typename @skip(if: true) } }
+				... on Owned { friend { __typename @skip(if: true) } }
+			}
+		}`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["friend"], "properties": {
+					"friend": {"type": ["object", "null"], "additionalProperties": false, "properties": {}}}},
+				{"type": "object", "additionalProperties": false, "properties": {
+					"friend": {"type": ["object", "null"], "additionalProperties": false, "properties": {}}}},
+				{"type": "null"}]}}}`,
+	}, {
 		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
 		operation: `query Q { named { __typename ... on Node { id } ... on Named { name } ... on User { email } } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["named"], "properties": {
