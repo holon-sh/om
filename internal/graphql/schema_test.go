@@ -50,9 +50,12 @@ type Query {
   widgets(filter: Filter, direction: Direction = ASC): [Widget!]!
   widget(by: By!): Widget
   custom(since: DateTime, on: Day, data: JSON, price: Money): Int
-  described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, filter: Filter): Int
+  described("How many, at most 100." first: Int, "A cursor." after: String, "Also a count." count: Int, "Which widgets." filter: Filter): Int
 }
 `
+
+// int32Schema is the range of a GraphQL Int.
+const int32Schema = `"minimum": -2147483648, "maximum": 2147483647`
 
 func TestVariablesSchema(t *testing.T) {
 	api := load(t, inputSDL)
@@ -63,7 +66,7 @@ func TestVariablesSchema(t *testing.T) {
 		name:      "built-in scalars",
 		operation: `query Q($i: Int!, $f: Float!, $s: String!, $b: Boolean!, $id: ID!) { scalars(i: $i, f: $f, s: $s, b: $b, id: $id) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["i", "f", "s", "b", "id"], "properties": {
-			"i":  {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+			"i":  {"type": "integer", ` + int32Schema + `},
 			"f":  {"type": "number"},
 			"s":  {"type": "string"},
 			"b":  {"type": "boolean"},
@@ -76,7 +79,7 @@ func TestVariablesSchema(t *testing.T) {
 		name:      "nullable and defaulted variables",
 		operation: `query Q($i: Int, $f: Float = 1.5, $s: String! = "a \"quote\"", $id: ID = 7) { scalars(i: $i, f: $f, s: $s, id: $id) }`,
 		want: `{"type": "object", "additionalProperties": false, "properties": {
-			"i":  {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647},
+			"i":  {"type": ["integer", "null"], ` + int32Schema + `},
 			"f":  {"type": "number", "default": 1.5},
 			"s":  {"type": "string", "default": "a \"quote\""},
 			"id": {"type": ["string", "integer"], "default": 7}}}`,
@@ -102,7 +105,7 @@ func TestVariablesSchema(t *testing.T) {
 			"Filter": {"type": "object", "description": "Filters for widgets.", "additionalProperties": false, "required": ["state"], "properties": {
 				"name":  {"type": ["string", "null"], "description": "Widgets with this name."},
 				"state": {"$ref": "#/$defs/State", "description": "Widgets in this state."},
-				"limit": {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647, "default": 20},
+				"limit": {"type": ["integer", "null"], ` + int32Schema + `, "default": 20},
 				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."}}}}}`,
 		accept: []string{`{}`, `{"filter": null}`, `{"filter": {"state": "OPEN", "limit": null, "and": [{"state": "CLOSED", "name": null}]}}`},
 		reject: []string{`{"direction": null}`, `{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`,
@@ -145,11 +148,11 @@ func TestVariablesSchema(t *testing.T) {
 		}
 		fragment F on Query { e: described(after: $after) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["flag"], "properties": {
-			"own":    {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647, "description": "Its own words."},
-			"first":  {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647, "description": "How many, at most 100."},
+			"own":    {"type": ["integer", "null"], ` + int32Schema + `, "description": "Its own words."},
+			"first":  {"type": ["integer", "null"], ` + int32Schema + `, "description": "How many, at most 100."},
 			"after":  {"type": ["string", "null"], "description": "A cursor."},
-			"twice":  {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647, "description": "Also a count."},
-			"two":    {"type": ["integer", "null"], "minimum": -2147483648, "maximum": 2147483647},
+			"twice":  {"type": ["integer", "null"], ` + int32Schema + `, "description": "Also a count."},
+			"two":    {"type": ["integer", "null"], ` + int32Schema + `},
 			"nested": {"type": ["string", "null"]},
 			"mixed":  {"type": ["string", "null"]},
 			"flag":   {"type": "boolean", "description": "Included when true."}}}`,
@@ -250,14 +253,27 @@ type Query { viewer: User! user(id: ID!): User users: [User!]! }
 type Mutation { rename(name: String!): User }
 `
 
-const int32Schema = `"minimum": -2147483648, "maximum": 2147483647`
+// resultCase is an operation, the data schema its output schema holds, and response bodies that do and do not
+// validate against the output schema.
+type resultCase struct {
+	name, operation, data string
+	accept, reject        []string
+}
+
+func testResultSchema(t *testing.T, sdl string, tests []resultCase) {
+	t.Helper()
+	api := load(t, sdl)
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			output := resultSchema(api, parse(t, api, test.operation))
+			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
+			validates(t, compile(t, output), test.accept, test.reject)
+		})
+	}
+}
 
 func TestResultSchemaOnObjects(t *testing.T) {
-	api := load(t, objectSDL)
-	for _, test := range []struct {
-		name, operation, data string
-		accept, reject        []string
-	}{{
+	testResultSchema(t, objectSDL, []resultCase{{
 		name:      "leaves by type, keys by alias, null where the field is nullable",
 		operation: `query Q { viewer { id handle: name age score admin role tags since cursor } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
@@ -385,13 +401,7 @@ func TestResultSchemaOnObjects(t *testing.T) {
 				"name": {"type": ["string", "null"]},
 				"kind": {"type": "string", "examples": ["SCALAR", "OBJECT", "INTERFACE", "UNION", "ENUM", "INPUT_OBJECT", "LIST", "NON_NULL"]}}}}}`,
 		accept: []string{`{"data": {"__type": {"name": "User", "kind": "OBJECT"}}}`, `{"data": {"__type": null}}`},
-	}} {
-		t.Run(test.name, func(t *testing.T) {
-			output := resultSchema(api, parse(t, api, test.operation))
-			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
-			validates(t, compile(t, output), test.accept, test.reject)
-		})
-	}
+	}})
 }
 
 // compile is generated compiled as JSON Schema 2020-12.
@@ -419,11 +429,7 @@ type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `
 
 func TestResultSchemaOnAbstractTypes(t *testing.T) {
-	api := load(t, abstractSDL)
-	for _, test := range []struct {
-		name, operation, data string
-		accept, reject        []string
-	}{{
+	testResultSchema(t, abstractSDL, []resultCase{{
 		name:      "an interface is one branch per possible object type, and one for a type added after compile",
 		operation: `query Q { node(id: "1") { __typename id ... on User { email } ... on Bot { model } } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
@@ -500,13 +506,7 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 					"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}}}]}}}}`,
 		accept: []string{`{"data": {"members": [{"__typename": "User", "name": "u"}, {"__typename": "User", "name": "u", "email": null}, {"__typename": "Bot", "name": "b"}, {"__typename": "Org"}]}}`},
 		reject: []string{`{"data": {"members": [{"__typename": "Bot", "name": "b", "email": null}]}}`, `{"data": {"members": [{"__typename": "Org", "name": "o"}]}}`},
-	}} {
-		t.Run(test.name, func(t *testing.T) {
-			output := resultSchema(api, parse(t, api, test.operation))
-			check(t, output["properties"].(map[string]any)["data"].(map[string]any), test.data)
-			validates(t, compile(t, output), test.accept, test.reject)
-		})
-	}
+	}})
 }
 
 // TestViewer is the Viewer operation of om's design note against GitHub's schema: the input and output schemas an

@@ -15,9 +15,9 @@ import (
 // and every rule below is one place to change. It follows the specification's input coercion and result coercion:
 // https://spec.graphql.org/September2025/#sec-Scalars
 //
-// Each function takes an operation that passed validation against api, and reaches the fragments it spreads through
-// FragmentSpread.Definition, which validation sets. Field definitions it reads from the schema, by the type each
-// selection is on.
+// Each function takes an operation that passed validation against api, and trusts the definitions validation sets on
+// its nodes, such as FragmentSpread.Definition. Field collection alone reads each field's definition from the object
+// type it collects for, whose field may return a narrower type than the interface's it implements.
 
 // variablesSchema is a tool's input schema, from the variables of operation, and the definitions it references as
 // "#/$defs/<Name>": the input objects and enums its variables reach, by type name.
@@ -28,9 +28,9 @@ import (
 // (https://spec.graphql.org/September2025/#sec-Coercing-Variable-Values). A variable's description is its own
 // (September 2025 allows one on a variable definition); without one, when every use passes it to one argument, it is
 // that argument's description, so the agent reads what the schema says the value means.
-func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (map[string]any, map[string]any) {
+func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schema, definitions map[string]any) {
 	inputs := inputSchemas{api: api, definitions: map[string]any{}}
-	arguments := passedTo(api, operation)
+	arguments := passedTo(operation)
 	properties := map[string]any{}
 	required := []any{}
 	for _, variable := range operation.VariableDefinitions {
@@ -47,11 +47,7 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (map[s
 		setDescription(property, cmp.Or(variable.Description, arguments[variable.Variable]))
 		properties[variable.Variable] = property
 	}
-	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-	if len(required) != 0 {
-		schema["required"] = required
-	}
-	return schema, inputs.definitions
+	return closed(properties, required), inputs.definitions
 }
 
 // inputSchemas builds the schemas of values an agent sends, adding each input object and enum they reach to
@@ -75,42 +71,26 @@ type inputSchemas struct {
 //
 // The returned map is the caller's to add keywords to.
 func (b inputSchemas) schema(t *ast.Type) map[string]any {
-	var schema map[string]any
-	if t.Elem != nil {
-		schema = map[string]any{"type": "array", "items": b.schema(t.Elem)}
-	} else {
-		schema = b.named(b.api.Types[t.NamedType])
-	}
-	if !t.NonNull {
-		schema = nullable(schema)
-	}
-	return schema
+	return typeSchema(b.api, t, b.named)
 }
 
 func (b inputSchemas) named(definition *ast.Definition) map[string]any {
-	switch definition.Kind {
-	case ast.Enum:
-		b.define(definition, func() map[string]any {
-			return map[string]any{"type": "string", "enum": enumValues(definition)}
-		})
-	case ast.InputObject:
-		b.define(definition, func() map[string]any { return b.object(definition) })
-	default:
+	if definition.Kind != ast.Enum && definition.Kind != ast.InputObject {
 		return scalarSchema(definition, true)
 	}
-	return map[string]any{"$ref": "#/$defs/" + definition.Name}
-}
-
-// define adds the definition of a named type once. It claims the name before building, so an input object that
-// reaches itself refers to the definition being built.
-func (b inputSchemas) define(definition *ast.Definition, build func() map[string]any) {
-	if _, defined := b.definitions[definition.Name]; defined {
-		return
+	if _, defined := b.definitions[definition.Name]; !defined {
+		// Claim the name before building, so an input object that reaches itself refers to the definition being built.
+		b.definitions[definition.Name] = nil
+		var schema map[string]any
+		if definition.Kind == ast.Enum {
+			schema = map[string]any{"type": "string", "enum": enumValues(definition)}
+		} else {
+			schema = b.object(definition)
+		}
+		setDescription(schema, definition.Description)
+		b.definitions[definition.Name] = schema
 	}
-	b.definitions[definition.Name] = nil
-	schema := build()
-	setDescription(schema, definition.Description)
-	b.definitions[definition.Name] = schema
+	return map[string]any{"$ref": "#/$defs/" + definition.Name}
 }
 
 func (b inputSchemas) object(definition *ast.Definition) map[string]any {
@@ -119,10 +99,9 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 	required := []any{}
 	for _, field := range definition.Fields {
 		var property map[string]any
-		switch {
-		case oneOf:
+		if oneOf {
 			property = b.schema(nonNull(field.Type))
-		default:
+		} else {
 			property = b.schema(field.Type)
 			if field.DefaultValue != nil {
 				property["default"] = literal(field.DefaultValue)
@@ -133,26 +112,25 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 		setDescription(property, field.Description)
 		properties[field.Name] = property
 	}
-	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	schema := closed(properties, required)
 	if oneOf {
 		schema["minProperties"], schema["maxProperties"] = 1, 1
-	} else if len(required) != 0 {
-		schema["required"] = required
 	}
 	return schema
 }
 
 // passedTo is, for each variable that every use in operation passes to one argument, that argument's description.
 // A use inside a list or an input object passes the variable to no argument.
-func passedTo(api *ast.Schema, operation *ast.OperationDefinition) map[string]string {
-	uses := map[string]map[*ast.ArgumentDefinition]bool{}
+func passedTo(operation *ast.OperationDefinition) map[string]string {
+	// only is the one argument every use so far passes a variable to, or nil when there is none.
+	only := map[string]*ast.ArgumentDefinition{}
 	var value func(*ast.Value, *ast.ArgumentDefinition)
 	value = func(v *ast.Value, argument *ast.ArgumentDefinition) {
 		if v.Kind == ast.Variable {
-			if uses[v.Raw] == nil {
-				uses[v.Raw] = map[*ast.ArgumentDefinition]bool{}
+			if previous, seen := only[v.Raw]; seen && previous != argument {
+				argument = nil
 			}
-			uses[v.Raw][argument] = true
+			only[v.Raw] = argument
 		}
 		for _, child := range v.Children {
 			value(child.Value, nil)
@@ -165,41 +143,33 @@ func passedTo(api *ast.Schema, operation *ast.OperationDefinition) map[string]st
 	}
 	directives := func(list ast.DirectiveList) {
 		for _, directive := range list {
-			if definition := api.Directives[directive.Name]; definition != nil {
-				arguments(directive.Arguments, definition.Arguments)
-			}
+			arguments(directive.Arguments, directive.Definition.Arguments)
 		}
 	}
-	var selections func(*ast.Definition, ast.SelectionSet)
-	selections = func(parent *ast.Definition, set ast.SelectionSet) {
+	var selections func(ast.SelectionSet)
+	selections = func(set ast.SelectionSet) {
 		for _, selection := range set {
 			switch selection := selection.(type) {
 			case *ast.Field:
 				directives(selection.Directives)
-				if field := parent.Fields.ForName(selection.Name); field != nil {
-					arguments(selection.Arguments, field.Arguments)
-					selections(api.Types[field.Type.Name()], selection.SelectionSet)
-				}
+				arguments(selection.Arguments, selection.Definition.Arguments)
+				selections(selection.SelectionSet)
 			case *ast.InlineFragment:
 				directives(selection.Directives)
-				selections(cmp.Or(api.Types[selection.TypeCondition], parent), selection.SelectionSet)
+				selections(selection.SelectionSet)
 			case *ast.FragmentSpread:
 				directives(selection.Directives)
 				// Validation forbids fragment cycles, so the walk ends.
-				selections(api.Types[selection.Definition.TypeCondition], selection.Definition.SelectionSet)
+				selections(selection.Definition.SelectionSet)
 			}
 		}
 	}
 	directives(operation.Directives)
-	selections(rootType(api, operation), operation.SelectionSet)
+	selections(operation.SelectionSet)
 	descriptions := map[string]string{}
-	for variable, arguments := range uses {
-		if len(arguments) == 1 {
-			for argument := range arguments {
-				if argument != nil {
-					descriptions[variable] = argument.Description
-				}
-			}
+	for variable, argument := range only {
+		if argument != nil {
+			descriptions[variable] = argument.Description
 		}
 	}
 	return descriptions
@@ -221,10 +191,8 @@ func scalarSchema(definition *ast.Definition, input bool) map[string]any {
 		return schema
 	}
 	if specifiedBy := definition.Directives.ForName("specifiedBy"); specifiedBy != nil {
-		if url := specifiedBy.Arguments.ForName("url"); url != nil {
-			if schema, known := specifiedScalars[strings.TrimSuffix(url.Value.Raw, ".html")]; known {
-				return maps.Clone(schema)
-			}
+		if schema, known := specifiedScalar(specifiedBy.Arguments.ForName("url").Value.Raw); known {
+			return schema
 		}
 	}
 	schema := map[string]any{}
@@ -240,7 +208,7 @@ func scalarSchema(definition *ast.Definition, input bool) map[string]any {
 // sign that RFC 3339's duration does not, and the local times of chillicream and apollographql have no offset, which
 // RFC 3339's time and date-time require.
 //
-// A URL is written without the ".html" that scalars.graphql.org's index links to; scalarSchema reads either.
+// A URL is written without the ".html" that scalars.graphql.org's index links to; specifiedScalar reads either.
 // https://scalars.graphql.org
 var specifiedScalars = map[string]map[string]any{
 	"https://scalars.graphql.org/andimarek/date-time":          {"type": "string", "format": "date-time"},
@@ -253,6 +221,12 @@ var specifiedScalars = map[string]map[string]any{
 	"https://scalars.graphql.org/chillicream/uri":              {"type": "string", "format": "uri-reference"},
 	"https://scalars.graphql.org/chillicream/url":              {"type": "string", "format": "uri"},
 	"https://scalars.graphql.org/chillicream/uuid":             {"type": "string", "format": "uuid"},
+}
+
+// specifiedScalar is the schema specifiedScalars holds for url, with or without ".html".
+func specifiedScalar(url string) (map[string]any, bool) {
+	schema, known := specifiedScalars[strings.TrimSuffix(url, ".html")]
+	return maps.Clone(schema), known
 }
 
 // builtinScalar is the schema of a value of a scalar the specification defines, or nil for a custom scalar. Int is
@@ -285,24 +259,52 @@ func enumValues(definition *ast.Definition) []any {
 	return values
 }
 
-// nullable is schema that also accepts null: by adding "null" to its type names, as one more branch of an anyOf, or
-// as an alternative to a reference. A custom scalar om does not know asserts nothing, so it already accepts null.
+// typeSchema is the schema of a value of type t whose named type has the schema named gives: an array for a list,
+// and null allowed unless t is non-null.
+func typeSchema(api *ast.Schema, t *ast.Type, named func(*ast.Definition) map[string]any) map[string]any {
+	var schema map[string]any
+	if t.Elem != nil {
+		schema = map[string]any{"type": "array", "items": typeSchema(api, t.Elem, named)}
+	} else {
+		schema = named(api.Types[t.NamedType])
+	}
+	if !t.NonNull {
+		schema = nullable(schema)
+	}
+	return schema
+}
+
+// nullable is schema that also accepts null. It is {"anyOf": [schema, {"type": "null"}]}, written more compactly
+// where that means the same: "null" added to a schema's type names, or one more branch of a lone anyOf. A schema that
+// asserts nothing, as for a custom scalar om does not know, already accepts null.
 func nullable(schema map[string]any) map[string]any {
 	null := map[string]any{"type": "null"}
 	widened := maps.Clone(schema)
-	switch kind := schema["type"].(type) {
-	case string:
+	if kind, ok := schema["type"].(string); ok {
 		widened["type"] = []any{kind, "null"}
-	case []any:
-		widened["type"] = append(slices.Clone(kind), "null")
-	default:
-		if branches, ok := schema["anyOf"].([]any); ok {
-			widened["anyOf"] = append(slices.Clone(branches), null)
-		} else if _, ok := schema["$ref"]; ok {
-			return map[string]any{"anyOf": []any{schema, null}}
-		}
+		return widened
 	}
-	return widened
+	if kinds, ok := schema["type"].([]any); ok {
+		widened["type"] = append(slices.Clone(kinds), "null")
+		return widened
+	}
+	if branches, ok := schema["anyOf"].([]any); ok && len(schema) == 1 {
+		widened["anyOf"] = append(slices.Clone(branches), null)
+		return widened
+	}
+	if _, described := schema["description"]; len(schema) == 0 || len(schema) == 1 && described {
+		return schema
+	}
+	return map[string]any{"anyOf": []any{schema, null}}
+}
+
+// closed is an object schema with exactly properties, and required when there are any.
+func closed(properties map[string]any, required []any) map[string]any {
+	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	if len(required) != 0 {
+		schema["required"] = required
+	}
+	return schema
 }
 
 // nonNull is t without its nullability, for a variable whose default stands in for null.
@@ -346,16 +348,15 @@ func setDescription(schema map[string]any, description string) {
 // whose data is exactly what the selection set resolves to. data is never null there: a response without data is an
 // error result.
 func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
-	root := rootType(api, operation)
-	walk := selections{api: api}
-	return envelopeSchema(walk.selection(root, []occurrence{{set: operation.SelectionSet}}))
+	walk := selections{api: api, built: map[string]map[string]any{}}
+	return envelopeSchema(walk.selection(rootType(api, operation), []occurrence{{set: operation.SelectionSet}}))
 }
 
 // selections builds the schemas of the values selection sets resolve to, following the specification's field
 // collection (https://spec.graphql.org/September2025/#sec-Field-Collection), which gqlparser does not export:
 //
-//   - each response key, the alias or else the field's name, is a property whose schema is the field's type: a leaf
-//     by leafSchema, a composite by its own selection set;
+//   - each response key, the alias or else the field's name, is a property whose schema is the field's type: a
+//     scalar or enum by its type, a composite by its own selection set;
 //   - a key is required unless @include or @skip with a variable may leave it out;
 //   - __typename is {"const": "<Type>"}, recognised by name: gqlparser types it as a nullable String;
 //   - every object is closed: the response has exactly the selected keys.
@@ -364,6 +365,10 @@ func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[strin
 // recurse (fragment spreads must not form cycles), so inlining ends.
 type selections struct {
 	api *ast.Schema
+	// built is the schema of each selection already built, by type and occurrences. Without it, a field under nested
+	// interfaces is built once per possible type of each enclosing interface, which multiplies with depth. Schemas
+	// share these subtrees, so nothing changes a schema once it is built.
+	built map[string]map[string]any
 }
 
 // guard is the condition under which a selection is included: each variable a @skip or @include on the way to it
@@ -384,63 +389,70 @@ type field struct {
 }
 
 // selection is the schema of a value of composite type definition that the occurrences select on.
+func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
+	key := definition.Name
+	for _, o := range occurrences {
+		key += fmt.Sprintf(" %p/%d/%s", o.set, len(o.set), o.guard)
+	}
+	if schema, built := w.built[key]; built {
+		return schema
+	}
+	schema := w.composite(definition, occurrences)
+	w.built[key] = schema
+	return schema
+}
+
+// composite builds the schema of selection. On an object type it is one closed object.
 //
 // On an interface or union it is one closed branch per possible object type, collecting the fields that apply to
 // that type, as "anyOf". Possible types that collect the same fields share a branch, whose __typename is an enum of
 // their names. One more branch is for an object type the schema did not have when om compiled: it holds only the keys
-// collected outside type conditions that a new type might not meet, which is exactly what field collection returns
-// for such a type, and its __typename is none of the known names. So an API that adds a member to a union or an
+// collected under type conditions every new possible type meets, which is exactly what field collection returns for
+// such a type, and its __typename is none of the known names. So an API that adds a member to a union or an
 // implementation of an interface does not break the tool.
-func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
+func (w selections) composite(definition *ast.Definition, occurrences []occurrence) map[string]any {
 	if definition.Kind == ast.Object {
-		return w.object(definition.Fields, map[string]any{"const": definition.Name}, w.is(definition), occurrences)
+		return w.object(definition, map[string]any{"const": definition.Name}, occurrences)
 	}
 	// GetPossibleTypes of an interface also holds the interfaces that implement it; only objects have values.
 	objects := slices.DeleteFunc(slices.Clone(w.api.GetPossibleTypes(definition)), func(possible *ast.Definition) bool {
 		return possible.Kind != ast.Object
 	})
 	slices.SortFunc(objects, func(a, b *ast.Definition) int { return strings.Compare(a.Name, b.Name) })
-	type branch struct {
-		names    []any
-		typename map[string]any
-		schema   map[string]any
-	}
-	var branches []*branch
-	byShape := map[string]*branch{}
+	// Group the possible types by the schema each collects, built with a placeholder __typename.
+	var groups [][]*ast.Definition
+	byShape := map[string]int{}
 	known := make([]any, len(objects))
 	for i, object := range objects {
 		known[i] = object.Name
-		// typename is filled in once every type sharing the branch is known; until then it shapes every branch alike.
-		typename := map[string]any{}
-		schema := w.object(object.Fields, typename, w.is(object), occurrences)
-		shape := marshal(schema)
-		if shared := byShape[shape]; shared != nil {
-			shared.names = append(shared.names, object.Name)
+		shape := marshal(w.object(object, map[string]any{}, occurrences))
+		if group, shared := byShape[shape]; shared {
+			groups[group] = append(groups[group], object)
 			continue
 		}
-		byShape[shape] = &branch{[]any{object.Name}, typename, schema}
-		branches = append(branches, byShape[shape])
+		byShape[shape] = len(groups)
+		groups = append(groups, []*ast.Definition{object})
 	}
 	schemas := []any{}
 	shapes := map[string]bool{}
-	for _, b := range branches {
-		if len(b.names) == 1 {
-			b.typename["const"] = b.names[0]
-		} else {
-			b.typename["enum"] = b.names
+	for _, group := range groups {
+		typename := map[string]any{"const": group[0].Name}
+		if len(group) > 1 {
+			names := make([]any, len(group))
+			for i, object := range group {
+				names[i] = object.Name
+			}
+			typename = map[string]any{"enum": names}
 		}
-		schemas = append(schemas, b.schema)
-		shapes[marshal(b.schema)] = true
+		schema := w.object(group[0], typename, occurrences)
+		schemas = append(schemas, schema)
+		shapes[marshal(schema)] = true
 	}
 	unknown := map[string]any{"type": "string"}
 	if len(known) != 0 {
 		unknown["not"] = map[string]any{"enum": known}
 	}
-	// A new possible type meets the definition's own type conditions, and those of the interfaces it implements.
-	fallback := w.object(definition.Fields, unknown, func(typeCondition string) bool {
-		return typeCondition == definition.Name || slices.Contains(definition.Interfaces, typeCondition)
-	}, occurrences)
-	if !shapes[marshal(fallback)] {
+	if fallback := w.object(definition, unknown, occurrences); !shapes[marshal(fallback)] {
 		schemas = append(schemas, fallback)
 	}
 	if len(schemas) == 1 {
@@ -456,62 +468,50 @@ func marshal(schema map[string]any) string {
 	return string(data)
 }
 
-// object is the schema of an object whose fields are declared by fields and whose __typename has schema typename,
-// collecting the selections whose type conditions applies accepts.
-func (w selections) object(fields ast.FieldList, typename map[string]any, applies func(typeCondition string) bool, parents []occurrence) map[string]any {
+// object is the closed object a value of type definition is, its fields declared by definition and its __typename
+// of schema typename. definition is an object type, or for the branch of a type added after compile, the interface or
+// union.
+func (w selections) object(definition *ast.Definition, typename map[string]any, parents []occurrence) map[string]any {
+	// A type condition applies when it names the type, an interface it implements or a union it belongs to, as the
+	// specification's DoesFragmentTypeApply says.
+	applies := func(typeCondition string) bool {
+		return typeCondition == definition.Name || slices.ContainsFunc(w.api.GetImplements(definition), func(implemented *ast.Definition) bool {
+			return implemented.Name == typeCondition
+		})
+	}
 	properties := map[string]any{}
 	required := []any{}
-	for _, f := range w.collect(applies, parents) {
+	for _, f := range collect(applies, parents) {
 		if f.name == "__typename" {
 			properties[f.key] = typename
 		} else {
-			properties[f.key] = w.value(fields.ForName(f.name).Type, f.occurrences)
+			properties[f.key] = w.value(definition.Fields.ForName(f.name).Type, f.occurrences)
 		}
 		if f.always(parents) {
 			required = append(required, f.key)
 		}
 	}
-	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-	if len(required) != 0 {
-		schema["required"] = required
-	}
-	return schema
+	return closed(properties, required)
 }
 
 // value is the schema of what a field of type t resolves to, the occurrences being the field's selections.
 func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any {
-	var schema map[string]any
-	if t.Elem != nil {
-		schema = map[string]any{"type": "array", "items": w.value(t.Elem, occurrences)}
-	} else {
-		definition := w.api.Types[t.NamedType]
+	return typeSchema(w.api, t, func(definition *ast.Definition) map[string]any {
 		switch definition.Kind {
 		case ast.Scalar:
-			schema = scalarSchema(definition, false)
+			return scalarSchema(definition, false)
 		case ast.Enum:
 			// Open, because APIs add enum values without a new version and a result must not fail the tool when one
 			// does.
-			schema = map[string]any{"type": "string", "examples": enumValues(definition)}
-		default:
-			schema = w.selection(definition, occurrences)
+			return map[string]any{"type": "string", "examples": enumValues(definition)}
 		}
-	}
-	if !t.NonNull {
-		schema = nullable(schema)
-	}
-	return schema
-}
-
-// is reports whether a type condition applies to object, as the specification's DoesFragmentTypeApply does.
-func (w selections) is(object *ast.Definition) func(string) bool {
-	return func(typeCondition string) bool {
-		return slices.Contains(w.api.GetPossibleTypes(w.api.Types[typeCondition]), object)
-	}
+		return w.selection(definition, occurrences)
+	})
 }
 
 // collect is field collection over the selection sets of parents, keeping the fragments whose type conditions applies
 // accepts. A fragment reached twice under one guard adds nothing the first time did not.
-func (w selections) collect(applies func(typeCondition string) bool, parents []occurrence) []*field {
+func collect(applies func(typeCondition string) bool, parents []occurrence) []*field {
 	var fields []*field
 	byKey := map[string]*field{}
 	visited := map[string]bool{}
