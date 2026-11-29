@@ -30,16 +30,28 @@ func main() {
 		fmt.Fprintln(os.Stderr, usage)
 		flags.PrintDefaults()
 	}
-	schema := flags.String("schema", "", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset")
+	// An empty -schema or -header is refused as it is parsed, so it cannot pass for an unset one: a script whose variable
+	// is empty would otherwise introspect, or send no credential, without a word.
+	var schema, header string
+	set := func(value *string) func(string) error {
+		return func(given string) error {
+			if given == "" {
+				return errors.New("is empty")
+			}
+			*value = given
+			return nil
+		}
+	}
+	flags.Func("schema", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset", set(&schema))
 	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL API as a bearer token")
-	header := flags.String("header", "", "send OM_<NAME> to the GraphQL API in this header")
+	flags.Func("header", "send OM_<NAME> to the GraphQL API in this header", set(&header))
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		flags.Usage()
 		os.Exit(2)
 	}
 	flags.Parse(os.Args[2:])
 	ctx := context.Background()
-	source, err := sourceOf(ctx, flags.Args(), *schema, *bearer, *header)
+	source, err := sourceOf(ctx, flags.Args(), schema, *bearer, header)
 	if errors.Is(err, errUsage) {
 		flags.Usage()
 		os.Exit(2)
