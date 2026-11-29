@@ -38,6 +38,7 @@ input Filter {
   "All of these filters."
   and: [Filter!]
   tags: [String] = "new"
+  seed: Filter = {state: OPEN, tags: "seeded"}
 }
 
 "Finds one widget."
@@ -106,7 +107,8 @@ func TestVariablesSchema(t *testing.T) {
 				"state": {"$ref": "#/$defs/State", "description": "Widgets in this state."},
 				"limit": {"type": ["integer", "null"], ` + int32Schema + `, "default": 20},
 				"and":   {"type": ["array", "null"], "items": {"$ref": "#/$defs/Filter"}, "description": "All of these filters."},
-				"tags":  {"type": ["array", "null"], "items": {"type": ["string", "null"]}, "default": ["new"]}}}}}`,
+				"tags":  {"type": ["array", "null"], "items": {"type": ["string", "null"]}, "default": ["new"]},
+				"seed":  {"anyOf": [{"$ref": "#/$defs/Filter"}, {"type": "null"}], "default": {"state": "OPEN", "tags": ["seeded"]}}}}}}`,
 		accept: []string{`{}`, `{"filter": null}`, `{"filter": {"state": "OPEN", "limit": null, "and": [{"state": "CLOSED", "name": null}]}}`},
 		reject: []string{`{"direction": "UP"}`, `{"filter": {"name": "x"}}`, `{"filter": {"state": "OPEN", "and": [null]}}`},
 	}, {
@@ -365,8 +367,9 @@ interface Node { id: ID! }
 interface Named implements Node { id: ID! name: String friend: Node }
 type User implements Node & Named { id: ID! name: String! email: String friend: Node }
 type Bot implements Node & Named { id: ID! name: String! friend: Node }
-type Team implements Node { id: ID! }
+type Team implements Node & Owned { id: ID! friend: Member }
 union Member = User | Bot
+interface Owned { friend: Member }
 type Query { node(id: ID!): Node named: Named! members: [Member!]! }
 `
 
@@ -377,6 +380,18 @@ const friendSchema = `{"anyOf": [
 	{"type": "object", "additionalProperties": false, "properties": {}},
 	{"type": "object", "additionalProperties": false, "properties": {"name": {"type": ["string", "null"]}}},
 	{"type": "null"}]}`
+
+// anyNode and anyMember are { __typename } on Node and on Member.
+const (
+	anyNode = `{"anyOf": [
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"enum": ["Bot", "Team", "User"]}}},
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}}},
+		{"type": "null"}]}`
+	anyMember = `{"anyOf": [
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"enum": ["Bot", "User"]}}},
+		{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {"__typename": {"type": "string", "not": {"enum": ["Bot", "User"]}}}},
+		{"type": "null"}]}`
+)
 
 func TestResultSchemaOnAbstractTypes(t *testing.T) {
 	testResultSchema(t, abstractSDL, []resultCase{{
@@ -410,6 +425,21 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 		operation: `query Q { node(id: "1") { id } }`,
 		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
 			"node": {"type": ["object", "null"], "additionalProperties": false, "required": ["id"], "properties": {"id": {"type": "string"}}}}}`,
+	}, {
+		name: "a key a type added after compile has only under other interfaces is any of the types they declare it with",
+		operation: `query Q { node(id: "1") { __typename ... on Named { friend { __typename } } ...Friendly ... on Owned { friend { __typename } } } }
+			fragment Friendly on Named { friend { __typename } }`,
+		data: `{"type": "object", "additionalProperties": false, "required": ["node"], "properties": {
+			"node": {"anyOf": [
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
+					"__typename": {"enum": ["Bot", "User"]}, "friend": ` + anyNode + `}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename", "friend"], "properties": {
+					"__typename": {"const": "Team"}, "friend": ` + anyMember + `}},
+				{"type": "object", "additionalProperties": false, "required": ["__typename"], "properties": {
+					"__typename": {"type": "string", "not": {"enum": ["Bot", "Team", "User"]}}, "friend": {"anyOf": [` + anyNode + `, ` + anyMember + `]}}},
+				{"type": "null"}]}}}`,
+		accept: []string{`{"data": {"node": {"__typename": "Org", "friend": {"__typename": "Guild"}}}}`, `{"data": {"node": {"__typename": "Org"}}}`},
+		reject: []string{`{"data": {"node": {"__typename": "Org", "friend": {}}}}`},
 	}, {
 		name:      "a type added after compile meets the type conditions of the interfaces every possible type implements",
 		operation: `query Q { named { __typename ... on Node { id } ... on Named { name } ... on User { email } } }`,

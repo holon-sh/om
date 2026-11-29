@@ -42,7 +42,7 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schem
 				t = nonNull(t)
 			}
 			property = inputs.schema(t)
-			property["default"] = literal(variable.DefaultValue, variable.Type)
+			property["default"] = inputs.literal(variable.DefaultValue, variable.Type)
 		} else {
 			property = inputs.schema(variable.Type)
 			if variable.Type.NonNull {
@@ -113,7 +113,7 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 		} else {
 			property = b.schema(field.Type)
 			if field.DefaultValue != nil {
-				property["default"] = literal(field.DefaultValue, field.Type)
+				property["default"] = b.literal(field.DefaultValue, field.Type)
 			} else if field.Type.NonNull {
 				required = append(required, field.Name)
 			}
@@ -299,15 +299,15 @@ func nonNull(t *ast.Type) *ast.Type {
 
 // literal is the JSON value of a constant GraphQL value of type t, such as a default. GraphQL's number grammars are
 // JSON's, so numbers keep their text. A lone value for a list is the list of it, as input coercion makes it
-// (https://spec.graphql.org/September2025/#sec-List.Input-Coercion); within an input object, t is what validation
-// expects of the field, when validation walked the value.
-func literal(value *ast.Value, t *ast.Type) any {
+// (https://spec.graphql.org/September2025/#sec-List.Input-Coercion), at any depth: the type of an input object's
+// field is the one the schema declares. t is nil within a custom scalar's value, whose coercion is the API's own.
+func (b inputSchemas) literal(value *ast.Value, t *ast.Type) any {
 	var item *ast.Type
 	if t != nil {
 		item = t.Elem
 	}
 	if item != nil && value.Kind != ast.ListValue && value.Kind != ast.NullValue {
-		return []any{literal(value, item)}
+		return []any{b.literal(value, item)}
 	}
 	switch value.Kind {
 	case ast.IntValue, ast.FloatValue:
@@ -319,13 +319,21 @@ func literal(value *ast.Value, t *ast.Type) any {
 	case ast.ListValue:
 		items := make([]any, len(value.Children))
 		for i, child := range value.Children {
-			items[i] = literal(child.Value, item)
+			items[i] = b.literal(child.Value, item)
 		}
 		return items
 	case ast.ObjectValue:
+		var declared ast.FieldList
+		if t != nil {
+			declared = b.api.Types[t.NamedType].Fields
+		}
 		fields := make(map[string]any, len(value.Children))
 		for _, child := range value.Children {
-			fields[child.Name] = literal(child.Value, child.Value.ExpectedType)
+			var field *ast.Type
+			if definition := declared.ForName(child.Name); definition != nil {
+				field = definition.Type
+			}
+			fields[child.Name] = b.literal(child.Value, field)
 		}
 		return fields
 	}
@@ -351,7 +359,8 @@ func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[strin
 	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
 	return closed(map[string]any{
-		"data": walk.selection(root, []occurrence{{set: operation.SelectionSet}}),
+		// The operation's selection set is that of a field the root type resolves to.
+		"data": walk.selection(root, []occurrence{{field: &ast.Field{SelectionSet: operation.SelectionSet}}}),
 		"errors": map[string]any{
 			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
 			"type":        "array",
@@ -393,25 +402,22 @@ type selections struct {
 // guard's printed text tells guards apart.
 type guard map[string]bool
 
-// occurrence is a selection set reached for one value, with the guard that includes it.
+// occurrence is one selection of a field, reached for one value, with the guard that includes it.
 type occurrence struct {
-	set   ast.SelectionSet
+	field *ast.Field
 	guard guard
 }
 
-// field is one response key that field collection gathers: the first selection of it, whose alias is the key, and
-// every occurrence of the field selected for it. Validation makes every field selected for one key the same field
-// with the same arguments.
-type field struct {
-	*ast.Field
-	occurrences []occurrence
-}
+// field is every occurrence of one response key that field collection gathers; the first names the key and the
+// field. Validation makes every field selected for one key the same field with the same arguments, though fragments on
+// different interfaces may declare it with different types.
+type field []occurrence
 
 // selection is the schema of a value of composite type definition that the occurrences select on.
 func (w selections) selection(definition *ast.Definition, occurrences []occurrence) map[string]any {
 	key := definition.Name
 	for _, o := range occurrences {
-		key += fmt.Sprintf(" %p/%v", o.set, o.guard)
+		key += fmt.Sprintf(" %p/%v", o.field.SelectionSet, o.guard)
 	}
 	if schema, built := w.built[key]; built {
 		return schema
@@ -509,18 +515,38 @@ func (w selections) object(definition *ast.Definition, typename map[string]any, 
 	properties := map[string]any{}
 	required := []any{}
 	for _, f := range collect(applies, parents) {
-		if f.Name == "__typename" {
-			properties[f.Alias] = typename
-		} else {
-			// A key selected only under another interface or union has the type that interface's field has.
-			declared := cmp.Or(definition.Fields.ForName(f.Name), f.Definition)
-			properties[f.Alias] = w.value(declared.Type, f.occurrences)
+		selected := f[0].field
+		switch declared := definition.Fields.ForName(selected.Name); {
+		case selected.Name == "__typename":
+			properties[selected.Alias] = typename
+		case declared != nil:
+			properties[selected.Alias] = w.value(declared.Type, f)
+		default:
+			properties[selected.Alias] = w.declaredElsewhere(f)
 		}
 		if f.always(parents) {
-			required = append(required, f.Alias)
+			required = append(required, selected.Alias)
 		}
 	}
 	return closed(properties, required)
+}
+
+// declaredElsewhere is the schema of a key selected only under other interfaces or unions: any of the types they
+// declare its field with.
+func (w selections) declaredElsewhere(f field) map[string]any {
+	var schemas []any
+	shapes := map[string]bool{}
+	for _, o := range f {
+		schema := w.value(o.field.Definition.Type, f)
+		if shape := marshal(schema); !shapes[shape] {
+			shapes[shape] = true
+			schemas = append(schemas, schema)
+		}
+	}
+	if len(schemas) == 1 {
+		return schemas[0].(map[string]any)
+	}
+	return map[string]any{"anyOf": schemas}
 }
 
 // value is the schema of what a field of type t resolves to, the occurrences being the field's selections.
@@ -540,9 +566,9 @@ func (w selections) value(t *ast.Type, occurrences []occurrence) map[string]any 
 
 // collect is field collection over the selection sets of parents, keeping the fragments whose type conditions applies
 // accepts, under the guard it gives. A fragment reached twice under one guard adds nothing the first time did not.
-func collect(applies func(typeCondition string) (guard, bool), parents []occurrence) []*field {
-	var fields []*field
-	byKey := map[string]*field{}
+func collect(applies func(typeCondition string) (guard, bool), parents []occurrence) []field {
+	var fields []field
+	byKey := map[string]int{}
 	visited := map[string]bool{}
 	var walk func(ast.SelectionSet, guard)
 	walk = func(set ast.SelectionSet, outer guard) {
@@ -550,13 +576,13 @@ func collect(applies func(typeCondition string) (guard, bool), parents []occurre
 			switch selection := selection.(type) {
 			case *ast.Field:
 				if inner, included := outer.with(selection.Directives); included {
-					f := byKey[selection.Alias]
-					if f == nil {
-						f = &field{Field: selection}
-						byKey[selection.Alias] = f
-						fields = append(fields, f)
+					i, seen := byKey[selection.Alias]
+					if !seen {
+						i = len(fields)
+						byKey[selection.Alias] = i
+						fields = append(fields, nil)
 					}
-					f.occurrences = append(f.occurrences, occurrence{selection.SelectionSet, inner})
+					fields[i] = append(fields[i], occurrence{selection, inner})
 				}
 			case *ast.InlineFragment:
 				condition, applied := applies(selection.TypeCondition)
@@ -576,7 +602,7 @@ func collect(applies func(typeCondition string) (guard, bool), parents []occurre
 		}
 	}
 	for _, parent := range parents {
-		walk(parent.set, parent.guard)
+		walk(parent.field.SelectionSet, parent.guard)
 	}
 	return fields
 }
@@ -584,9 +610,9 @@ func collect(applies func(typeCondition string) (guard, bool), parents []occurre
 // always reports whether the key is in every value that the parents select on: whether, under each parent's guard,
 // one of its occurrences is included. When unsure it says no, so a key it calls optional may in fact be in every
 // response, but a key it calls required always is.
-func (f *field) always(parents []occurrence) bool {
+func (f field) always(parents []occurrence) bool {
 	return !slices.ContainsFunc(parents, func(parent occurrence) bool {
-		return !slices.ContainsFunc(f.occurrences, func(o occurrence) bool { return parent.guard.implies(o.guard) })
+		return !slices.ContainsFunc(f, func(o occurrence) bool { return parent.guard.implies(o.guard) })
 	})
 }
 
