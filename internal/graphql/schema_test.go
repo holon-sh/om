@@ -508,3 +508,62 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 		})
 	}
 }
+
+// TestViewer is the Viewer operation of om's design note against GitHub's schema: the input and output schemas an
+// agent sees for it, whole.
+func TestViewer(t *testing.T) {
+	api := github(t)
+	operation := parse(t, api, `
+"""
+The signed-in user's login and their most recently pushed repositories.
+"""
+query Viewer("How many repositories, at most 100." $count: Int = 10) {
+  viewer {
+    login
+    repositories(first: $count, orderBy: {field: PUSHED_AT, direction: DESC}) {
+      nodes { name url isPrivate }
+    }
+  }
+}`)
+
+	input, definitions := variablesSchema(api, operation)
+	if len(definitions) != 0 {
+		t.Errorf("definitions: %v", definitions)
+	}
+	check(t, input, `{"type": "object", "additionalProperties": false, "properties": {
+		"count": {"description": "How many repositories, at most 100.", "type": "integer", `+int32Schema+`, "default": 10}}}`)
+
+	output := check(t, resultSchema(api, operation), `{"type": "object", "additionalProperties": false, "required": ["data"], "properties": {
+		"data": {"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
+			"viewer": {"type": "object", "additionalProperties": false, "required": ["login", "repositories"], "properties": {
+				"login": {"type": "string"},
+				"repositories": {"type": "object", "additionalProperties": false, "required": ["nodes"], "properties": {
+					"nodes": {"type": ["array", "null"], "items": {"type": ["object", "null"], "additionalProperties": false,
+						"required": ["name", "url", "isPrivate"], "properties": {
+						"name":      {"type": "string"},
+						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string."},
+						"isPrivate": {"type": "boolean"}}}}}}}}}},
+		"errors": {
+			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
+			"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["message"], "properties": {
+				"message":    {"type": "string"},
+				"path":       {"type": "array", "items": {"type": ["string", "integer"]}},
+				"extensions": {"type": "object"}}}},
+		"extensions": {"description": "What the API reports beside the data, such as query cost or rate-limit state.", "type": "object"}}}`)
+
+	validates(t, output, []string{
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "url": "https://github.com/octocat/Hello-World", "isPrivate": false}]}}}}`,
+		// A partial result: GitHub nulled the repository whose url failed, and says where.
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [null]}}},
+		  "errors": [{"message": "Something went wrong.", "path": ["viewer", "repositories", "nodes", 0, "url"], "extensions": {"code": "INTERNAL"}}],
+		  "extensions": {"cost": {"requestedQueryCost": 2}}}`,
+	}, []string{
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "isPrivate": false}]}}}}`,
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "url": "https://github.com/octocat/Hello-World", "isPrivate": false, "id": "R_1"}]}}}}`,
+		`{"data": null, "errors": [{"message": "Bad credentials"}]}`,
+		`{"errors": [{"message": "Bad credentials"}]}`,
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "errors": []}`,
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "errors": [{"message": "x", "locations": [{"line": 1, "column": 2}]}]}`,
+		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "extensions": "cost"}`,
+	})
+}

@@ -606,14 +606,17 @@ func (g guard) String() string {
 }
 
 // envelopeSchema is a tool's output schema: the structured result Operation.Result builds, whose data is the
-// selection set's value and whose errors say which fields failed.
+// selection set's value and whose errors say which fields failed. Many hosts give the model the structured result
+// alone, so the description of errors is one of the few places that says a result with errors is partial. Its items
+// are the specification's error shape without locations, which point into a document the agent never wrote.
+// https://spec.graphql.org/September2025/#sec-Errors
 func envelopeSchema(data map[string]any) map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"data": data,
 			"errors": map[string]any{
-				"description": "Errors raised while resolving fields. data is null at each path, or at its nearest nullable parent.",
+				"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
 				"type":        "array",
 				"minItems":    1,
 				"items": map[string]any{
