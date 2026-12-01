@@ -60,11 +60,8 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		if ignoreHeader(param) {
 			continue
 		}
-		serialization, err := param.SerializationMethod()
+		style, err := compileStyle(param)
 		if err != nil {
-			return Operation{}, nil, err
-		}
-		if err := checkParameter(param, serialization); err != nil {
 			return Operation{}, nil, err
 		}
 		shape, err := builder.convert(param.Schema)
@@ -74,29 +71,36 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		if err := argument(param.Name, shape, param.Description, param.Required); err != nil {
 			return Operation{}, nil, err
 		}
-		in := Location(param.In)
-		if serialization.Style == openapi3.SerializationDeepObject {
-			in = DeepObject
-		}
-		tool.Parameters = append(tool.Parameters, Parameter{Name: param.Name, In: in, Explode: serialization.Explode})
+		tool.Parameters = append(tool.Parameters, Parameter{Name: param.Name, Style: style})
 	}
 	if op.RequestBody != nil {
 		body := op.RequestBody.Value
-		content := body.Content["application/json"]
+		in, content := JSON, body.Content[string(JSON)]
+		if content == nil {
+			in, content = Form, body.Content[string(Form)]
+		}
 		switch {
 		case content == nil:
-			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only application/json is)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "))
+			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s and %s are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
+		case in == Form && fieldless(content.Schema):
 		case method == http.MethodGet || method == http.MethodHead:
 			return Operation{}, nil, fmt.Errorf("request bodies on %s are unsupported", method)
+		default:
+			shape, err := builder.convert(content.Schema)
+			if err != nil {
+				return Operation{}, nil, fmt.Errorf("request body: %w", err)
+			}
+			if err := argument("body", shape, body.Description, body.Required); err != nil {
+				return Operation{}, nil, err
+			}
+			if tool.Body = in == JSON; !tool.Body {
+				fields, err := compileFields(content.Encoding)
+				if err != nil {
+					return Operation{}, nil, err
+				}
+				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: Form}, Fields: fields})
+			}
 		}
-		shape, err := builder.convert(content.Schema)
-		if err != nil {
-			return Operation{}, nil, fmt.Errorf("request body: %w", err)
-		}
-		if err := argument("body", shape, body.Description, body.Required); err != nil {
-			return Operation{}, nil, err
-		}
-		tool.Body = true
 	}
 	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
 	if len(required) != 0 {
@@ -155,29 +159,65 @@ func ignoreHeader(p *openapi3.Parameter) bool {
 		slices.Contains([]string{"accept", "content-type", "authorization"}, strings.ToLower(p.Name))
 }
 
-func checkParameter(p *openapi3.Parameter, serialization *openapi3.SerializationMethod) error {
-	if len(p.Content) != 0 {
-		return fmt.Errorf("%s parameter %q is described by content, which is unsupported", p.In, p.Name)
+// styles are the styles om sends in each location, besides deepObject in a query.
+// https://spec.openapis.org/oas/v3.2.0.html#style-values
+var styles = map[Location]string{
+	Path: openapi3.SerializationSimple, Header: openapi3.SerializationSimple,
+	Query: openapi3.SerializationForm, Cookie: openapi3.SerializationForm,
+}
+
+func compileStyle(p *openapi3.Parameter) (Style, error) {
+	in := Location(p.In)
+	serialization, err := p.SerializationMethod()
+	switch {
+	case err != nil:
+		return Style{}, err
+	case len(p.Content) != 0:
+		return Style{}, fmt.Errorf("%s parameter %q is described by content, which is unsupported", in, p.Name)
+	case in == Header && !core.SendableHeader(p.Name):
+		return Style{}, fmt.Errorf("header parameter %q cannot be sent", p.Name)
+	case serialization.Style == styles[in]:
+		return Style{In: in, Explode: serialization.Explode}, nil
+	case in == Query && serialization.Style == openapi3.SerializationDeepObject && serialization.Explode:
+		return Style{In: DeepObject, Explode: true}, nil
 	}
-	if p.In == openapi3.ParameterInHeader && !core.SendableHeader(p.Name) {
-		return fmt.Errorf("header parameter %q cannot be sent", p.Name)
+	return Style{}, fmt.Errorf("%s parameter %q uses style %s, which is unsupported", in, p.Name, serialization.Style)
+}
+
+// fieldless reports whether a form of schema admits no property. The only body it describes is empty, so its operation
+// is compiled as one without a body, even a GET or HEAD, where a [request body] has no defined meaning.
+//
+// [request body]: https://spec.openapis.org/oas/v3.2.0.html#operation-request-body
+func fieldless(schema *openapi3.SchemaRef) bool {
+	if schema == nil {
+		return false
 	}
-	style := serialization.Style
-	switch p.In {
-	case openapi3.ParameterInHeader, openapi3.ParameterInPath:
-		if style == openapi3.SerializationSimple {
-			return nil
-		}
-	case openapi3.ParameterInQuery:
-		if style == openapi3.SerializationForm || style == openapi3.SerializationDeepObject && serialization.Explode {
-			return nil
-		}
-	case openapi3.ParameterInCookie:
-		if style == openapi3.SerializationForm {
-			return nil
+	closed := schema.Value.AdditionalProperties.Has
+	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
+}
+
+// compileFields are the form's properties whose Encoding Object gives a style or a content type. A property with style,
+// explode or allowReserved is serialized as a [query parameter], and then its contentType is ignored.
+//
+// [query parameter]: https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-for-rfc6570-style-serialization
+func compileFields(encodings openapi3.Encodings) (map[string]Style, error) {
+	fields := map[string]Style{}
+	for _, name := range slices.Sorted(maps.Keys(encodings)) {
+		encoding := cmp.Or(encodings[name], &openapi3.Encoding{})
+		switch in := Location(encoding.ContentType); {
+		case encoding.Style != "" || encoding.Explode != nil || encoding.AllowReserved:
+			style, err := compileStyle(&openapi3.Parameter{Name: name, In: openapi3.ParameterInQuery, Style: encoding.Style, Explode: encoding.Explode})
+			if err != nil {
+				return nil, fmt.Errorf("request body property %q uses style %s, which is unsupported", name, encoding.Style)
+			}
+			fields[name] = style
+		case in == JSON || in == Text:
+			fields[name] = Style{In: in}
+		case in != "":
+			return nil, fmt.Errorf("request body property %q has content type %s, which is unsupported (only %s and %s are)", name, in, JSON, Text)
 		}
 	}
-	return fmt.Errorf("%s parameter %q uses style %s, which is unsupported", p.In, p.Name, style)
+	return fields, nil
 }
 
 func destination(credential core.Credential) string {

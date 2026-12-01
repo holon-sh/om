@@ -142,6 +142,42 @@ components:
 			"POST /first",
 		},
 		{
+			"form body on GET, unless no property can be in it",
+			`paths:
+  /first:
+    get:
+      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {q: {type: string}}, additionalProperties: false}}}}
+  /second:
+    get:
+      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, additionalProperties: false}}}}
+`,
+			"GET /first",
+		},
+		{
+			"form body property in a style om does not send",
+			`paths:
+  /first:
+    post:
+      requestBody: {content: {application/x-www-form-urlencoded: {encoding: {tags: {style: pipeDelimited}}}}}
+  /second:
+    post:
+      requestBody: {content: {application/x-www-form-urlencoded: {encoding: {tags: null}}}}
+`,
+			"POST /first",
+		},
+		{
+			"form body property of a content type om does not send",
+			`paths:
+  /first:
+    post:
+      requestBody: {content: {application/x-www-form-urlencoded: {encoding: {icon: {contentType: image/png}}}}}
+  /second:
+    post:
+      requestBody: {content: {application/json: {}, application/x-www-form-urlencoded: {encoding: {icon: {contentType: image/png}}}}}
+`,
+			"POST /first",
+		},
+		{
 			"OAuth schemes that name no authorization server",
 			`paths:
   /first:

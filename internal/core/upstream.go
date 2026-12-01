@@ -72,7 +72,6 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	var body io.Reader
 	if request.Body != nil {
 		body = bytes.NewReader(request.Body)
-		r.Header.Set("Content-Type", "application/json")
 	}
 	sent, err := http.NewRequestWithContext(ctx, request.Method, target, body)
 	if err != nil {

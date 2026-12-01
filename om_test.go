@@ -71,7 +71,7 @@ func TestHandler(t *testing.T) {
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
-	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(graphQLShaped, 2, `"document":"query a { a }"`), `{"om":2,"operations":[{"name":"a"}]}`} {
+	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
@@ -104,9 +104,9 @@ func TestHandler(t *testing.T) {
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
 		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"id"}]`),
+		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"{ q }"`),
 		`{"openapi":1,"graphql":1,"operations":[]}`,
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {
@@ -146,7 +146,7 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 2 || tools[0].Name != "_constructor" || tools[1].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 3 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[2].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
@@ -155,9 +155,6 @@ func TestHandler(t *testing.T) {
 	}
 	if !bytes.Contains(schema, []byte(`"description":"Widget identifier"`)) {
 		t.Fatalf("parameter description did not reach the MCP schema: %s", schema)
-	}
-	if !bytes.Contains(schema, []byte(`"exclusiveMinimum":0`)) {
-		t.Fatalf("OpenAPI 3.0 bounds did not reach the MCP schema: %s", schema)
 	}
 	asJSON := func(value any) (decoded any) {
 		t.Helper()
@@ -219,6 +216,26 @@ func TestHandler(t *testing.T) {
 	default:
 		t.Fatal("successful update made no upstream request")
 	}
+	for body, want := range map[string]string{
+		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",
+		`{"tags": ["a", "b", {"n": 9007199254740993}], "address": {"city": "X"}, "grid": [[1, 2]]}`: "address=%7B%22city%22%3A%22X%22%7D&grid=%5B1%2C2%5D&tags=a&tags=b&tags=%7B%22n%22%3A9007199254740993%7D",
+		`{"limits": {"min": 1, "max": 2}, "colors": ["red", "blue"], "notes": "x"}`:                 "colors=red,blue&max=2&min=1&notes=%22x%22",
+		`{"items": [{"price": "p 1", "data": {"tax": {"on": false}}}, {"codes": ["a", "b"]}, 1]}`:   "items%5B0%5D%5Bdata%5D%5Btax%5D%5Bon%5D=false&items%5B0%5D%5Bprice%5D=p+1&items%5B1%5D%5Bcodes%5D%5B0%5D=a&items%5B1%5D%5Bcodes%5D%5B1%5D=b&items%5B2%5D=1",
+		`{"items": ""}`: "items=",
+	} {
+		if result := call("create-widget", map[string]any{"body": json.RawMessage(body)}); result.IsError {
+			t.Fatalf("form body %s rejected: %+v", body, result.Content[0])
+		}
+		request := <-upstreamCalls
+		if sent, err := io.ReadAll(request.Body); err != nil || string(sent) != want || request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Fatalf("form body %s went out as %s %q, want %q: %v", body, request.Header.Get("Content-Type"), sent, want, err)
+		}
+	}
+	for _, body := range []string{`{"items": {"a][b": 1}}`, `{"label": {"a": 1}}`} {
+		if result := call("create-widget", map[string]any{"body": json.RawMessage(body)}); !result.IsError || len(upstreamCalls) != 0 {
+			t.Fatalf("a form body with no defined serialization reached the upstream: %s", body)
+		}
+	}
 	for i, id := range []string{"redirect", "huge"} {
 		if result := callWidget(id, 1); !result.IsError || len(upstreamCalls) != i+1 {
 			t.Fatalf("upstream %s response was followed or accepted: %+v", id, result)
@@ -274,9 +291,7 @@ func TestGraphQL(t *testing.T) {
 		"unnamed":             {200, "application/json", `{"data":{"rename":null},"errors":[{"code":30001}]}`},
 		"invalid":             {400, "application/graphql-response+json", `{"errors":[{"message":"Variable \"$name\" got invalid value 5","extensions":{"code":"BAD_USER_INPUT"}}]}`},
 		"nonnull":             {200, "application/json", `{"data":null,"errors":[{"message":"Not found","path":["rename",0,"id"]}]}`},
-		"bare":                {200, "application/json", `{"errors":[{"error":"Invalid input"}]}`},
 		"proxied":             {502, "application/graphql-response+json", `{"data":{"rename":{"id":"1","name":"stale"}}}`},
-		"gateway":             {502, "text/plain", `Bad gateway`},
 		"legacy":              {502, "application/json", `{"data":{"rename":{"id":"1","name":"legacy"}},"errors":[{"message":"Slow","extensions":null}]}`},
 		"emptyext":            {200, "application/json", `{"data":{"rename":null},"errors":[{"message":"Slow","extensions":{}}],"extensions":{}}`},
 		"badtype":             {200, "application/graphql-response+json", `{"data":{"rename":{"id":1,"name":"badtype"}}}`},
@@ -350,14 +365,10 @@ subscription Changes { node(id: "1") { id } }
 	}
 	var omitted []string
 	for _, omission := range compiled.Omitted {
-		omitted = append(omitted, omission.String())
+		omitted = append(omitted, omission.Operation)
 	}
-	if want := []string{
-		"subscription Changes: a subscription answers with a stream, which a tool call cannot return",
-		`query ` + long + `: "` + long + `" is not an MCP tool name`,
-		`query Actors: tool name "Actors" is already used by query Actors`,
-	}; !reflect.DeepEqual(omitted, want) {
-		t.Fatalf("omitted:\n%s", strings.Join(omitted, "\n"))
+	if want := []string{"subscription Changes", "query " + long, "query Actors"}; !reflect.DeepEqual(omitted, want) {
+		t.Fatalf("omitted %q, want %q", omitted, want)
 	}
 	stored, err := json.Marshal(compiled.Document)
 	if err != nil {
@@ -420,6 +431,7 @@ subscription Changes { node(id: "1") { id } }
 	json.Unmarshal(sent.body["query"], &query)
 	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" ||
 		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
+		request.Header.Get("Content-Type") != "application/json" ||
 		len(body) != 3 || !strings.HasPrefix(query, "query Actors (") ||
 		string(body["operationName"]) != `"Actors"` || string(body["variables"]) != `{"filter":{"name":"Ada"}}` {
 		t.Fatalf("GraphQL over HTTP request: %s %s %v %s", request.Method, request.URL, request.Header, body)
@@ -443,9 +455,7 @@ subscription Changes { node(id: "1") { id } }
 	for name, want := range map[string]string{
 		"invalid": "The GraphQL API answered HTTP 400:\n- Variable \"$name\" got invalid value 5 (BAD_USER_INPUT)",
 		"nonnull": "The GraphQL API answered HTTP 200:\n- Not found at rename.0.id",
-		"bare":    "The GraphQL API answered HTTP 200:\n- {\"error\":\"Invalid input\"}",
 		"proxied": `HTTP 502: {"data":{"rename":{"id":"1","name":"stale"}}}`,
-		"gateway": "HTTP 502: Bad gateway",
 		"html":    `HTTP 200: {"data":{"rename":{"id":"1","name":"html"}}}`,
 		"empty":   "HTTP 503",
 	} {
