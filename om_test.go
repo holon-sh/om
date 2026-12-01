@@ -358,13 +358,12 @@ subscription Changes { node(id: "1") { id } }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prefix := `{"graphql":1,"title":"` + strings.TrimPrefix(upstream.URL, "https://") + `","version":"",`; !bytes.HasPrefix(stored, []byte(prefix)) ||
-		!reflect.DeepEqual(compiled.Document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
-		t.Fatalf("model: %.200s; inputs %+v", stored, compiled.Document.Inputs)
-	}
 	var document om.Document
 	if err := json.Unmarshal(stored, &document); err != nil {
 		t.Fatal(err)
+	}
+	if document.Title != strings.TrimPrefix(upstream.URL, "https://") || document.Version != "" || !reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
+		t.Fatalf("stored model: %q %q %+v", document.Title, document.Version, document.Inputs)
 	}
 
 	session, _ := connect(t, document, lookup, upstream.Client().Transport)
