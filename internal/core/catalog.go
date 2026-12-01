@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -183,7 +182,7 @@ func (c Catalog) validators(result bool) (map[string]*jsonschema.Schema, error) 
 			}
 			root = listing.OutputSchema
 		}
-		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(root))
+		value, err := schema.Unmarshal(root)
 		if err != nil {
 			return nil, fmt.Errorf("tool %q: %w", listing.Name, err)
 		}
@@ -244,7 +243,7 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 		result.Content = []mcp.Content{&mcp.TextContent{Text: outcome.Text}}
 	}
 	if t.output != nil {
-		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(outcome.Structured))
+		value, err := schema.Unmarshal(outcome.Structured)
 		if err == nil {
 			err = t.output.Validate(value)
 		}

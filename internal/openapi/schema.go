@@ -1,7 +1,6 @@
 package openapi
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3conv"
 	"github.com/holon-sh/om/internal/schema"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // schemaBuilder converts OpenAPI schemas, adding the components they reference to definitions.
@@ -33,7 +31,7 @@ func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	value, err := schema.Unmarshal(data)
 	if err != nil {
 		return nil, err
 	}

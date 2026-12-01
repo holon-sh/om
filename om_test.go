@@ -29,11 +29,14 @@ func TestHandler(t *testing.T) {
 		captured := r.Clone(r.Context())
 		captured.Body = io.NopCloser(bytes.NewReader(contents))
 		upstreamCalls <- captured
-		if strings.HasSuffix(r.URL.Path, "/redirect") {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/redirect"):
 			http.Redirect(w, r, "/v1/widgets/elsewhere", http.StatusFound)
-			return
+		case strings.HasSuffix(r.URL.Path, "/huge"):
+			fmt.Fprint(w, "1e9000000")
+		default:
+			fmt.Fprint(w, `"widget"`)
 		}
-		fmt.Fprint(w, "widget")
 	}))
 	defer upstream.Close()
 	fixture, err := os.ReadFile("testdata/widgets.yaml")
@@ -173,7 +176,7 @@ func TestHandler(t *testing.T) {
 		t.Helper()
 		return call("_constructor", map[string]any{"id": id, "filter": map[string]any{"min": min, "category": nil}})
 	}
-	if result := callWidget("a/b", json.Number("2e6")); result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != "widget" {
+	if result := callWidget("a/b", json.Number("2e6")); result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != `"widget"` {
 		t.Fatalf("tools/call: %+v", result)
 	}
 	select {
@@ -201,8 +204,10 @@ func TestHandler(t *testing.T) {
 	default:
 		t.Fatal("successful update made no upstream request")
 	}
-	if result := callWidget("redirect", 1); !result.IsError || len(upstreamCalls) != 1 {
-		t.Fatalf("upstream redirect was followed or accepted: %+v", result)
+	for i, id := range []string{"redirect", "huge"} {
+		if result := callWidget(id, 1); !result.IsError || len(upstreamCalls) != i+1 {
+			t.Fatalf("upstream %s response was followed or accepted: %+v", id, result)
+		}
 	}
 
 	wire, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+
