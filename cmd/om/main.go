@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -155,7 +156,8 @@ func load(ctx context.Context, source string) (om.OpenAPI, error) {
 	if err != nil {
 		return om.OpenAPI{}, err
 	}
-	chosen, err := choose(target, discover.Offers(ctx, http.DefaultTransport, target))
+	offers := discover.Offers(ctx, http.DefaultTransport, target)
+	chosen, err := choose(target, offers)
 	if err != nil {
 		return om.OpenAPI{}, err
 	}
@@ -163,7 +165,22 @@ func load(ctx context.Context, source string) (om.OpenAPI, error) {
 		fmt.Fprintln(os.Stderr, "Found", chosen)
 	}
 	data, at, err := discover.Get(ctx, http.DefaultTransport, chosen)
-	return om.OpenAPI{Data: data, Location: at.URL()}, err
+	document := om.OpenAPI{Data: data, Location: at.URL()}
+	if err == nil && len(offers) == 0 && !statesVersion(data) {
+		// Only a target that does not compile is refused: one om did not recognise may still be a document.
+		if _, invalid := om.Compile(ctx, document); invalid != nil {
+			err = fmt.Errorf("no OpenAPI document was found at %s or advertised by it; pass the URL of the API's OpenAPI document", target)
+		}
+	}
+	return document, err
+}
+
+var versionField = regexp.MustCompile(`\b(?:openapi|swagger)["']?\s*:\s*["']?\d`)
+
+// statesVersion reports whether data reads as an OpenAPI or Swagger document, valid or not, whose compile error then
+// says what is wrong with it: it states its version, and is not a web page with a document embedded.
+func statesVersion(data []byte) bool {
+	return versionField.Match(data) && !strings.HasPrefix(http.DetectContentType(data), "text/html")
 }
 
 // choose is the description to serve for target among the offers it publishes: the first whose API is target, else

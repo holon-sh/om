@@ -199,6 +199,7 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 	if len(requirements) == 0 {
 		return nil, nil, nil
 	}
+	reason := errors.New("no security requirement uses only API key, HTTP bearer, HTTP basic, OAuth 2.0 or OpenID Connect schemes")
 	for _, requirement := range requirements {
 		auth := make(core.Security, 0, len(requirement))
 		var inputs []core.Need
@@ -211,6 +212,9 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 				break
 			}
 			value, needed := compileScheme(name, ref.Value, requirement[name])
+			if field := metadataField[ref.Value.Type]; value == nil && field != "" {
+				reason = fmt.Errorf("security scheme %q has no %s that names its authorization server: an https URL at /.well-known/oauth-authorization-server or /.well-known/openid-configuration", name, field)
+			}
 			if value == nil || slices.ContainsFunc(auth, func(c core.Credential) bool { return destination(c) == destination(value) }) {
 				break
 			}
@@ -221,8 +225,12 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 			return auth, inputs, nil
 		}
 	}
-	return nil, nil, errors.New("no security requirement uses only API key, HTTP bearer, HTTP basic, OAuth 2.0 or OpenID Connect schemes")
+	return nil, nil, reason
 }
+
+// metadataField is the field by which a security scheme of each type names its authorization server, as compileScheme
+// reads it.
+var metadataField = map[string]string{"oauth2": "oauth2MetadataUrl", "openIdConnect": "openIdConnectUrl"}
 
 // compileScheme returns the credential an operation sends for a scheme and the inputs that supply it. An [OAuth 2.0]
 // scheme names its authorization server by oauth2MetadataUrl and an [OpenID Connect] scheme by openIdConnectUrl, and

@@ -88,7 +88,7 @@ func TestOmissions(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		doc     string
-		omitted string
+		omitted string // what the one omission's text starts with
 	}{
 		{
 			"tool name already used",
@@ -155,7 +155,7 @@ components:
       type: oauth2
       flows: {authorizationCode: {authorizationUrl: 'https://as.example.test/authorize', tokenUrl: 'https://as.example.test/token', scopes: {}}}
 `,
-			"GET /first",
+			`GET /first: security scheme "sign-in" has no oauth2MetadataUrl that names its authorization server`,
 		},
 		{
 			"OpenID Connect scheme whose metadata URL is relative",
@@ -169,7 +169,7 @@ components:
   securitySchemes:
     sign-in: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
 `,
-			"GET /first",
+			`GET /first: security scheme "sign-in" has no openIdConnectUrl that names its authorization server`,
 		},
 		{
 			"OAuth 2.0 scheme named like another scheme's credential",
@@ -214,7 +214,7 @@ components:
     accept-key: {type: apiKey, name: aCcEpT, in: header}
     content-type-key: {type: apiKey, name: content-TYPE, in: header}
 `,
-			"GET /first",
+			"GET /first: no security requirement uses only",
 		},
 		{
 			"path that does not begin with a slash",
@@ -253,9 +253,9 @@ servers:
 			}
 			var omitted []string
 			for _, omission := range compiled.Omitted {
-				omitted = append(omitted, omission.Operation)
+				omitted = append(omitted, omission.String())
 			}
-			if !slices.Equal(omitted, []string{test.omitted}) {
+			if len(omitted) != 1 || !strings.HasPrefix(omitted[0], test.omitted) {
 				t.Fatalf("omitted %q, want [%q]", omitted, test.omitted)
 			}
 		})
