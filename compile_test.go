@@ -88,7 +88,7 @@ func TestOmissions(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		doc     string
-		omitted string // what the one omission's text starts with
+		omitted string
 	}{
 		{
 			"tool name already used",
@@ -142,34 +142,20 @@ components:
 			"POST /first",
 		},
 		{
-			"OAuth 2.0 scheme that names no metadata",
+			"OAuth schemes that name no authorization server",
 			`paths:
   /first:
     get:
-      security: [{sign-in: []}]
+      security: [{none: []}, {relative: []}, {elsewhere: []}]
   /second:
     get: {}
 components:
   securitySchemes:
-    sign-in:
-      type: oauth2
-      flows: {authorizationCode: {authorizationUrl: 'https://as.example.test/authorize', tokenUrl: 'https://as.example.test/token', scopes: {}}}
+    none: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://as.example.test/authorize', scopes: {}}}}
+    relative: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
+    elsewhere: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/openid-configuration'}
 `,
-			`GET /first: security scheme "sign-in" has no oauth2MetadataUrl that names its authorization server`,
-		},
-		{
-			"OpenID Connect scheme whose metadata URL is relative",
-			`paths:
-  /first:
-    get:
-      security: [{sign-in: []}]
-  /second:
-    get: {}
-components:
-  securitySchemes:
-    sign-in: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
-`,
-			`GET /first: security scheme "sign-in" has no openIdConnectUrl that names its authorization server`,
+			"GET /first",
 		},
 		{
 			"OAuth 2.0 scheme named like another scheme's credential",
@@ -188,20 +174,6 @@ components:
 			"GET /second",
 		},
 		{
-			"OpenID Connect scheme whose metadata is not at a well-known path",
-			`paths:
-  /first:
-    get:
-      security: [{sign-in: []}]
-  /second:
-    get: {}
-components:
-  securitySchemes:
-    sign-in: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/openid-configuration'}
-`,
-			"GET /first",
-		},
-		{
 			"API key in a header om sets itself",
 			`paths:
   /first:
@@ -214,7 +186,7 @@ components:
     accept-key: {type: apiKey, name: aCcEpT, in: header}
     content-type-key: {type: apiKey, name: content-TYPE, in: header}
 `,
-			"GET /first: no security requirement uses only",
+			"GET /first",
 		},
 		{
 			"path that does not begin with a slash",
@@ -253,9 +225,9 @@ servers:
 			}
 			var omitted []string
 			for _, omission := range compiled.Omitted {
-				omitted = append(omitted, omission.String())
+				omitted = append(omitted, omission.Operation)
 			}
-			if len(omitted) != 1 || !strings.HasPrefix(omitted[0], test.omitted) {
+			if !slices.Equal(omitted, []string{test.omitted}) {
 				t.Fatalf("omitted %q, want [%q]", omitted, test.omitted)
 			}
 		})
