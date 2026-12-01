@@ -56,6 +56,10 @@ paths:
               schema: {minimum: 0}
     post:
       operationId: update-widget
+      parameters:
+        - name: user-agent
+          in: header
+          schema: {type: string}
       requestBody:
         required: true
         content:

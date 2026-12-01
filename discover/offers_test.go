@@ -37,7 +37,7 @@ type reply struct {
 }
 
 // site answers requests from routes, keyed by URL, and 404 to any other. It fails the test on a request that breaks
-// a rule every request keeps: the Accept header, at most 8 requests, and none twice.
+// a rule every request keeps: the Accept header, om's User-Agent, at most 8 requests, and none twice.
 type site struct {
 	t        *testing.T
 	accept   string
@@ -57,6 +57,9 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	if got := r.Header.Values("Accept"); !slices.Equal(got, []string{s.accept}) {
 		s.t.Errorf("%s sent Accept %q, want %q", u, got, s.accept)
+	}
+	if got := r.UserAgent(); !strings.HasPrefix(got, "om") {
+		s.t.Errorf("%s sent User-Agent %q", u, got)
 	}
 	route, found := s.routes[u]
 	switch {

@@ -78,6 +78,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 		return Response{}, err
 	}
 	sent.Header = r.Header
+	SetUserAgent(sent.Header)
 	if len(r.Cookies) != 0 {
 		sent.Header.Set("Cookie", Join(r.Cookies, "; "))
 	}
