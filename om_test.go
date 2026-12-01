@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -85,16 +86,25 @@ func TestHandler(t *testing.T) {
 			t.Fatalf("encoded a model this version does not know: %s", unserved)
 		}
 	}
-	for _, served := range []string{
-		fmt.Sprintf(shaped, 1, `"path":"/"`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
+	named := filepath.Join(t.TempDir(), "schema.json")
+	if err := os.WriteFile(named, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for model, served := range map[string]bool{
+		fmt.Sprintf(shaped, 1, `"path":"/"`): true,
+		fmt.Sprintf(graphQLShaped, 1, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`): true,
+		fmt.Sprintf(shaped, 1, `"path":"/","outputSchema":{"$schema":"file://`+named+`"}`):              false,
+		fmt.Sprintf(shaped, 1, `"path":"/","outputSchema":{"$dynamicRef":"file://`+named+`"}`):          false,
 	} {
 		var stored om.Document
-		if err := json.Unmarshal([]byte(served), &stored); err != nil {
+		if err := json.Unmarshal([]byte(model), &stored); err != nil {
 			t.Fatalf("an operation this version serves failed to decode: %v", err)
 		}
 		if tool, err := stored.Tool("a"); err != nil || tool == nil || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 			t.Fatalf("stored tool failed to load as a read-only query: %+v, %v", tool, err)
+		}
+		if _, err := stored.Handler(lookup, upstream.Client().Transport); (err == nil) != served {
+			t.Fatalf("Handler: %v, want served %t: %s", err, served, model)
 		}
 	}
 	for _, unsendable := range []string{
