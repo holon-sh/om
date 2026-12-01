@@ -18,73 +18,101 @@
 go install github.com/holon-sh/om/cmd/om@latest
 ```
 
-## Usage
+## Example
+
+Serve the [Frankfurter](https://frankfurter.dev) exchange rates API.
 
 ```sh
-om serve https://example.com/openapi.yaml
+om serve https://api.frankfurter.dev/v2/openapi.json
 ```
 
-`om serve https://api.example.com` works too when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, it tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
+```
+MCP server listening at http://127.0.0.1:3000/mcp
+```
 
-The server listens at `http://127.0.0.1:3000/mcp`; set `HOST` and `PORT` to change that. `om serve` lists any operations it skipped and the environment variables that hold your API credentials. Server variables default to the document's values; override one with `OM_` and its name in upper case.
+Then add the server to an MCP client, such as Claude Code, and ask it for an exchange rate:
 
-The server has no authentication of its own. Put it behind one before exposing it beyond localhost.
+```sh
+claude mcp add --transport http rates http://127.0.0.1:3000/mcp
+```
+
+## Usage
+
+```
+om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
+om serve [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
+```
+
+### OpenAPI
+
+```sh
+om serve openapi.yaml
+om serve https://example.com/openapi.yaml
+om serve https://api.example.com
+```
+
+The last one works when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, `om` tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
+
+A tool is named after its operation's `operationId`, or its method and path without one. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL.
 
 ### GraphQL
 
-```sh
-om serve -bearer https://api.github.com/graphql operations/*.graphql
-```
-
-An endpoint followed by operations files is a GraphQL source. Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another:
-
 ```graphql
+# country.graphql
 """
-The signed-in user's login and their most recently pushed repositories.
+A country by its ISO code.
 """
-query Viewer("How many repositories, at most 100." $count: Int = 10) {
-  viewer {
-    login
-    repositories(first: $count, orderBy: {field: PUSHED_AT, direction: DESC}) {
-      nodes { name url isPrivate }
-    }
-  }
+query Country("ISO 3166 code, such as BR." $code: ID!) {
+  country(code: $code) { name capital currency }
 }
 ```
 
-The tool's input is the operation's variables, and its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only. `om serve` lists any operation it skipped, such as a subscription or one that does not validate against the schema.
+```sh
+om serve https://countries.trevorblades.com/graphql country.graphql
+```
 
-om reads the schema by introspection at startup, sending the same credential its tools will send, unless `-schema` names a file of SDL or an introspection result. `-bearer` sends `OM_TOKEN` as a bearer token. `-header X-Api-Key` sends `OM_X_API_KEY` in that header. Without either, om sends no credential.
+Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another. The tool's input is the operation's variables. Its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only.
 
-## Embed
+`om` reads the schema by introspection at startup.
 
-Compile a document once, store the model, and serve it wherever you need it:
+```sh
+OM_TOKEN=... om serve -bearer https://api.github.com/graphql operations/*.graphql
+OM_X_API_KEY=... om serve -header X-Api-Key -schema schema.graphql https://api.example.com/graphql operations/*.graphql
+```
+
+## Library
+
+```sh
+go get github.com/holon-sh/om
+```
+
+Compile an OpenAPI document and serve it. Error checks are left out.
 
 ```go
-target, err := discover.ParseTarget("https://api.example.com")
-offers := discover.Offers(ctx, http.DefaultTransport, target) // every OpenAPI description it publishes
-data, at, err := discover.Get(ctx, http.DefaultTransport, offers[0].URL)
-compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
-model, err := json.Marshal(compiled.Document)
+data, err := os.ReadFile("openapi.json")
+compiled, err := om.Compile(ctx, om.OpenAPI{Data: data})
 
-var served om.Document
-err = json.Unmarshal(model, &served)
-handler, err := served.Handler(func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }, http.DefaultTransport)
+lookup := func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }
+handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
 http.Handle("/mcp", handler)
 ```
+
+`compiled.Document` encodes to JSON, so you can compile once, store it, and serve it later.
 
 A GraphQL API compiles the same way, from its schema and operations:
 
 ```go
-lookup := func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) } // OM_TOKEN
-schema, err := om.Introspect(ctx, "https://api.github.com/graphql", om.BearerToken{}, lookup, http.DefaultTransport) // or SDL
+query, err := os.ReadFile("country.graphql")
+endpoint := "https://countries.trevorblades.com/graphql"
+schema, err := om.Introspect(ctx, endpoint, nil, lookup, http.DefaultTransport)
 compiled, err := om.Compile(ctx, om.GraphQL{
-	Endpoint:   "https://api.github.com/graphql",
+	Endpoint:   endpoint,
 	Schema:     schema,
-	Operations: map[string][]byte{"viewer.graphql": viewer},
-	Credential: om.BearerToken{},
+	Operations: map[string][]byte{"country.graphql": query},
 })
 ```
+
+See [pkg.go.dev](https://pkg.go.dev/github.com/holon-sh/om) for the reference.
 
 ## License
 
