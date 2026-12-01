@@ -27,7 +27,7 @@ type Catalog struct {
 	Operations  []Operation
 }
 
-// pageBytes bounds the name, title, description and schema bytes of a tools/list page.
+// pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
 const pageBytes = 256 << 10
 
 // Page is the page of tools a tools/list cursor names. The cursor is the decimal index of the page's first operation,

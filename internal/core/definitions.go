@@ -13,6 +13,10 @@ import (
 
 // standalone is the operation's tool with each schema carrying the definitions it reaches as local $defs, pruned for
 // its direction: readOnly properties are not required of arguments, writeOnly properties are not required of results.
+// It has no output schema when that is larger than a page of tools/list. An operation's own schema still checks its
+// results, which MCP lets a tool structure [without listing one].
+//
+// [without listing one]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content
 func (c Catalog) standalone(o Operation) (Tool, error) {
 	t := o.Listing()
 	var err error
@@ -27,13 +31,20 @@ func (c Catalog) standalone(o Operation) (Tool, error) {
 	return t, nil
 }
 
+// expand is root with the definitions it reaches, or nil for a result whose schema is larger than a page.
 func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
 	value, err := schema.Unmarshal(root)
 	if err != nil {
 		return nil, err
 	}
-	reached, err := schema.Reach(c.definition, value)
-	if err != nil {
+	left := pageBytes - len(root)
+	reached, err := schema.Reach(func(name string) (any, error) {
+		if left -= len(c.Definitions[name]); result && left < 0 {
+			return nil, nil
+		}
+		return c.definition(name)
+	}, value)
+	if err != nil || result && left < 0 {
 		return nil, err
 	}
 	if fields, ok := value.(map[string]any); ok && len(reached) != 0 {

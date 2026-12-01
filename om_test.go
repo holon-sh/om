@@ -488,6 +488,64 @@ func connect(t *testing.T, document om.Document, lookup func(context.Context, st
 	return session, server.URL
 }
 
+// TestLargeOutputSchema serves a tool whose output schema is larger than a page of tools/list only with the definition
+// it references, as its input schema is: it is listed without the output schema, and its results are still structured
+// and checked against it.
+func TestLargeOutputSchema(t *testing.T) {
+	const api = `openapi: 3.1.1
+info: {title: Archive, version: '1'}
+servers: [{url: 'https://archive.example.test'}]
+paths:
+  /large:
+    post:
+      operationId: large
+      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Large'}}}}
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Large'}}}}}
+  /small:
+    get:
+      operationId: small
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Small'}}}}}
+components:
+  schemas:
+    Large: {type: object, properties: {id: {type: string}}, description: %s}
+    Small: {type: object, properties: {id: {type: string}}, description: %s}
+`
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, api, strings.Repeat("w", 256<<10), strings.Repeat("w", 255<<10))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := `{"id": "a"}`
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, answer)
+	}))
+	defer upstream.Close()
+	document := compiled.Document
+	document.Server = upstream.URL
+	session, _ := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
+	listed := map[string]bool{}
+	for tool, err := range session.Tools(t.Context(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed[tool.Name] = tool.OutputSchema != nil
+	}
+	if want := map[string]bool{"large": false, "small": true}; !reflect.DeepEqual(listed, want) {
+		t.Fatalf("listed with an output schema: %v, want %v", listed, want)
+	}
+	if tool, err := document.Tool("large"); err != nil || len(tool.InputSchema.(json.RawMessage)) < 256<<10 {
+		t.Fatalf("a tool lost its large input schema: %v", err)
+	}
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "large"})
+	if err != nil || result.IsError || !reflect.DeepEqual(result.StructuredContent, map[string]any{"id": "a"}) {
+		t.Fatalf("a result whose schema is not listed lost its structure: %+v, %v", result, err)
+	}
+	answer = `{"id": 1}`
+	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "large"}); err != nil || !result.IsError {
+		t.Fatalf("a result was not checked against a schema that is not listed: %+v, %v", result, err)
+	}
+}
+
 // timedOut is a transport whose every exchange runs out of time, as a host's response-header timeout ends one.
 type timedOut struct{}
 
