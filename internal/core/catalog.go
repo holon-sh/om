@@ -227,7 +227,7 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 	if err != nil {
 		return failure(Refusal(fmt.Sprintf("Input validation error: Invalid arguments for tool %s: %v", t.Listing().Name, err)))
 	}
-	request, err := t.Request(Arguments{Raw: raw})
+	request, err := t.Request(raw)
 	if err != nil {
 		return failure(err)
 	}

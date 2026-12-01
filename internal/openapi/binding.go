@@ -112,21 +112,24 @@ var dotSegment = regexp.MustCompile(`(?i)^(?:\.|%2e){1,2}$`)
 
 // Request serializes each parameter in its location's style, substitutes the path, and sends the body argument's raw
 // bytes as the JSON body, or its properties as the form body, so numbers keep their precision.
-func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
-	decoded, err := jsonschema.UnmarshalJSON(bytes.NewReader(arguments.Raw))
-	if err != nil {
+func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(arguments, &fields); err != nil {
 		return core.Request{}, err
 	}
-	values, _ := decoded.(map[string]any)
 	paths := map[string]string{}
 	r := core.Request{Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
 		r.Header.Set("Accept", "application/json")
 	}
 	for _, parameter := range o.Parameters {
-		value, given := values[parameter.Name]
+		field, given := fields[parameter.Name]
 		if !given {
 			continue
+		}
+		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(field))
+		if err != nil {
+			return core.Request{}, err
 		}
 		var part argument
 		switch parameter.In {
@@ -143,7 +146,7 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 			r.Body, err = parameter.form(value)
 		case Cookie:
 			r.Cookies, err = parameter.pairs(r.Cookies, parameter.Name, value, core.Encode)
-		default:
+		case Query, DeepObject:
 			r.Query, err = parameter.pairs(r.Query, parameter.Name, value, core.Encode)
 		}
 		if err != nil {
@@ -165,13 +168,9 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 	if slices.ContainsFunc(strings.Split(r.Path, "/"), dotSegment.MatchString) {
 		return core.Request{}, core.Refusal("The request path contains a dot segment.")
 	}
-	if _, ok := values["body"]; ok && o.Body {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal(arguments.Raw, &fields); err != nil {
-			return core.Request{}, err
-		}
+	if body, given := fields["body"]; given && o.Body {
 		r.Header.Set("Content-Type", string(JSON))
-		r.Body = fields["body"]
+		r.Body = body
 	}
 	return r, nil
 }
@@ -238,11 +237,10 @@ func (s Style) content(value any) (string, error) {
 }
 
 // deepObject adds to pairs each scalar in value, named after its path. OpenAPI leaves arrays and objects inside an
-// object [not defined]: om adds a level of brackets for each, with an array's indices as its keys, as [Stripe] reads
-// them. A key that contains a bracket would [read as another path], so it is refused.
+// object [not defined], and om chooses a level of brackets for each, with an array's indices as its keys:
+// items[0][price]. A key that contains a bracket would [read as another path], so it is refused.
 //
 // [not defined]: https://spec.openapis.org/oas/v3.2.0.html#style-values
-// [Stripe]: https://docs.stripe.com/api/subscriptions/create
 // [read as another path]: https://spec.openapis.org/oas/v3.2.0.html#percent-encoding-and-illegal-or-reserved-delimiters
 func deepObject(pairs []core.Pair, name string, value any, escape func(string) string) ([]core.Pair, error) {
 	var err error

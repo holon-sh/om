@@ -55,8 +55,6 @@ The last one works when the API publishes an [API catalog](https://www.rfc-edito
 
 A tool is named after its operation's `operationId`, or its method and path without one. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL.
 
-A request body is sent as JSON, or as a form when the operation takes no JSON. OpenAPI leaves arrays and objects nested in a [`deepObject`](https://spec.openapis.org/oas/v3.2.0.html#style-values) undefined; `om` sends them with a level of brackets for each, as `items[0][price]=...`.
-
 ### GraphQL
 
 ```graphql

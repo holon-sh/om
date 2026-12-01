@@ -99,12 +99,12 @@ const accept = graphQLResponse + ", application/json;q=0.9"
 // Request is a POST of the operation's document with the arguments as its variables. It never sends onError: the
 // output schema is right only under the specification's default error propagation.
 // https://graphql.github.io/graphql-over-http/draft/#sec-POST
-func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
+func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	body, err := json.Marshal(struct {
 		Query         string          `json:"query"`
 		OperationName string          `json:"operationName"`
 		Variables     json.RawMessage `json:"variables"`
-	}{o.Document, o.Name, arguments.Raw})
+	}{o.Document, o.Name, arguments})
 	if err != nil {
 		return core.Request{}, err
 	}

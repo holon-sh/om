@@ -41,18 +41,12 @@ type Operation interface {
 	// Annotations are the hints the protocol gives about the operation's effect, such as HTTP's safe and idempotent
 	// methods.
 	Annotations() *mcp.ToolAnnotations
-	// Request is what to send for arguments that already satisfy the tool's input schema. A [Refusal] is shown to the
-	// agent.
-	Request(Arguments) (Request, error)
+	// Request is what to send for arguments that already satisfy the tool's input schema, the object as the client
+	// sent it, so numbers keep their precision. A [Refusal] is shown to the agent.
+	Request(arguments json.RawMessage) (Request, error)
 	// Result is what the agent receives for the API's answer. A [Refusal] is shown to the agent. When the tool has an
 	// output schema, core checks Outcome.Structured against it before any agent sees it.
 	Result(Response) (Outcome, error)
-}
-
-// Arguments are a tool call's arguments after they satisfied the tool's input schema.
-type Arguments struct {
-	// Raw is the arguments object as the client sent it, so numbers keep their precision.
-	Raw json.RawMessage
 }
 
 // Request is what an operation sends, before core fills in the server and the credentials.
