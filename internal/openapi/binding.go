@@ -48,16 +48,9 @@ const (
 	Cookie     Location = "cookie"
 )
 
-func (l *Location) UnmarshalText(text []byte) error {
-	*l = Location(text)
-	if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie}, *l) {
-		return fmt.Errorf("unknown parameter location %q", text)
-	}
-	return nil
-}
-
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
-// with an unknown parameter location or credential, or a path that does not begin with "/", fails the whole model.
+// with a missing or unknown parameter location, an unknown credential, or a path that does not begin with "/", fails the
+// whole model.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
 	var operations []Operation
 	if err := json.Unmarshal(data, &operations); err != nil {
@@ -67,6 +60,11 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	for i, o := range operations {
 		if !strings.HasPrefix(o.Path, "/") {
 			return nil, fmt.Errorf("operation %s: path %q does not begin with \"/\"", o.Name, o.Path)
+		}
+		for _, p := range o.Parameters {
+			if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie}, p.In) {
+				return nil, fmt.Errorf("operation %s: parameter %q has unknown location %q", o.Name, p.Name, p.In)
+			}
 		}
 		decoded[i] = o
 	}
