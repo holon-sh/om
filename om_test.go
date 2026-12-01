@@ -100,6 +100,7 @@ func TestHandler(t *testing.T) {
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
 		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"id"}]`),
+		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":"{ q }"`),
@@ -128,7 +129,7 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 2 || tools[0].Name != "_constructor" || tools[1].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 3 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[2].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
@@ -200,6 +201,27 @@ func TestHandler(t *testing.T) {
 		}
 	default:
 		t.Fatal("successful update made no upstream request")
+	}
+	for body, want := range map[string]string{
+		`{}`: "",
+		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",
+		`{"tags": ["a", "b", {"n": 9007199254740993}], "address": {"city": "X"}, "grid": [[1, 2]]}`: "address=%7B%22city%22%3A%22X%22%7D&grid=%5B1%2C2%5D&tags=a&tags=b&tags=%7B%22n%22%3A9007199254740993%7D",
+		`{"limits": {"min": 1, "max": 2}, "colors": ["red", "blue"], "notes": "x"}`:                 "colors=red,blue&max=2&min=1&notes=%22x%22",
+		`{"items": [{"price": "p 1", "data": {"tax": {"on": false}}}, {"codes": ["a", "b"]}, 1]}`:   "items%5B0%5D%5Bdata%5D%5Btax%5D%5Bon%5D=false&items%5B0%5D%5Bprice%5D=p+1&items%5B1%5D%5Bcodes%5D%5B0%5D=a&items%5B1%5D%5Bcodes%5D%5B1%5D=b&items%5B2%5D=1",
+		`{"items": ""}`: "items=",
+	} {
+		if result := call("create-widget", map[string]any{"body": json.RawMessage(body)}); result.IsError {
+			t.Fatalf("form body %s rejected: %+v", body, result.Content[0])
+		}
+		request := <-upstreamCalls
+		if sent, err := io.ReadAll(request.Body); err != nil || string(sent) != want || request.Header.Get("Content-Type") != "application/x-www-form-urlencoded" {
+			t.Fatalf("form body %s went out as %s %q, want %q: %v", body, request.Header.Get("Content-Type"), sent, want, err)
+		}
+	}
+	for _, body := range []string{`{"items": {"a][b": 1}}`, `{"label": {"a": 1}}`} {
+		if result := call("create-widget", map[string]any{"body": json.RawMessage(body)}); !result.IsError || len(upstreamCalls) != 0 {
+			t.Fatalf("a form body with no defined serialization reached the upstream: %s", body)
+		}
 	}
 	if result := callWidget("redirect", 1); !result.IsError || len(upstreamCalls) != 1 {
 		t.Fatalf("upstream redirect was followed or accepted: %+v", result)
@@ -401,6 +423,7 @@ subscription Changes { node(id: "1") { id } }
 	json.Unmarshal(sent.body["query"], &query)
 	if request, body := sent.request, sent.body; request.Method != http.MethodPost || request.URL.Path != "/graphql" ||
 		request.Header.Get("Accept") != "application/graphql-response+json, application/json;q=0.9" ||
+		request.Header.Get("Content-Type") != "application/json" ||
 		len(body) != 3 || !strings.HasPrefix(query, "query Actors (") ||
 		string(body["operationName"]) != `"Actors"` || string(body["variables"]) != `{"filter":{"name":"Ada"}}` {
 		t.Fatalf("GraphQL over HTTP request: %s %s %v %s", request.Method, request.URL, request.Header, body)

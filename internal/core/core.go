@@ -53,8 +53,6 @@ type Operation interface {
 type Arguments struct {
 	// Raw is the arguments object as the client sent it, so numbers keep their precision.
 	Raw json.RawMessage
-	// Values is Raw decoded, with numbers as float64.
-	Values map[string]any
 }
 
 // Request is what an operation sends, before core fills in the server and the credentials.
@@ -67,7 +65,7 @@ type Request struct {
 	// Query and Cookies are percent-encoded name and value pairs, in the order they are sent.
 	Query   []Pair
 	Cookies []Pair
-	// Body is sent as application/json when it is not nil.
+	// Body is sent when it is not nil, as the Content-Type in Header.
 	Body []byte
 	// Security is every credential the request carries, attached by core from the host's inputs.
 	Security Security

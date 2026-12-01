@@ -1,17 +1,21 @@
 package openapi
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
@@ -30,7 +34,17 @@ type Operation struct {
 }
 
 type Parameter struct {
-	Name    string   `json:"name"`
+	Name string `json:"name"`
+	Style
+	// Fields are the properties of a Form whose Encoding Object gives a style, as a query parameter's, or a content
+	// type. Any other property is sent as the [default content type] of its value.
+	//
+	// [default content type]: https://spec.openapis.org/oas/v3.2.0.html#encoding-content-type
+	Fields map[string]Style `json:"fields,omitempty"`
+}
+
+// Style is how a value is serialized.
+type Style struct {
 	In      Location `json:"in"`
 	Explode bool     `json:"explode,omitempty"`
 }
@@ -38,6 +52,9 @@ type Parameter struct {
 // Location is where an argument is sent, serialized in the style OpenAPI defines for it there:
 // simple in a path or header, form in a query or cookie, and deepObject for a query object.
 // https://spec.openapis.org/oas/v3.2.0.html#style-values
+//
+// Form is an argument whose properties are the pairs of the request body, and JSON and Text are a pair whose value is
+// of that content type. https://spec.openapis.org/oas/v3.2.0.html#encoding-the-x-www-form-urlencoded-media-type
 type Location string
 
 const (
@@ -46,6 +63,9 @@ const (
 	Query      Location = "query"
 	DeepObject Location = "deepObject"
 	Cookie     Location = "cookie"
+	Form       Location = "application/x-www-form-urlencoded"
+	JSON       Location = "application/json"
+	Text       Location = "text/plain"
 )
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
@@ -62,8 +82,13 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 			return nil, fmt.Errorf("operation %s: path %q does not begin with \"/\"", o.Name, o.Path)
 		}
 		for _, p := range o.Parameters {
-			if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie}, p.In) {
+			if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) {
 				return nil, fmt.Errorf("operation %s: parameter %q has unknown location %q", o.Name, p.Name, p.In)
+			}
+			for name, field := range p.Fields {
+				if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, field.In) {
+					return nil, fmt.Errorf("operation %s: field %q has unknown location %q", o.Name, name, field.In)
+				}
 			}
 		}
 		decoded[i] = o
@@ -86,43 +111,43 @@ func (o Operation) Annotations() *mcp.ToolAnnotations {
 var dotSegment = regexp.MustCompile(`(?i)^(?:\.|%2e){1,2}$`)
 
 // Request serializes each parameter in its location's style, substitutes the path, and sends the body argument's raw
-// bytes as the JSON body, so numbers keep their precision.
+// bytes as the JSON body, or its properties as the form body, so numbers keep their precision.
 func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
-	values := arguments.Values
+	decoded, err := jsonschema.UnmarshalJSON(bytes.NewReader(arguments.Raw))
+	if err != nil {
+		return core.Request{}, err
+	}
+	values, _ := decoded.(map[string]any)
 	paths := map[string]string{}
 	r := core.Request{Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
 		r.Header.Set("Accept", "application/json")
 	}
 	for _, parameter := range o.Parameters {
-		escape := core.Encode
-		if parameter.In == Header {
-			escape = func(value string) string { return value }
-		}
-		value, err := argumentOf(values[parameter.Name], escape)
-		if err != nil {
-			return core.Request{}, err
-		}
-		if value.items == nil && value.entries == nil {
+		value, given := values[parameter.Name]
+		if !given {
 			continue
 		}
-		name := core.Encode(parameter.Name)
+		var part argument
 		switch parameter.In {
 		case Path:
-			paths[parameter.Name] = value.simple(parameter.Explode)
+			if part, err = argumentOf(value, scalar, core.Encode); !part.undefined() {
+				paths[parameter.Name] = part.simple(parameter.Explode)
+			}
 		case Header:
-			r.Header.Set(parameter.Name, value.simple(parameter.Explode))
-		case Query:
-			r.Query = append(r.Query, value.form(name, parameter.Explode)...)
+			if part, err = argumentOf(value, scalar, func(value string) string { return value }); !part.undefined() {
+				r.Header.Set(parameter.Name, part.simple(parameter.Explode))
+			}
+		case Form:
+			r.Header.Set("Content-Type", string(Form))
+			r.Body, err = parameter.form(value)
 		case Cookie:
-			r.Cookies = append(r.Cookies, value.form(name, parameter.Explode)...)
-		case DeepObject:
-			if value.entries == nil {
-				return core.Request{}, core.Refusal("A deepObject parameter must be an object.")
-			}
-			for _, entry := range value.entries {
-				r.Query = append(r.Query, core.Pair{Name: name + "%5B" + entry.Name + "%5D", Value: entry.Value})
-			}
+			r.Cookies, err = parameter.pairs(r.Cookies, parameter.Name, value, core.Encode)
+		default:
+			r.Query, err = parameter.pairs(r.Query, parameter.Name, value, core.Encode)
+		}
+		if err != nil {
+			return core.Request{}, err
 		}
 	}
 	var missing error
@@ -145,6 +170,7 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 		if err := json.Unmarshal(arguments.Raw, &fields); err != nil {
 			return core.Request{}, err
 		}
+		r.Header.Set("Content-Type", string(JSON))
 		r.Body = fields["body"]
 	}
 	return r, nil
@@ -163,33 +189,116 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 	return outcome, nil
 }
 
+// form is value as a form body: the pairs of each of its properties, encoded as a [form] is, with a space as "+".
+//
+// [form]: https://url.spec.whatwg.org/#urlencoded-serializing
+func (p Parameter) form(value any) ([]byte, error) {
+	body, ok := value.(map[string]any)
+	if !ok {
+		return nil, core.Refusal("A form body must be an object.")
+	}
+	var pairs []core.Pair
+	var err error
+	for _, name := range slices.Sorted(maps.Keys(body)) {
+		if pairs, err = p.Fields[name].pairs(pairs, name, body[name], url.QueryEscape); err != nil {
+			return nil, err
+		}
+	}
+	return []byte(core.Join(pairs, "&")), nil
+}
+
+// pairs adds to pairs those that carry value in s. A field without a style is its [content]: JSON for an object or an
+// array inside an array, the text of any other value, and [one pair per item] of an array.
+//
+// [content]: https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-for-rfc6570-style-serialization
+// [one pair per item]: https://spec.openapis.org/oas/v3.2.0.html#encoding-by-name
+func (s Style) pairs(pairs []core.Pair, name string, value any, escape func(string) string) ([]core.Pair, error) {
+	name = escape(name)
+	text := scalar
+	switch s.In {
+	case DeepObject:
+		return deepObject(pairs, name, value, escape)
+	case JSON, Text, "":
+		if object, ok := value.(map[string]any); ok {
+			value = []any{object}
+		}
+		text, s.Explode = s.content, true
+	}
+	part, err := argumentOf(value, text, escape)
+	return append(pairs, part.form(name, s.Explode)...), err
+}
+
+func (s Style) content(value any) (string, error) {
+	text, err := scalar(value)
+	if s.In == JSON || s.In == "" && err != nil {
+		data, err := json.Marshal(value)
+		return string(data), err
+	}
+	return text, err
+}
+
+// deepObject adds to pairs each scalar in value, named after its path. OpenAPI leaves arrays and objects inside an
+// object [not defined]: om adds a level of brackets for each, with an array's indices as its keys, as [Stripe] reads
+// them. A key that contains a bracket would [read as another path], so it is refused.
+//
+// [not defined]: https://spec.openapis.org/oas/v3.2.0.html#style-values
+// [Stripe]: https://docs.stripe.com/api/subscriptions/create
+// [read as another path]: https://spec.openapis.org/oas/v3.2.0.html#percent-encoding-and-illegal-or-reserved-delimiters
+func deepObject(pairs []core.Pair, name string, value any, escape func(string) string) ([]core.Pair, error) {
+	var err error
+	switch value := value.(type) {
+	case nil:
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(value)) {
+			if strings.ContainsAny(key, "[]") {
+				return nil, core.Refusal(fmt.Sprintf("The key %q of a deepObject contains a bracket.", key))
+			}
+			if pairs, err = deepObject(pairs, name+"%5B"+escape(key)+"%5D", value[key], escape); err != nil {
+				return nil, err
+			}
+		}
+	case []any:
+		for i, item := range value {
+			if pairs, err = deepObject(pairs, fmt.Sprintf("%s%%5B%d%%5D", name, i), item, escape); err != nil {
+				return nil, err
+			}
+		}
+	default:
+		text, err := scalar(value)
+		return append(pairs, core.Pair{Name: name, Value: escape(text)}), err
+	}
+	return pairs, nil
+}
+
 type argument struct {
 	items   []string
 	entries []core.Pair
 }
 
-func argumentOf(value any, escape func(string) string) (argument, error) {
-	var result argument
-	scalar := func(part any) (string, error) {
-		switch part := part.(type) {
-		case []any, map[string]any:
-			return "", core.Refusal("Parameters must be scalars or flat collections.")
-		case float64:
-			number, err := json.Marshal(part)
-			return escape(string(number)), err
-		}
-		return escape(fmt.Sprint(part)), nil
+// scalar is value as text. An integer keeps every digit.
+func scalar(value any) (string, error) {
+	switch value := value.(type) {
+	case []any, map[string]any:
+		return "", core.Refusal("Parameters must be scalars or flat collections.")
+	case json.Number:
+		number, err := jsontext.AppendFormat(nil, value, jsontext.CanonicalizeRawFloats(true))
+		return string(number), err
 	}
+	return fmt.Sprint(value), nil
+}
+
+func argumentOf(value any, text func(any) (string, error), escape func(string) string) (argument, error) {
+	var result argument
 	if object, ok := value.(map[string]any); ok {
 		for _, key := range slices.Sorted(maps.Keys(object)) {
 			if object[key] == nil {
 				continue
 			}
-			part, err := scalar(object[key])
+			part, err := text(object[key])
 			if err != nil {
 				return argument{}, err
 			}
-			result.entries = append(result.entries, core.Pair{Name: escape(key), Value: part})
+			result.entries = append(result.entries, core.Pair{Name: escape(key), Value: escape(part)})
 		}
 		return result, nil
 	}
@@ -201,14 +310,17 @@ func argumentOf(value any, escape func(string) string) (argument, error) {
 		if item == nil {
 			continue
 		}
-		part, err := scalar(item)
+		part, err := text(item)
 		if err != nil {
 			return argument{}, err
 		}
-		result.items = append(result.items, part)
+		result.items = append(result.items, escape(part))
 	}
 	return result, nil
 }
+
+// undefined reports whether a has no value to send: https://www.rfc-editor.org/rfc/rfc6570.html#section-2.3
+func (a argument) undefined() bool { return a.items == nil && a.entries == nil }
 
 func (a argument) simple(explode bool) string {
 	if explode && a.entries != nil {
@@ -222,7 +334,7 @@ func (a argument) simple(explode bool) string {
 }
 
 func (a argument) form(name string, explode bool) []core.Pair {
-	if !explode {
+	if !explode && !a.undefined() {
 		return []core.Pair{{Name: name, Value: a.simple(false)}}
 	}
 	pairs := a.entries

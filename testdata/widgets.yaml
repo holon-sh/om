@@ -12,6 +12,23 @@ servers:
 security:
   - widget-key: []
 paths:
+  /widgets:
+    post:
+      operationId: create-widget
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema: {type: object}
+            encoding:
+              items: {style: deepObject, contentType: image/png}
+              limits: {allowReserved: true}
+              colors: {explode: false}
+              notes: {contentType: application/json}
+              label: {contentType: text/plain}
+      responses:
+        '200':
+          description: Created
   /widgets/{id}:
     parameters:
       - name: id

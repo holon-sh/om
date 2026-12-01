@@ -108,7 +108,7 @@ func (o Operation) Request(arguments core.Arguments) (core.Request, error) {
 	if err != nil {
 		return core.Request{}, err
 	}
-	return core.Request{Method: http.MethodPost, Header: http.Header{"Accept": {accept}}, Body: body, Security: o.Security}, nil
+	return core.Request{Method: http.MethodPost, Header: http.Header{"Accept": {accept}, "Content-Type": {"application/json"}}, Body: body, Security: o.Security}, nil
 }
 
 // envelope is a GraphQL response as om reads it, and, once read, the structured result the agent receives. Data is
