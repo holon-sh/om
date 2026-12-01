@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/go-openapi/jsonpointer"
 	"github.com/holon-sh/om/internal/schema"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // standalone is the operation's tool with each schema carrying the definitions it reaches as local $defs, pruned for
@@ -30,7 +28,7 @@ func (c Catalog) standalone(o Operation) (Tool, error) {
 }
 
 func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(root))
+	value, err := schema.Unmarshal(root)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +44,7 @@ func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, err
 }
 
 func (c Catalog) definition(name string) (any, error) {
-	definition, err := jsonschema.UnmarshalJSON(bytes.NewReader(c.Definitions[name]))
+	definition, err := schema.Unmarshal(c.Definitions[name])
 	if err != nil {
 		return nil, fmt.Errorf("definition %q: %w", name, err)
 	}

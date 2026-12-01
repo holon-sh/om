@@ -34,6 +34,9 @@ paths:
       responses:
         '200':
           description: Widget
+          content:
+            application/json:
+              schema: {minimum: 0}
     post:
       operationId: update-widget
       requestBody:
