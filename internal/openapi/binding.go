@@ -1,7 +1,6 @@
 package openapi
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -14,8 +13,8 @@ import (
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
@@ -127,7 +126,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 		if !given {
 			continue
 		}
-		value, err := jsonschema.UnmarshalJSON(bytes.NewReader(field))
+		value, err := schema.Unmarshal(field)
 		if err != nil {
 			return core.Request{}, err
 		}
