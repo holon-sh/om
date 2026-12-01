@@ -61,11 +61,10 @@ type Bearer struct {
 	Input string
 }
 
-// Basic sends the Username and Password inputs as [RFC 7617 §2] basic credentials. A Password that is set is sent even
-// when it is empty: [Stripe], for one, takes its key as the username and no password.
+// Basic sends the Username and Password inputs as [RFC 7617 §2] basic credentials. The host must set the password, but
+// may set it to nothing: the scheme gives it no minimum length.
 //
 // [RFC 7617 §2]: https://www.rfc-editor.org/rfc/rfc7617.html#section-2
-// [Stripe]: https://docs.stripe.com/api/authentication
 type Basic struct {
 	Username string
 	Password string
