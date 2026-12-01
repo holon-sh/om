@@ -32,6 +32,13 @@ func Subschemas(fields map[string]any, skip ...string) []any {
 	return found
 }
 
+// Definition is the name of the definition that reference, "#/$defs/<name>", points at or into.
+func Definition(reference string) string {
+	pointer, _ := url.PathUnescape(reference)
+	name, _, _ := strings.Cut(strings.TrimPrefix(pointer, "#/$defs/"), "/")
+	return name
+}
+
 func Reach(definition func(name string) (any, error), schemas ...any) (map[string]any, error) {
 	reached := map[string]any{}
 	var visit func(any) error
@@ -41,8 +48,7 @@ func Reach(definition func(name string) (any, error), schemas ...any) (map[strin
 			return nil
 		}
 		if reference, ok := fields["$ref"].(string); ok {
-			pointer, _ := url.PathUnescape(reference)
-			name, _, _ := strings.Cut(strings.TrimPrefix(pointer, "#/$defs/"), "/")
+			name := Definition(reference)
 			if _, seen := reached[name]; !seen {
 				value, err := definition(name)
 				if err != nil {
