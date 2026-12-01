@@ -18,65 +18,161 @@
 go install github.com/holon-sh/om/cmd/om@latest
 ```
 
-## Usage
+## Example
+
+Serve the US National Weather Service's API. `OM_USERAGENT` is the `User-Agent` header it asks clients to send.
 
 ```sh
-om serve https://example.com/openapi.yaml
+OM_USERAGENT=om-demo om serve https://api.weather.gov/openapi.json
 ```
 
-`om serve https://api.example.com` works too when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, it tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
+```
+Skipped GET /zones/{type}: more than one parameter or request body maps to the tool argument "type"
+MCP server listening at http://127.0.0.1:3000/mcp
+```
 
-The server listens at `http://127.0.0.1:3000/mcp`; set `HOST` and `PORT` to change that. `om serve` lists any operations it skipped and the environment variables that hold your API credentials. Server variables default to the document's values; override one with `OM_` and its name in upper case.
+Then add the server to an MCP client, such as Claude Code, and ask it for the weather:
+
+```sh
+claude mcp add --transport http weather http://127.0.0.1:3000/mcp
+```
+
+## Usage
+
+```
+om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
+om serve [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
+```
+
+`om serve` lists the operations it skipped and the environment variables it has no value for that hold your credentials. It exits with 2 when the arguments are wrong and 1 when anything else fails.
 
 The server has no authentication of its own. Put it behind one before exposing it beyond localhost.
 
-### GraphQL
+### Environment
+
+| Variable | |
+|---|---|
+| `HOST`, `PORT` | the address to listen on, `127.0.0.1` and `3000` by default |
+| `OM_<SCHEME>` | an OpenAPI security scheme's API key or token |
+| `OM_<SCHEME>_USERNAME`, `OM_<SCHEME>_PASSWORD` | an OpenAPI basic authentication scheme's credentials |
+| `OM_<VARIABLE>` | an OpenAPI server variable, the document's default unless set |
+| `OM_TOKEN` | the GraphQL token `-bearer` sends |
+| `OM_<HEADER>` | the GraphQL credential `-header` sends |
+
+A name is the document's or the header's in upper case, with `_` for every character that is not a letter or a digit: `-header X-Api-Key` sends `OM_X_API_KEY`.
+
+### OpenAPI
 
 ```sh
-om serve -bearer https://api.github.com/graphql operations/*.graphql
+om serve openapi.yaml
+om serve https://example.com/openapi.yaml
+om serve https://api.example.com
 ```
 
-An endpoint followed by operations files is a GraphQL source. Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another:
+The last one works when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, `om` tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
+
+A tool is named after its operation's `operationId`, or its method and path without one, such as `get_widgets`. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL.
+
+### GraphQL
 
 ```graphql
+# country.graphql
 """
-The signed-in user's login and their most recently pushed repositories.
+A country by its ISO code.
 """
-query Viewer("How many repositories, at most 100." $count: Int = 10) {
-  viewer {
-    login
-    repositories(first: $count, orderBy: {field: PUSHED_AT, direction: DESC}) {
-      nodes { name url isPrivate }
-    }
-  }
+query Country("ISO 3166 code, such as BR." $code: ID!) {
+  country(code: $code) { name capital currency }
 }
 ```
 
-The tool's input is the operation's variables, and its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only. `om serve` lists any operation it skipped, such as a subscription or one that does not validate against the schema.
+```sh
+om serve https://countries.trevorblades.com/graphql country.graphql
+```
 
-om reads the schema by introspection at startup, sending the same credential its tools will send, unless `-schema` names a file of SDL or an introspection result. `-bearer` sends `OM_TOKEN` as a bearer token. `-header X-Api-Key` sends `OM_X_API_KEY` in that header. Without either, om sends no credential.
+Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another. The tool's input is the operation's variables. Its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only. Subscriptions, and operations that do not validate against the schema, are skipped.
 
-## Embed
+`om` reads the schema by introspection at startup, sending the credential its tools will send. `-schema` names a file of SDL or an introspection result to read instead. Without `-bearer` or `-header`, `om` sends no credential.
 
-Compile a document once, store the model, and serve it wherever you need it:
+```sh
+OM_TOKEN=... om serve -bearer https://api.github.com/graphql operations/*.graphql
+OM_X_API_KEY=... om serve -header X-Api-Key -schema schema.graphql https://api.example.com/graphql operations/*.graphql
+```
+
+## Library
+
+Compile a document once, store the model, and serve it wherever you need it. [pkg.go.dev](https://pkg.go.dev/github.com/holon-sh/om) has the reference.
+
+```sh
+go get github.com/holon-sh/om
+```
 
 ```go
-target, err := discover.ParseTarget("https://api.example.com")
-offers := discover.Offers(ctx, http.DefaultTransport, target) // every OpenAPI description it publishes
-data, at, err := discover.Get(ctx, http.DefaultTransport, offers[0].URL)
-compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
-model, err := json.Marshal(compiled.Document)
+package main
 
-var served om.Document
-err = json.Unmarshal(model, &served)
-handler, err := served.Handler(func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }, http.DefaultTransport)
-http.Handle("/mcp", handler)
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/http"
+	"os"
+
+	"github.com/holon-sh/om"
+	"github.com/holon-sh/om/discover"
+)
+
+func main() {
+	model, err := compile(context.Background(), "https://api.weather.gov/openapi.json")
+	if err != nil {
+		log.Fatal(err)
+	}
+	handler, err := serve(model)
+	if err != nil {
+		log.Fatal(err)
+	}
+	http.Handle("/mcp", handler)
+	log.Fatal(http.ListenAndServe("127.0.0.1:3000", nil))
+}
+
+// compile turns the OpenAPI document at url into a model, which is JSON to store.
+func compile(ctx context.Context, url string) ([]byte, error) {
+	target, err := discover.ParseTarget(url)
+	if err != nil {
+		return nil, err
+	}
+	data, at, err := discover.Get(ctx, http.DefaultTransport, target)
+	if err != nil {
+		return nil, err
+	}
+	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
+	if err != nil {
+		return nil, err
+	}
+	for _, omission := range compiled.Omitted {
+		log.Println("skipped", omission)
+	}
+	return json.Marshal(compiled.Document)
+}
+
+// serve turns a stored model into an MCP handler.
+func serve(model []byte) (http.Handler, error) {
+	var document om.Document
+	if err := json.Unmarshal(model, &document); err != nil {
+		return nil, err
+	}
+	return document.Handler(lookup, http.DefaultTransport)
+}
+
+// lookup supplies a credential or server variable by name, such as OM_USERAGENT.
+func lookup(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }
 ```
+
+`discover.Offers` finds the OpenAPI descriptions an API publishes when you have only the API's URL. It may find none.
+
+The handler serves [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) alone. For clients of earlier versions, put [`WithLegacyClients`](https://pkg.go.dev/github.com/holon-sh/mcp-bridge/http#WithLegacyClients) around it, as [`om serve`](cmd/om/main.go) does.
 
 A GraphQL API compiles the same way, from its schema and operations:
 
 ```go
-lookup := func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) } // OM_TOKEN
 schema, err := om.Introspect(ctx, "https://api.github.com/graphql", om.BearerToken{}, lookup, http.DefaultTransport) // or SDL
 compiled, err := om.Compile(ctx, om.GraphQL{
 	Endpoint:   "https://api.github.com/graphql",
