@@ -193,8 +193,7 @@ func (c Catalog) validators(result bool) (map[string]*jsonschema.Schema, error) 
 		return nil, err
 	}
 	definitions(reached).prune(map[string]any{"$defs": reached}, result)
-	compiler := jsonschema.NewCompiler()
-	compiler.DefaultDraft(jsonschema.Draft2020)
+	compiler := schema.NewCompiler()
 	if err := compiler.AddResource(base, map[string]any{"$defs": reached}); err != nil {
 		return nil, err
 	}

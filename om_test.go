@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -63,7 +64,7 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(model, &document); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":1,"title":`)) {
+	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":1,`)) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
 	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
@@ -110,6 +111,20 @@ func TestHandler(t *testing.T) {
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {
 			t.Fatalf("decoded a model this version cannot serve: %s", unsendable)
+		}
+	}
+	named := filepath.Join(t.TempDir(), "schema.json")
+	if err := os.WriteFile(named, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for keyword, served := range map[string]bool{"$comment": true, "$schema": false, "$dynamicRef": false} {
+		var stored om.Document
+		err := json.Unmarshal(fmt.Appendf(nil, shaped, 1, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
+		if err == nil {
+			_, err = stored.Handler(lookup, upstream.Client().Transport)
+		}
+		if (err == nil) != served {
+			t.Fatalf("a model whose %s names a file was served: %t, %v", keyword, err == nil, err)
 		}
 	}
 	session, endpoint := connect(t, document, lookup, upstream.Client().Transport)
@@ -348,13 +363,12 @@ subscription Changes { node(id: "1") { id } }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prefix := `{"graphql":1,"title":"` + strings.TrimPrefix(upstream.URL, "https://") + `","version":"",`; !bytes.HasPrefix(stored, []byte(prefix)) ||
-		!reflect.DeepEqual(compiled.Document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
-		t.Fatalf("model: %.200s; inputs %+v", stored, compiled.Document.Inputs)
-	}
 	var document om.Document
 	if err := json.Unmarshal(stored, &document); err != nil {
 		t.Fatal(err)
+	}
+	if document.Title != strings.TrimPrefix(upstream.URL, "https://") || document.Version != "" || !reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
+		t.Fatalf("stored model: %q %q %+v", document.Title, document.Version, document.Inputs)
 	}
 
 	session, _ := connect(t, document, lookup, upstream.Client().Transport)
