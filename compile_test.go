@@ -234,7 +234,7 @@ servers:
 	}
 }
 
-func TestOAuthSchemes(t *testing.T) {
+func TestSecuritySchemes(t *testing.T) {
 	const api = `openapi: 3.2.0
 info: {title: Test, version: '1'}
 servers: [{url: 'https://api.example.test'}]
@@ -248,11 +248,23 @@ components:
   securitySchemes:
     sign-in: %s
 `
+	oauth := func(issuer string) []om.Input {
+		return []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: issuer, Scopes: []string{"items.read", "items.write"}}}}
+	}
+	accessToken := map[string]string{"OM_SIGN_IN": "access-token"}
+	basic := []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}}
 	for _, test := range []struct {
-		name, scheme, issuer string
+		name, scheme string
+		inputs       []om.Input
+		values       map[string]string
+		sent         string
 	}{
-		{"OAuth 2.0", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`, "https://as.example.test/tenant"},
-		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`, "https://id.example.test/tenant"},
+		{"OAuth 2.0", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
+			oauth("https://as.example.test/tenant"), accessToken, "Bearer access-token"},
+		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
+			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
+		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
+		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme))})
@@ -260,28 +272,31 @@ components:
 				t.Fatal(err)
 			}
 			document := compiled.Document
-			want := []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: test.issuer, Scopes: []string{"items.read", "items.write"}}}}
-			if !reflect.DeepEqual(document.Inputs, want) {
-				t.Fatalf("inputs %+v, want %+v", document.Inputs, want)
+			if !reflect.DeepEqual(document.Inputs, test.inputs) {
+				t.Fatalf("inputs %+v, want %+v", document.Inputs, test.inputs)
 			}
-			sent := make(chan string, 2)
 			upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				sent <- r.Header.Get("Authorization")
+				fmt.Fprint(w, r.Header.Get("Authorization"))
 			}))
 			defer upstream.Close()
 			document.Server = upstream.URL
-			session, _ := connect(t, document, func(_ context.Context, name string) (string, bool) { return "access-token", name == "OM_SIGN_IN" }, upstream.Client().Transport)
+			lookup := func(_ context.Context, name string) (string, bool) {
+				value, set := test.values[name]
+				return value, set
+			}
+			session, _ := connect(t, document, lookup, upstream.Client().Transport)
 			called := 0
 			for tool, err := range session.Tools(t.Context(), nil) {
 				if err != nil {
 					t.Fatal(err)
 				}
 				called++
-				if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name}); err != nil || result.IsError {
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
+				if err != nil || result.IsError != (test.sent == "") {
 					t.Fatalf("%s: %+v, %v", tool.Name, result, err)
 				}
-				if got := <-sent; got != "Bearer access-token" {
-					t.Fatalf("%s sent Authorization %q, want the access token as a bearer token", tool.Name, got)
+				if got := result.Content[0].(*mcp.TextContent).Text; !result.IsError && got != test.sent {
+					t.Fatalf("%s sent Authorization %q, want %q", tool.Name, got, test.sent)
 				}
 			}
 			if called != 2 {
