@@ -53,7 +53,7 @@ om serve https://api.example.com
 
 The last one works when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, `om` tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
 
-A tool is named after its operation's `operationId`, or its method and path without one. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL.
+A tool is named after its operation's `operationId`, or its method and path without one. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL. An HTTP basic password must be set, but may be empty, as [Stripe](https://docs.stripe.com/api/authentication) expects with its key as the username.
 
 ### GraphQL
 

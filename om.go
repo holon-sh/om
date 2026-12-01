@@ -200,8 +200,8 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 }
 
 // Handler serves the document's operations as [MCP 2026-07-28] tools over Streamable HTTP, statelessly. lookup supplies
-// an input's value by name; transport carries the upstream requests. It refuses a model it cannot serve with an error,
-// never a panic.
+// an input's value by name, and whether it is set, as an HTTP basic password may be empty; transport carries the
+// upstream requests. It refuses a model it cannot serve with an error, never a panic.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (d Document) Handler(lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) (http.Handler, error) {
