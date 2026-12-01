@@ -142,32 +142,18 @@ components:
 			"POST /first",
 		},
 		{
-			"OAuth 2.0 scheme that names no metadata",
+			"OAuth schemes that name no authorization server",
 			`paths:
   /first:
     get:
-      security: [{sign-in: []}]
+      security: [{none: []}, {relative: []}, {elsewhere: []}]
   /second:
     get: {}
 components:
   securitySchemes:
-    sign-in:
-      type: oauth2
-      flows: {authorizationCode: {authorizationUrl: 'https://as.example.test/authorize', tokenUrl: 'https://as.example.test/token', scopes: {}}}
-`,
-			"GET /first",
-		},
-		{
-			"OpenID Connect scheme whose metadata URL is relative",
-			`paths:
-  /first:
-    get:
-      security: [{sign-in: []}]
-  /second:
-    get: {}
-components:
-  securitySchemes:
-    sign-in: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
+    none: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://as.example.test/authorize', scopes: {}}}}
+    relative: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
+    elsewhere: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/openid-configuration'}
 `,
 			"GET /first",
 		},
@@ -186,20 +172,6 @@ components:
     login_USERNAME: {type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server', flows: {}}
 `,
 			"GET /second",
-		},
-		{
-			"OpenID Connect scheme whose metadata is not at a well-known path",
-			`paths:
-  /first:
-    get:
-      security: [{sign-in: []}]
-  /second:
-    get: {}
-components:
-  securitySchemes:
-    sign-in: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/openid-configuration'}
-`,
-			"GET /first",
 		},
 		{
 			"API key in a header om sets itself",

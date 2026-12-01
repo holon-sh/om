@@ -2,60 +2,83 @@ package main
 
 import (
 	"errors"
-	"net/url"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/holon-sh/om"
-	"github.com/holon-sh/om/discover"
 )
 
-func TestChoose(t *testing.T) {
-	target := func(raw string) discover.Target {
-		target, err := discover.ParseTarget(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return target
+// TestCompileURL compiles the URL of an API whose host publishes site, by path: an API catalog's JSON, or the name of
+// the one tool of an OpenAPI document.
+func TestCompileURL(t *testing.T) {
+	const orders = `{"anchor": "https://api.example.com/apis/orders", "service-desc": [{"href": "/orders.json", "title": "Orders"}]}`
+	const billing = `{"anchor": "https://api.example.com/apis/billing", "service-desc": [{"href": "/billing.json"}]}`
+	const catalog = "/.well-known/api-catalog"
+	document := func(tool string) string {
+		return `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"}, "servers": [{"url": "/"}],
+			"paths": {"/": {"get": {"operationId": "` + tool + `"}}}}`
 	}
-	offer := func(at, title, api string) discover.Offer {
-		o := discover.Offer{URL: target(at), Title: title}
-		if api != "" {
-			o.API, _ = url.Parse(api)
-		}
-		return o
+	several := map[string]string{
+		catalog:        `{"linkset": [` + orders + `, ` + billing + `]}`,
+		"/orders.json": document("orders"), "/billing.json": document("billing"),
 	}
-	orders := offer("https://api.example/orders.yaml", "Orders", "https://api.example/apis/orders")
-	billing := offer("https://api.example/billing.yaml", "", "https://api.example/apis/billing")
 	for _, test := range []struct {
 		name, target string
-		offers       []discover.Offer
-		want, err    string
+		site         map[string]string
+		tool         string   // the tool compiled, or none when the target is refused
+		says         []string // the URLs and titles a refusal names
 	}{
-		{"The target itself", "https://api.example/openapi.yaml",
-			[]discover.Offer{offer("https://api.example/openapi.yaml", "", "")}, "https://api.example/openapi.yaml", ""},
-		{"The API that is the target, ignoring case and a trailing slash", "HTTPS://API.example/apis/billing/",
-			[]discover.Offer{orders, billing, offer("https://api.example/billing-v2.yaml", "", "https://api.example/apis/billing")},
-			"https://api.example/billing.yaml", ""},
-		{"The only offer", "https://api.example", []discover.Offer{orders}, "https://api.example/orders.yaml", ""},
-		{"The target, for compile to judge, when nothing is offered", "https://api.example/swagger.json", nil,
-			"https://api.example/swagger.json", ""},
-		{"Several, none for the target", "https://api.example/v1", []discover.Offer{orders, billing}, "",
-			"https://api.example/v1 publishes 2 OpenAPI descriptions; pass one of:\n" +
-				"  https://api.example/orders.yaml (Orders)\n  https://api.example/billing.yaml"},
+		{"The target itself", "https://api.example.com/spec", map[string]string{"/spec": document("own")}, "own", nil},
+		{"A document discovery does not recognise", "https://api.example.com/spec",
+			map[string]string{"/spec": `{"x-first": 1, ` + strings.TrimPrefix(document("own"), "{")}, "own", nil},
+		{"The API that is the target, ignoring case and a trailing slash", "HTTPS://API.example.com/apis/billing/", several, "billing", nil},
+		{"The only offer", "https://api.example.com", map[string]string{
+			catalog: `{"linkset": [` + orders + `]}`, "/orders.json": document("orders")}, "orders", nil},
+		{"Several, none for the target", "https://api.example.com/v1", several, "",
+			[]string{"https://api.example.com/orders.json", "Orders", "https://api.example.com/billing.json"}},
+		{"A web page", "https://api.example.com", map[string]string{"/": "<!DOCTYPE html><p>Docs</p>"}, "", []string{"https://api.example.com"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			got, err := choose(target(test.target), test.offers)
-			if err != nil && err.Error() != test.err || err == nil && (test.err != "" || got.String() != test.want) {
-				t.Errorf("choose = %s, %v; want %s, %q", got, err, test.want, test.err)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, found := test.site[r.URL.Path]
+				if !found {
+					w.WriteHeader(http.StatusNotFound)
+				}
+				fmt.Fprint(w, body)
+			}))
+			defer server.Close()
+			original := http.DefaultTransport
+			defer func() { http.DefaultTransport = original }()
+			http.DefaultTransport = server.Client().Transport // which reaches the server as any host of example.com
+			compiled, err := compile(t.Context(), []string{test.target}, "", false, "")
+			if test.tool == "" {
+				if err == nil {
+					t.Fatal("compiled a target that names no one document")
+				}
+				for _, choice := range test.says {
+					if !strings.Contains(err.Error(), choice) {
+						t.Errorf("the refusal does not name %q: %v", choice, err)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tool, err := compiled.Document.Tool(test.tool); err != nil || tool == nil {
+				t.Fatalf("did not compile %s: %v", test.tool, err)
 			}
 		})
 	}
 }
 
-func TestSourceOf(t *testing.T) {
+func TestCompileGraphQL(t *testing.T) {
 	directory := t.TempDir()
 	schema, operations := filepath.Join(directory, "schema.graphql"), filepath.Join(directory, "viewer.graphql")
 	for path, text := range map[string]string{schema: "type Query { viewer: String }", operations: "query Viewer { viewer }"} {
@@ -71,17 +94,17 @@ func TestSourceOf(t *testing.T) {
 		"a GraphQL flag without operations": {args: []string{"https://api.test/graphql"}, bearer: true},
 		"both credentials":                  {args: []string{"https://api.test/graphql", operations}, bearer: true, header: "X-Api-Key"},
 	} {
-		if _, err := sourceOf(t.Context(), arguments.args, "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
+		if _, err := compile(t.Context(), arguments.args, "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	source, err := sourceOf(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key")
-	if want := (om.GraphQL{
-		Endpoint:   "https://api.test/graphql",
-		Schema:     []byte("type Query { viewer: String }"),
-		Operations: map[string][]byte{operations: []byte("query Viewer { viewer }")},
-		Credential: om.APIKeyHeader{Name: "X-Api-Key"},
-	}); err != nil || !reflect.DeepEqual(source, want) {
-		t.Fatalf("a GraphQL source with a schema file: %+v, %v", source, err)
+	compiled, err := compile(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	document := compiled.Document
+	if tool, err := document.Tool("Viewer"); err != nil || tool == nil || document.Server != "https://api.test/graphql" ||
+		!reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_X_API_KEY"}}) {
+		t.Fatalf("a GraphQL API with a schema file: %+v, %v", document, err)
 	}
 }

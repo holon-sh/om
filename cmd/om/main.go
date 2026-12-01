@@ -51,13 +51,13 @@ func main() {
 	}
 	flags.Parse(os.Args[2:])
 	ctx := context.Background()
-	source, err := sourceOf(ctx, flags.Args(), schema, *bearer, header)
+	compiled, err := compile(ctx, flags.Args(), schema, *bearer, header)
 	if errors.Is(err, errUsage) {
 		flags.Usage()
 		os.Exit(2)
 	}
 	if err == nil {
-		err = serve(ctx, source)
+		err = serve(compiled)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "om:", err)
@@ -69,14 +69,14 @@ func lookup(_ context.Context, name string) (string, bool) { return os.LookupEnv
 
 var errUsage = errors.New("usage")
 
-// sourceOf is the one source the arguments name: an OpenAPI description when there is one argument and no GraphQL
+// compile compiles the one source the arguments name: an OpenAPI description when there is one argument and no GraphQL
 // flag, and otherwise a GraphQL endpoint followed by its operations files. The GraphQL schema is the -schema file, or
 // the endpoint's answer to introspection, asked with the credential the tools will send.
-func sourceOf(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Source, error) {
+func compile(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Compiled, error) {
 	var credential om.Credential
 	switch {
 	case bearer && header != "":
-		return nil, errUsage
+		return om.Compiled{}, errUsage
 	case bearer:
 		credential = om.BearerToken{}
 	case header != "":
@@ -84,15 +84,15 @@ func sourceOf(ctx context.Context, args []string, schema string, bearer bool, he
 	}
 	switch {
 	case len(args) == 1 && schema == "" && credential == nil:
-		return load(ctx, args[0])
+		return compileOpenAPI(ctx, args[0])
 	case len(args) < 2:
-		return nil, errUsage
+		return om.Compiled{}, errUsage
 	}
 	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}, Credential: credential}
 	for _, path := range args[1:] {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return om.Compiled{}, err
 		}
 		source.Operations[path] = data
 	}
@@ -102,14 +102,13 @@ func sourceOf(ctx context.Context, args []string, schema string, bearer bool, he
 	} else {
 		source.Schema, err = om.Introspect(ctx, source.Endpoint, source.Credential, lookup, http.DefaultTransport)
 	}
-	return source, err
+	if err != nil {
+		return om.Compiled{}, err
+	}
+	return om.Compile(ctx, source)
 }
 
-func serve(ctx context.Context, source om.Source) error {
-	compiled, err := om.Compile(ctx, source)
-	if err != nil {
-		return err
-	}
+func serve(compiled om.Compiled) error {
 	document := compiled.Document
 	for _, omission := range compiled.Omitted {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
@@ -141,29 +140,40 @@ func serve(ctx context.Context, source om.Source) error {
 	return http.Serve(listener, mux)
 }
 
-func load(ctx context.Context, source string) (om.OpenAPI, error) {
+func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {
 	if !strings.Contains(source, "://") {
 		file, err := os.Open(source)
 		if err != nil {
-			return om.OpenAPI{}, err
+			return om.Compiled{}, err
 		}
 		defer file.Close()
 		data, err := discover.Read(file)
-		return om.OpenAPI{Data: data}, err
+		if err != nil {
+			return om.Compiled{}, err
+		}
+		return om.Compile(ctx, om.OpenAPI{Data: data})
 	}
 	target, err := discover.ParseTarget(source)
 	if err != nil {
-		return om.OpenAPI{}, err
+		return om.Compiled{}, err
 	}
-	chosen, err := choose(target, discover.Offers(ctx, http.DefaultTransport, target))
+	offers := discover.Offers(ctx, http.DefaultTransport, target)
+	chosen, err := choose(target, offers)
 	if err != nil {
-		return om.OpenAPI{}, err
+		return om.Compiled{}, err
 	}
 	if chosen.String() != target.String() {
 		fmt.Fprintln(os.Stderr, "Found", chosen)
 	}
 	data, at, err := discover.Get(ctx, http.DefaultTransport, chosen)
-	return om.OpenAPI{Data: data, Location: at.URL()}, err
+	if err != nil {
+		return om.Compiled{}, err
+	}
+	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
+	if err != nil && len(offers) == 0 {
+		err = fmt.Errorf("no OpenAPI document om can serve was found at %s or advertised by it; pass the URL of the API's OpenAPI document (this URL itself: %w)", target, err)
+	}
+	return compiled, err
 }
 
 // choose is the description to serve for target among the offers it publishes: the first whose API is target, else
