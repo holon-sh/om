@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/holon-sh/om/internal/schema"
 )
@@ -56,13 +57,12 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 	if err := addInputs(inputs, draft.Inputs...); err != nil {
 		return Catalog{}, nil, err
 	}
-	compiler := schema.Compiler{}
-	candidates := Catalog{Definitions: draft.Definitions}
+	compiler := Catalog{Definitions: draft.Definitions}.compiler()
 	kept := map[string]Candidate{}
 	omitted := slices.Clone(draft.Omitted)
-	for _, candidate := range draft.Candidates {
+	for i, candidate := range draft.Candidates {
 		name := candidate.Operation.Listing().Name
-		err := candidates.check(compiler, candidate.Operation)
+		_, err := compiler.compile(candidate.Operation, strconv.Itoa(i))
 		if existing, taken := kept[name]; err == nil && taken {
 			err = fmt.Errorf("tool name %q is already used by %s", name, existing.Where)
 		}
@@ -96,32 +96,13 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		json.Unmarshal(listing.OutputSchema, &output)
 		roots = append(roots, input, output)
 	}
-	// check has already reached every kept tool's definitions, so this cannot fail.
-	reached, _ := schema.Reach(candidates.definition, roots...)
+	// compile has already reached every kept tool's definitions, so this cannot fail.
+	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
 	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
 		catalog.Definitions[name] = draft.Definitions[name]
 	}
 	return catalog, omitted, nil
-}
-
-func (c Catalog) check(compiler schema.Compiler, operation Operation) error {
-	if name := operation.Listing().Name; !toolName.MatchString(name) {
-		return fmt.Errorf("%q is not an MCP tool name", name)
-	}
-	tool, err := c.standalone(operation)
-	if err != nil {
-		return err
-	}
-	if _, err := compiler.Compile(tool.InputSchema); err != nil {
-		return fmt.Errorf("input schema: %w", err)
-	}
-	if tool.OutputSchema != nil {
-		if _, err := compiler.Compile(tool.OutputSchema); err != nil {
-			return fmt.Errorf("output schema: %w", err)
-		}
-	}
-	return nil
 }
 
 func addInputs(inputs map[string]Need, values ...Need) error {

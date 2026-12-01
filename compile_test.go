@@ -246,6 +246,23 @@ paths:
 `,
 			"GET /first",
 		},
+		{
+			"a definition that is not a schema, reached by a keyword that validates nothing",
+			`paths:
+  /first:
+    get:
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Unsound'}}}}}
+  /second:
+    get:
+      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Pet Shop/items'}}}}}
+components:
+  schemas:
+    Unsound: {$defs: {unused: {$ref: '#/components/schemas/Invalid'}}, items: {$ref: '#/components/schemas/Pet Shop'}}
+    Pet Shop: {items: {type: string}}
+    Invalid: {type: unknown}
+`,
+			"GET /first",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			document := fmt.Sprintf(`openapi: '3.1.1'

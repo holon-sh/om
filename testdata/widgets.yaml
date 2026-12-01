@@ -66,9 +66,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
+              required: [name, id]
               x-mcp-header: X-Widget-Body
               properties:
+                id:
+                  $ref: '#/components/schemas/Identified/properties/id'
                 name:
                   type: string
                   pattern: '^(?!\s)'
@@ -116,6 +118,13 @@ components:
         category:
           type: string
           nullable: true
+    Identified:
+      properties:
+        id:
+          $ref: '#/components/schemas/Identifier'
+    Identifier:
+      type: string
+      readOnly: true
     Bounds:
       type: object
       properties:

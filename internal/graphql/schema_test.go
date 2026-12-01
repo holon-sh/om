@@ -199,15 +199,7 @@ func check(t *testing.T, generated map[string]any, want string) *jsonschema.Sche
 	if err != nil {
 		t.Fatal(err)
 	}
-	gotValue, err := jsonschema.UnmarshalJSON(bytes.NewReader(got))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantValue, err := jsonschema.UnmarshalJSON(strings.NewReader(want))
-	if err != nil {
-		t.Fatalf("want: %v", err)
-	}
-	if !reflect.DeepEqual(gotValue, wantValue) {
+	if !reflect.DeepEqual(decode(t, string(got)), decode(t, want)) {
 		var indented bytes.Buffer
 		json.Indent(&indented, got, "", "  ")
 		t.Errorf("schema:\n%s", indented.String())
@@ -223,11 +215,7 @@ func validates(t *testing.T, compiled *jsonschema.Schema, accept, reject []strin
 		valid  bool
 	}{{accept, true}, {reject, false}} {
 		for _, text := range instances.values {
-			value, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
-			if err != nil {
-				t.Fatalf("%s: %v", text, err)
-			}
-			if err := compiled.Validate(value); (err == nil) != instances.valid {
+			if err := compiled.Validate(decode(t, text)); (err == nil) != instances.valid {
 				t.Errorf("%s: valid is %v, want %v (%v)", text, err == nil, instances.valid, err)
 			}
 		}
@@ -352,10 +340,24 @@ func TestResultSchemaOnObjects(t *testing.T) {
 	}})
 }
 
+// decode is the JSON value text holds.
+func decode(t *testing.T, text string) any {
+	t.Helper()
+	value, err := jsonschema.UnmarshalJSON(strings.NewReader(text))
+	if err != nil {
+		t.Fatalf("%s: %v", text, err)
+	}
+	return value
+}
+
 // compile is generated compiled as JSON Schema 2020-12.
 func compile(t *testing.T, data []byte) *jsonschema.Schema {
 	t.Helper()
-	compiled, err := schema.Compiler{}.Compile(data)
+	compiler := schema.NewCompiler()
+	if err := compiler.AddResource("urn:om:schema", decode(t, string(data))); err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := compiler.Compile("urn:om:schema")
 	if err != nil {
 		t.Fatalf("the schema does not compile: %v", err)
 	}

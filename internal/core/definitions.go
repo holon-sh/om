@@ -103,19 +103,6 @@ func (d definitions) applies(value any, test func(map[string]any) bool, seen map
 	return slices.ContainsFunc(branches, func(branch any) bool { return d.applies(branch, test, seen) })
 }
 
-func rebase(value any, base string) {
-	fields, ok := value.(map[string]any)
-	if !ok {
-		return
-	}
-	if reference, ok := fields["$ref"].(string); ok && strings.HasPrefix(reference, "#/$defs/") {
-		fields["$ref"] = base + reference
-	}
-	for _, subschema := range schema.Subschemas(fields) {
-		rebase(subschema, base)
-	}
-}
-
 func (d definitions) target(reference string) any {
 	pointer, _ := url.PathUnescape(strings.TrimPrefix(reference, "#/$defs"))
 	parsed, _ := jsonpointer.New(pointer)

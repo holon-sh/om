@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -140,76 +139,21 @@ type tool struct {
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 func (c Catalog) tools() ([]tool, error) {
+	compiler := c.compiler()
 	registered := map[string]bool{}
-	for _, o := range c.Operations {
+	tools := make([]tool, len(c.Operations))
+	for i, o := range c.Operations {
 		name := o.Listing().Name
-		if !toolName.MatchString(name) {
-			return nil, fmt.Errorf("tool %q: the name is not an MCP tool name", name)
-		}
 		if registered[name] {
 			return nil, fmt.Errorf("tool %q is defined more than once", name)
 		}
 		registered[name] = true
-	}
-	inputs, err := c.validators(false)
-	if err != nil {
-		return nil, err
-	}
-	outputs, err := c.validators(true)
-	if err != nil {
-		return nil, err
-	}
-	tools := make([]tool, len(c.Operations))
-	for i, o := range c.Operations {
-		name := o.Listing().Name
-		tools[i] = tool{o, inputs[name], outputs[name]}
+		var err error
+		if tools[i], err = compiler.compile(o, name); err != nil {
+			return nil, fmt.Errorf("tool %q: %w", name, err)
+		}
 	}
 	return tools, nil
-}
-
-func (c Catalog) validators(result bool) (map[string]*jsonschema.Schema, error) {
-	base := "urn:om:input"
-	if result {
-		base = "urn:om:output"
-	}
-	roots := map[string]any{}
-	for _, o := range c.Operations {
-		listing := o.Listing()
-		root := listing.InputSchema
-		if result {
-			if listing.OutputSchema == nil {
-				continue
-			}
-			root = listing.OutputSchema
-		}
-		value, err := schema.Unmarshal(root)
-		if err != nil {
-			return nil, fmt.Errorf("tool %q: %w", listing.Name, err)
-		}
-		roots[listing.Name] = value
-	}
-	reached, err := schema.Reach(c.definition, slices.Collect(maps.Values(roots))...)
-	if err != nil {
-		return nil, err
-	}
-	definitions(reached).prune(map[string]any{"$defs": reached}, result)
-	compiler := schema.NewCompiler()
-	if err := compiler.AddResource(base, map[string]any{"$defs": reached}); err != nil {
-		return nil, err
-	}
-	validators := map[string]*jsonschema.Schema{}
-	for name, root := range roots {
-		definitions(reached).prune(root, result)
-		rebase(root, base)
-		location := base + "/" + name
-		if err := compiler.AddResource(location, root); err != nil {
-			return nil, err
-		}
-		if validators[name], err = compiler.Compile(location); err != nil {
-			return nil, err
-		}
-	}
-	return validators, nil
 }
 
 // call runs one tools/call through upstream.
