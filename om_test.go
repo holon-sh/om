@@ -99,6 +99,7 @@ func TestHandler(t *testing.T) {
 	}
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
+		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"id"}]`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
 		fmt.Sprintf(graphQLShaped, 1, `"document":"{ q }"`),
