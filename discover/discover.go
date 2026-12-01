@@ -70,6 +70,7 @@ type response struct {
 // is read by read.
 func fetch(ctx context.Context, transport http.RoundTripper, target Target, read func(io.Reader) ([]byte, error)) (response, error) {
 	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{"Accept": {accept}}}).WithContext(ctx)
+	core.SetUserAgent(req.Header)
 	client := http.Client{
 		Transport: transport,
 		Timeout:   30 * time.Second,

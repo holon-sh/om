@@ -194,8 +194,9 @@ func TestHandler(t *testing.T) {
 	select {
 	case request := <-upstreamCalls:
 		if request.Method != "GET" || request.URL.EscapedPath() != "/v1/widgets/a%2Fb" ||
-			request.URL.Query().Get("filter[min]") != "2000000" || request.Header.Get("X-Widget-Key") != "test-key" {
-			t.Fatalf("incorrect upstream request: %s %s", request.Method, request.URL)
+			request.URL.Query().Get("filter[min]") != "2000000" || request.Header.Get("X-Widget-Key") != "test-key" ||
+			!strings.HasPrefix(request.UserAgent(), "om") {
+			t.Fatalf("incorrect upstream request: %s %s from %s", request.Method, request.URL, request.UserAgent())
 		}
 	default:
 		t.Fatal("successful tool call made no upstream request")
@@ -203,15 +204,15 @@ func TestHandler(t *testing.T) {
 	if result := callWidget("A1", 2); !result.IsError || len(upstreamCalls) != 0 {
 		t.Fatalf("pattern violation reached the upstream: %+v", result)
 	}
-	if result := call("update-widget", map[string]any{"id": "a", "body": map[string]string{"name": "next"}}); result.IsError {
+	if result := call("update-widget", map[string]any{"id": "a", "user-agent": "widgets/1", "body": map[string]string{"name": "next"}}); result.IsError {
 		t.Fatalf("JSON body rejected: %+v", result)
 	}
 	select {
 	case request := <-upstreamCalls:
 		body, err := io.ReadAll(request.Body)
 		if err != nil || request.Method != "POST" || string(body) != `{"name":"next"}` ||
-			request.Header.Get("Content-Type") != "application/json" {
-			t.Fatalf("incorrect upstream JSON request: %s %s: %v", request.Method, body, err)
+			request.Header.Get("Content-Type") != "application/json" || request.UserAgent() != "widgets/1" {
+			t.Fatalf("incorrect upstream JSON request: %s %s from %s: %v", request.Method, body, request.UserAgent(), err)
 		}
 	default:
 		t.Fatal("successful update made no upstream request")
