@@ -1,0 +1,57 @@
+#!/bin/sh
+set -eu
+
+main() {
+    case "$(uname -s)" in
+        Darwin) os=darwin ;;
+        Linux) os=linux ;;
+        *) echo 'Supported systems: macOS and Linux.' >&2; exit 1 ;;
+    esac
+    case "$(uname -m)" in
+        x86_64|amd64) arch=amd64 ;;
+        arm64|aarch64) arch=arm64 ;;
+        *) echo 'Supported architectures: amd64 and arm64.' >&2; exit 1 ;;
+    esac
+    if command -v sha256sum >/dev/null 2>&1; then
+        checksum=sha256sum
+    elif command -v shasum >/dev/null 2>&1; then
+        checksum='shasum -a 256'
+    else
+        echo 'Install sha256sum or shasum first.' >&2
+        exit 1
+    fi
+
+    repo=holon-sh/om
+    archive="om_${os}_${arch}.tar.gz"
+    directory="$HOME/.local/bin"
+    temp=$(mktemp -d)
+    trap 'rm -rf "$temp"' EXIT
+    trap 'exit 1' HUP INT TERM
+
+    version=${OM_VERSION:-}
+    if [ -z "$version" ]; then
+        url=$(curl -LsSf -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest")
+        version=${url##*/}
+    fi
+    for file in "$archive" checksums.txt; do
+        curl -LsSf "https://github.com/$repo/releases/download/$version/$file" -o "$temp/$file"
+    done
+    expected=$(awk -v file="$archive" '$2 == file {print $1}' "$temp/checksums.txt")
+    actual=$($checksum "$temp/$archive")
+    actual=${actual%% *}
+    if [ -z "$expected" ] || [ "$actual" != "$expected" ]; then
+        echo 'Checksum verification failed; nothing was installed.' >&2
+        exit 1
+    fi
+    tar -xzf "$temp/$archive" -C "$temp" om
+    chmod 755 "$temp/om"
+    mkdir -p "$directory"
+    install -m 755 "$temp/om" "$directory/om"
+    echo "Installed om $version to $directory/om"
+    case ":$PATH:" in
+        *":$directory:"*) ;;
+        *) echo "Add $directory to your PATH to run om." ;;
+    esac
+}
+
+main
