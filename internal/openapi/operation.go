@@ -81,13 +81,10 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
 	if op.RequestBody != nil && (op.RequestBody.Value.Required || method != http.MethodGet && method != http.MethodHead) {
 		body := op.RequestBody.Value
-		in, content := JSON, body.Content[string(JSON)]
-		if content == nil {
-			in, content = Form, body.Content[string(Form)]
-		}
+		in, content := bodyContent(body.Content)
 		switch {
 		case content == nil:
-			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s and %s are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
+			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s and text/* are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
 		case in == Form && fieldless(content.Schema):
 		default:
 			shape, err := builder.convert(content.Schema)
@@ -102,7 +99,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 				if err != nil {
 					return Operation{}, nil, err
 				}
-				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: Form}, Fields: fields})
+				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: in}, Fields: fields})
 			}
 		}
 	}
@@ -196,6 +193,25 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 	}
 	closed := schema.Value.AdditionalProperties.Has
 	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
+}
+
+func bodyContent(content openapi3.Content) (Location, *openapi3.MediaType) {
+	var chosen Location
+	for _, key := range slices.Sorted(maps.Keys(content)) {
+		if in := Location(key); rank(in) >= 0 && (chosen == "" || rank(in) < rank(chosen)) {
+			chosen = in
+		}
+	}
+	return chosen, content[string(chosen)]
+}
+
+// rank orders the media types om sends a request body as, JSON, then a form, then a text type, and is -1 for any other.
+// A media range such as text/* names no type to send: https://spec.openapis.org/oas/v3.2.0.html#media-types
+func rank(in Location) int {
+	if concrete(in) && textual(in) {
+		return 2
+	}
+	return slices.Index([]Location{JSON, Form}, in)
 }
 
 // compileFields are the form's properties whose Encoding Object gives a style or a content type. A property with style,

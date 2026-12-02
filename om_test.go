@@ -161,7 +161,7 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 3 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[2].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 4 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
@@ -231,6 +231,14 @@ func TestHandler(t *testing.T) {
 		}
 	default:
 		t.Fatal("successful update made no upstream request")
+	}
+	if result := call("describe-widget", map[string]any{"id": "a", "body": "**ünd**"}); result.IsError {
+		t.Fatalf("text body rejected: %+v", result.Content[0])
+	}
+	if request := <-upstreamCalls; request.Method != "PUT" || request.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatalf("text body went out as %s %s", request.Method, request.Header.Get("Content-Type"))
+	} else if sent, err := io.ReadAll(request.Body); err != nil || string(sent) != "**ünd**" {
+		t.Fatalf("text body went out as %q: %v", sent, err)
 	}
 	for body, want := range map[string]string{
 		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",
