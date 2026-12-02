@@ -19,7 +19,7 @@ import (
 
 var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
 
-func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (Operation, []core.Need, error) {
+func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string, ignored ...string) (Operation, []core.Need, error) {
 	// A path key begins with a forward slash, as core.Request requires:
 	// https://spec.openapis.org/oas/v3.2.0.html#paths-object
 	if !strings.HasPrefix(path, "/") {
@@ -57,7 +57,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		return nil
 	}
 	for _, param := range effectiveParameters(item, op) {
-		if ignoreHeader(param) {
+		if ignoreHeader(param, ignored) {
 			continue
 		}
 		style, err := compileStyle(param)
@@ -154,9 +154,9 @@ func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) []*ope
 	})
 }
 
-func ignoreHeader(p *openapi3.Parameter) bool {
+func ignoreHeader(p *openapi3.Parameter, ignored []string) bool {
 	return p.In == openapi3.ParameterInHeader &&
-		slices.Contains([]string{"accept", "content-type", "authorization"}, strings.ToLower(p.Name))
+		slices.Contains(append([]string{"accept", "content-type", "authorization"}, ignored...), strings.ToLower(p.Name))
 }
 
 // styles are the styles om sends in each location, besides deepObject in a query.
@@ -352,7 +352,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
 		switch {
-		case !strings.HasPrefix(status, "2"):
+		case !strings.HasPrefix(status, "2"), method == http.MethodGet && onlyStream(content):
 			continue
 		case len(content) == 0:
 			nullable = true

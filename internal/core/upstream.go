@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
@@ -50,10 +52,72 @@ func (u Upstream) ForDocument() Upstream {
 
 // Exchange sends request and reads the answer within core's limits.
 func (u Upstream) Exchange(ctx context.Context, request Request) (Response, error) {
+	sent, err := u.prepare(ctx, request)
+	if err != nil {
+		return Response{}, err
+	}
+	response, err := u.client.Do(sent)
+	if err != nil {
+		return Response{}, unanswered(err)
+	}
+	defer response.Body.Close()
+	return u.read(response)
+}
+
+type Unopened struct{ Response }
+
+func (u Unopened) Error() string { return string(u.Refusal()) }
+
+const Oversized Refusal = "An upstream event exceeds 1 MiB."
+
+// Subscribe sends request for an [event stream], resuming after lastEventID as [Last-Event-ID] when it is not empty,
+// and holds the answer open for as long as ctx and the API allow, with no redirects and each event within the limit
+// of a tool's result. An answer that is not 200 with text/event-stream is [Unopened], as the stream's
+// [processing model] fails it.
+//
+// [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+// [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
+// [processing model]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
+func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID string) (iter.Seq2[dispatched, error], error) {
+	sent, err := u.prepare(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	sent.Header.Set("Accept", EventStream)
+	if lastEventID != "" {
+		sent.Header.Set("Last-Event-ID", lastEventID)
+	}
+	client := *u.client
+	client.Timeout = 0
+	response, err := client.Do(sent)
+	if err != nil {
+		return nil, unanswered(err)
+	}
+	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+		defer response.Body.Close()
+		answer, err := u.read(response)
+		if err != nil {
+			return nil, err
+		}
+		return nil, Unopened{answer}
+	}
+	return func(yield func(dispatched, error) bool) {
+		defer response.Body.Close()
+		for next, err := range readEvents(response.Body, lastEventID, u.limit) {
+			if !yield(next, err) {
+				return
+			}
+		}
+	}, nil
+}
+
+const EventStream = "text/event-stream"
+
+func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, error) {
 	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
 	server, err := u.serverURL(lookup)
 	if err != nil {
-		return Response{}, err
+		return nil, err
 	}
 	r := request
 	r.Header, r.Query, r.Cookies = request.Header.Clone(), slices.Clone(request.Query), slices.Clone(request.Cookies)
@@ -62,7 +126,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	}
 	for _, credential := range request.Security {
 		if err := credential.attach(&r, lookup); err != nil {
-			return Response{}, err
+			return nil, err
 		}
 	}
 	target := strings.TrimSuffix(server, "/") + request.Path
@@ -78,18 +142,17 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	}
 	sent, err := http.NewRequestWithContext(ctx, request.Method, target, body)
 	if err != nil {
-		return Response{}, err
+		return nil, err
 	}
 	sent.Header = r.Header
 	SetUserAgent(sent.Header)
 	if len(r.Cookies) != 0 {
 		sent.Header.Set("Cookie", Join(r.Cookies, "; "))
 	}
-	response, err := u.client.Do(sent)
-	if err != nil {
-		return Response{}, unanswered(err)
-	}
-	defer response.Body.Close()
+	return sent, nil
+}
+
+func (u Upstream) read(response *http.Response) (Response, error) {
 	text, err := responseText(response, u.limit)
 	if err != nil {
 		return Response{}, unanswered(err)

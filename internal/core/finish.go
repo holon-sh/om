@@ -23,15 +23,16 @@ type Draft struct {
 	// tools reach.
 	Definitions map[string]json.RawMessage
 	// Candidates are the operations the protocol could compile, in the protocol's source order.
-	Candidates []Candidate
+	Candidates []Candidate[Operation]
+	Events     []Candidate[Subscription]
 	// Omitted are the operations the protocol could not compile.
 	Omitted []Omission
 }
 
 // Candidate is one compiled operation and the inputs it needs.
-type Candidate struct {
-	Operation Operation
-	Needs     []Need
+type Candidate[T any] struct {
+	Value T
+	Needs []Need
 	// Where names the operation in an omission, such as "GET /widgets".
 	Where string
 }
@@ -58,24 +59,16 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		return Catalog{}, nil, err
 	}
 	compiler := Catalog{Definitions: draft.Definitions}.compiler()
-	kept := map[string]Candidate{}
 	omitted := slices.Clone(draft.Omitted)
-	for i, candidate := range draft.Candidates {
-		name := candidate.Operation.Listing().Name
-		_, err := compiler.compile(candidate.Operation, strconv.Itoa(i))
-		if existing, taken := kept[name]; err == nil && taken {
-			err = fmt.Errorf("tool name %q is already used by %s", name, existing.Where)
-		}
-		if err == nil {
-			err = addInputs(inputs, candidate.Needs...)
-		}
-		if err != nil {
-			omitted = append(omitted, Omission{candidate.Where, err.Error()})
-			continue
-		}
-		kept[name] = candidate
-	}
-	if len(kept) == 0 {
+	kept := keep(draft.Candidates, "tool", inputs, &omitted, func(i int, o Operation) (string, error) {
+		_, err := compiler.compile(o, strconv.Itoa(i))
+		return o.Listing().Name, err
+	})
+	events := keep(draft.Events, "event type", inputs, &omitted, func(i int, s Subscription) (string, error) {
+		_, err := compiler.subscription(s, strconv.Itoa(i))
+		return s.Listing().Name, err
+	})
+	if len(kept) == 0 && len(events) == 0 {
 		err := errors.New("the API has no supported operations")
 		if len(omitted) != 0 {
 			err = fmt.Errorf("%w (first omission: %s)", err, omitted[0])
@@ -88,13 +81,22 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 	}
 	var roots []any
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
-		operation := kept[name].Operation
+		operation := kept[name].Value
 		catalog.Operations = append(catalog.Operations, operation)
 		var input, output any
 		listing := operation.Listing()
 		json.Unmarshal(listing.InputSchema, &input)
 		json.Unmarshal(listing.OutputSchema, &output)
 		roots = append(roots, input, output)
+	}
+	for _, name := range slices.Sorted(maps.Keys(events)) {
+		subscription := events[name].Value
+		catalog.Events = append(catalog.Events, subscription)
+		var input, payload any
+		listing := subscription.Listing()
+		json.Unmarshal(listing.InputSchema, &input)
+		json.Unmarshal(listing.PayloadSchema, &payload)
+		roots = append(roots, input, payload)
 	}
 	// compile has already reached every kept tool's definitions, so this cannot fail.
 	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
@@ -103,6 +105,25 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		catalog.Definitions[name] = draft.Definitions[name]
 	}
 	return catalog, omitted, nil
+}
+
+func keep[T any](candidates []Candidate[T], kind string, inputs map[string]Need, omitted *[]Omission, check func(i int, value T) (name string, err error)) map[string]Candidate[T] {
+	kept := map[string]Candidate[T]{}
+	for i, candidate := range candidates {
+		name, err := check(i, candidate.Value)
+		if existing, taken := kept[name]; err == nil && taken {
+			err = fmt.Errorf("%s name %q is already used by %s", kind, name, existing.Where)
+		}
+		if err == nil {
+			err = addInputs(inputs, candidate.Needs...)
+		}
+		if err != nil {
+			*omitted = append(*omitted, Omission{candidate.Where, err.Error()})
+			continue
+		}
+		kept[name] = candidate
+	}
+	return kept
 }
 
 func addInputs(inputs map[string]Need, values ...Need) error {

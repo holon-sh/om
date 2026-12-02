@@ -1,7 +1,9 @@
 package om_test
 
 import (
+	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -64,15 +67,15 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(model, &document); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":1,`)) {
-		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
+	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
+		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 2: %v", err)
 	}
 	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
 	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
-	for _, unserved := range []string{fmt.Sprintf(shaped, 2, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
+	for _, unserved := range []string{fmt.Sprintf(shaped, 1, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
@@ -91,8 +94,8 @@ func TestHandler(t *testing.T) {
 		}
 	}
 	for _, served := range []string{
-		fmt.Sprintf(shaped, 1, `"path":"/"`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
+		fmt.Sprintf(shaped, 2, `"path":"/"`),
+		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(served), &stored); err != nil {
@@ -103,12 +106,13 @@ func TestHandler(t *testing.T) {
 		}
 	}
 	for _, unsendable := range []string{
-		fmt.Sprintf(shaped, 1, oauth2), fmt.Sprintf(shaped, 1, inBody), fmt.Sprintf(shaped, 1, `"path":"@evil.test/x"`),
-		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"id"}]`),
-		fmt.Sprintf(shaped, 1, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":"subscription S { s }"`),
-		fmt.Sprintf(graphQLShaped, 1, `"document":""`),
-		`{"openapi":1,"graphql":1,"operations":[]}`,
+		fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(shaped, 2, inBody), fmt.Sprintf(shaped, 2, `"path":"@evil.test/x"`),
+		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"id"}]`),
+		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
+		fmt.Sprintf(shaped, 2, `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},"path":"@evil.test/x"`),
+		fmt.Sprintf(graphQLShaped, 2, `"document":"subscription S { s }"`),
+		fmt.Sprintf(graphQLShaped, 2, `"document":""`),
+		`{"openapi":2,"graphql":2,"operations":[]}`,
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {
 			t.Fatalf("decoded a model this version cannot serve: %s", unsendable)
@@ -120,7 +124,7 @@ func TestHandler(t *testing.T) {
 	}
 	for keyword, served := range map[string]bool{"$comment": true, "$schema": false, "$dynamicRef": false} {
 		var stored om.Document
-		err := json.Unmarshal(fmt.Appendf(nil, shaped, 1, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
+		err := json.Unmarshal(fmt.Appendf(nil, shaped, 2, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
 		if err == nil {
 			_, err = stored.Handler(lookup, upstream.Client().Transport)
 		}
@@ -247,25 +251,12 @@ func TestHandler(t *testing.T) {
 		}
 	}
 
-	wire, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+
-		`"name":"update-widget","arguments":{"id":"a","body":{"name":"next"}},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",`+
-		`"io.modelcontextprotocol/clientInfo":{"name":"test","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	wire.Header = http.Header{
-		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
-		"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {"tools/call"}, "Mcp-Name": {"update-widget"},
-	}
-	response, err := http.DefaultClient.Do(wire)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var reply struct{ Result struct{ ResultType string } }
-	err = json.NewDecoder(response.Body).Decode(&reply)
-	_ = response.Body.Close()
-	if err != nil || reply.Result.ResultType != "complete" {
-		t.Fatalf("a 2026-07-28 tools/call result went out with resultType %q: %v", reply.Result.ResultType, err)
+	answer(t, wire(t.Context(), endpoint, "tools/call", "update-widget", map[string]any{
+		"name": "update-widget", "arguments": map[string]any{"id": "a", "body": map[string]any{"name": "next"}},
+	}), &reply)
+	if reply.Result.ResultType != "complete" {
+		t.Fatalf("a 2026-07-28 tools/call result went out with resultType %q", reply.Result.ResultType)
 	}
 
 	late, _ := connect(t, document, lookup, timedOut{})
@@ -277,6 +268,243 @@ func TestHandler(t *testing.T) {
 	delete(inputs, "OM_SERVER")
 	if result := call("update-widget", map[string]any{"id": "a", "body": map[string]string{"name": "next"}}); !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "OM_SERVER") {
 		t.Fatalf("a call to a server variable's HTTP default: %+v", result.Content[0])
+	}
+}
+
+func TestEvents(t *testing.T) {
+	const tick = `{"type": "object", "required": ["data"], "properties": {"event": {"const": "tick"}, "id": {"type": "string"},
+  "data": {"type": "string", "contentMediaType": "application/json", "contentSchema": {"type": "object", "properties": {"n": {"type": "integer"}}}}}}`
+	const api = `openapi: 3.2.0
+info: {title: Rates, version: '1'}
+servers: [{url: 'https://rates.example.test'}]
+components:
+  parameters:
+    resume: {name: Last-Event-ID, in: header, schema: {type: string}}
+paths:
+  /rate:
+    get:
+      operationId: rate
+      parameters: [{$ref: '#/components/parameters/resume'}]
+      responses:
+        '200':
+          description: The rate, now or as it changes
+          content:
+            application/json: {schema: {type: object, properties: {rate: {type: number}}}}
+            text/event-stream: {}
+  /ticks:
+    get:
+      operationId: ticks
+      summary: One event per tick
+      parameters: [{name: symbol, in: query, required: true, schema: {type: string}}, {$ref: '#/components/parameters/resume'}]
+      responses: {'200': {description: Ticks, content: {text/event-stream: {itemSchema: ` + tick + `}}}}
+  /orders:
+    post:
+      operationId: order
+      responses: {'200': {description: The order's fills, content: {text/event-stream: {}}}}
+`
+	resumed, closed := make(chan string, 16), make(chan struct{}, 16)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		symbol, last := r.URL.Query().Get("symbol"), r.Header.Get("Last-Event-ID")
+		resumed <- cmp.Or(last, "none")
+		switch symbol {
+		case "denied":
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, "No access")
+			return
+		case "down":
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		switch {
+		case symbol == "huge":
+			fmt.Fprintf(w, "data: %s\n\n", strings.Repeat("x", 1<<20))
+			return
+		case symbol == "odd":
+			fmt.Fprint(w, "event: other\ndata: {}\n\nid: 7\nevent: tick\ndata: {\"n\":7}\n\n")
+			return
+		case last == "":
+			fmt.Fprint(w, "id: 1\nevent: tick\ndata: {\"n\":1}\n\nid: 2\nevent: tick\ndata: {\"n\":2}\n\n")
+		default:
+			fmt.Fprint(w, ": keep-alive\n\nevent: ping\n\ndata: {\"n\":3}\n\n")
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		closed <- struct{}{}
+	}))
+	defer upstream.Close()
+
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := json.Marshal(compiled.Document)
+	var document om.Document
+	if err == nil {
+		err = json.Unmarshal(model, &document)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	document.Server = upstream.URL
+	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
+	if _, declared := session.InitializeResult().Capabilities.Extensions["io.modelcontextprotocol/events"]; !declared {
+		t.Fatal("a server with event types does not declare the Events extension")
+	}
+	tools := map[string]bool{}
+	for tool, err := range session.Tools(t.Context(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		input, err := json.Marshal(tool.InputSchema)
+		tools[tool.Name] = err == nil && bytes.Contains(input, []byte("Last-Event-ID"))
+	}
+	if want := map[string]bool{"order": false, "rate": true}; !reflect.DeepEqual(tools, want) {
+		t.Fatalf("tools, by whether Last-Event-ID is an argument: %v, want %v", tools, want)
+	}
+
+	var list struct {
+		Result struct{ Events []map[string]any }
+	}
+	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &list)
+	var want []map[string]any
+	if err := json.Unmarshal([]byte(`[
+  {"name": "rate", "delivery": ["push"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+    "payloadSchema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "string"}, "event": {"type": "string"}, "id": {"type": "string"}}}},
+  {"name": "ticks", "description": "One event per tick", "delivery": ["push"], "payloadSchema": `+tick+`,
+    "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"], "additionalProperties": false}}
+]`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(list.Result.Events, want) {
+		t.Fatalf("events/list: %v", list.Result.Events)
+	}
+
+	type frame struct {
+		Method string
+		Params struct {
+			Cursor      *string
+			Truncated   bool
+			HeartbeatMs int
+			EventID     string
+			Name        string
+			Data        json.RawMessage
+			Error       struct{ Code int }
+			Meta        struct {
+				SubscriptionID int `json:"io.modelcontextprotocol/subscriptionId"`
+			} `json:"_meta"`
+		}
+		Result *struct{ ResultType string }
+	}
+	ticks := func(symbol string, cursor any) map[string]any {
+		return map[string]any{"name": "ticks", "arguments": map[string]any{"symbol": symbol}, "cursor": cursor}
+	}
+	subscribe := func(params map[string]any, want int) (frames []frame) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		response, err := http.DefaultClient.Do(wire(ctx, endpoint, "events/stream", "ticks", params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		if response.Header.Get("Content-Type") != "text/event-stream" {
+			body, _ := io.ReadAll(response.Body)
+			t.Fatalf("events/stream did not stream: HTTP %d %s", response.StatusCode, body)
+		}
+		for lines := bufio.NewScanner(response.Body); len(frames) < want && lines.Scan(); {
+			if lines.Text() == "" {
+				continue
+			}
+			data, isData := strings.CutPrefix(lines.Text(), "data: ")
+			var f frame
+			if !isData || json.Unmarshal([]byte(data), &f) != nil || f.Result == nil && f.Params.Meta.SubscriptionID != 7 {
+				t.Fatalf("not a frame of subscription 7: %q", lines.Text())
+			}
+			frames = append(frames, f)
+		}
+		return frames
+	}
+	event := func(f frame, id, data, cursor string) bool {
+		return f.Method == "notifications/events/event" && f.Params.Name == "ticks" && (id == "" || f.Params.EventID == id) &&
+			string(f.Params.Data) == data && f.Params.Cursor != nil && strings.HasSuffix(*f.Params.Cursor, ":"+cursor)
+	}
+
+	first := subscribe(ticks("EURUSD", nil), 3)
+	if active := first[0].Params; first[0].Method != "notifications/events/active" || active.Cursor == nil || !strings.HasSuffix(*active.Cursor, ":") ||
+		active.Truncated || active.HeartbeatMs != 30_000 {
+		t.Fatalf("a subscription from now was not confirmed at the position of now: %+v", first[0])
+	}
+	if !event(first[1], "1", `{"data":"{\"n\":1}","event":"tick","id":"1"}`, "1") || !event(first[2], "2", `{"data":"{\"n\":2}","event":"tick","id":"2"}`, "2") {
+		t.Fatalf("the API's events: %+v", first[1:])
+	}
+	if from := <-resumed; from != "none" {
+		t.Fatalf("a subscription from now asked the API to resume after %q", from)
+	}
+	<-closed
+	again := subscribe(ticks("EURUSD", *first[2].Params.Cursor), 2)
+	if from := <-resumed; from != "2" || *again[0].Params.Cursor != *first[2].Params.Cursor || again[0].Params.Truncated {
+		t.Fatalf("a subscription did not resume after its cursor: the API was sent %q, and confirmed %+v", from, again[0].Params)
+	}
+	if <-closed; !event(again[1], "", `{"data":"{\"n\":3}"}`, "2") || again[1].Params.EventID == "2" {
+		t.Fatalf("an event without an id: %+v", again[1])
+	}
+	subscribe(ticks("EURUSD", *again[1].Params.Cursor), 1)
+	if from := <-resumed; from != "2" {
+		t.Fatalf("an event without an id took the client's cursor: the API was asked to resume after %q", from)
+	}
+	<-closed
+	stale := ticks("EURUSD", "1000:2")
+	stale["maxAgeMs"] = 60_000
+	if active := subscribe(stale, 1)[0].Params; !active.Truncated || active.Cursor == nil || !strings.HasSuffix(*active.Cursor, ":") || <-resumed != "none" {
+		t.Fatalf("a cursor older than maxAgeMs did not start from now, truncated: %+v", active)
+	}
+	<-closed
+	for symbol, want := range map[string][]string{
+		"odd":  {"active", "error -32603", "event", "complete"},
+		"huge": {"active", "terminated -32025", "complete"},
+	} {
+		var got []string
+		for _, f := range subscribe(ticks(symbol, nil), 10) {
+			name := strings.TrimPrefix(f.Method, "notifications/events/")
+			if f.Result != nil {
+				name = f.Result.ResultType
+			}
+			if f.Params.Error.Code != 0 {
+				name += fmt.Sprint(" ", f.Params.Error.Code)
+			}
+			got = append(got, name)
+		}
+		if <-resumed; !slices.Equal(got, want) {
+			t.Fatalf("the stream of %s: %v, want %v", symbol, got, want)
+		}
+	}
+
+	for _, test := range []struct {
+		name, method, header string
+		params               map[string]any
+		status, code         int
+		data                 string
+	}{
+		{"an unknown event type", "events/stream", "missing", map[string]any{"name": "missing"}, 200, -32023, `{"kind":"event"}`},
+		{"arguments the input schema refuses", "events/stream", "ticks", map[string]any{"name": "ticks", "arguments": map[string]any{}}, 400, -32602, ""},
+		{"a cursor om did not issue", "events/stream", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
+		{"an Mcp-Name that is not the event type's", "events/stream", "rate", ticks("EURUSD", nil), 400, -32020, ""},
+		{"poll delivery", "events/poll", "ticks", map[string]any{"name": "ticks"}, 200, -32026, `{"feature":"deliveryMode","value":"poll"}`},
+		{"a webhook to remove", "events/unsubscribe", "ticks", map[string]any{"name": "ticks"}, 200, -32023, `{"kind":"subscription"}`},
+		{"an API that refuses the principal", "events/stream", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
+		{"an API that fails", "events/stream", "ticks", ticks("down", nil), 200, -32603, `{"reason":"HTTP 503"}`},
+	} {
+		var reply struct {
+			Error struct {
+				Code int
+				Data json.RawMessage
+			}
+		}
+		if status := answer(t, wire(t.Context(), endpoint, test.method, test.header, test.params), &reply); status != test.status ||
+			reply.Error.Code != test.code || test.data != "" && string(reply.Error.Data) != test.data {
+			t.Errorf("%s: HTTP %d, error %d %s", test.name, status, reply.Error.Code, reply.Error.Data)
+		}
 	}
 }
 
@@ -497,6 +725,36 @@ func connect(t *testing.T, document om.Document, lookup func(context.Context, st
 	return session, server.URL
 }
 
+func wire(ctx context.Context, endpoint, method, name string, params map[string]any) *http.Request {
+	params["_meta"] = map[string]any{
+		"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{},
+		"io.modelcontextprotocol/clientInfo": map[string]any{"name": "test", "version": "1"},
+	}
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": method, "params": params})
+	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	request.Header = http.Header{
+		"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"},
+		"Mcp-Protocol-Version": {"2026-07-28"}, "Mcp-Method": {method},
+	}
+	if name != "" {
+		request.Header.Set("Mcp-Name", name)
+	}
+	return request
+}
+
+func answer(t *testing.T, request *http.Request, reply any) int {
+	t.Helper()
+	response, err := http.DefaultClient.Do(request)
+	if err == nil {
+		defer response.Body.Close()
+		err = json.NewDecoder(response.Body).Decode(reply)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response.StatusCode
+}
+
 // TestLargeOutputSchema serves a tool whose output schema is larger than a page of tools/list only with the definition
 // it references, as its input schema is: it is listed without the output schema, and its results are still structured
 // and checked against it.
@@ -510,10 +768,16 @@ paths:
       operationId: large
       requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Large'}}}}
       responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Large'}}}}}
+    get:
+      operationId: changes
+      responses: {'200': {description: ok, content: {text/event-stream: {itemSchema: {$ref: '#/components/schemas/Large'}}}}}
   /small:
     get:
       operationId: small
-      responses: {'200': {description: ok, content: {application/json: {schema: {$ref: '#/components/schemas/Small'}}}}}
+      responses:
+        '200':
+          description: ok
+          content: {application/json: {schema: {$ref: '#/components/schemas/Small'}}, text/event-stream: {itemSchema: {$ref: '#/components/schemas/Small'}}}
 components:
   schemas:
     Large: {type: object, properties: {id: {type: string}}, description: %s}
@@ -523,15 +787,15 @@ components:
 	if err != nil {
 		t.Fatal(err)
 	}
-	answer := `{"id": "a"}`
+	body := `{"id": "a"}`
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, answer)
+		fmt.Fprint(w, body)
 	}))
 	defer upstream.Close()
 	document := compiled.Document
 	document.Server = upstream.URL
-	session, _ := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
+	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
 	listed := map[string]bool{}
 	for tool, err := range session.Tools(t.Context(), nil) {
 		if err != nil {
@@ -542,6 +806,22 @@ components:
 	if want := map[string]bool{"large": false, "small": true}; !reflect.DeepEqual(listed, want) {
 		t.Fatalf("listed with an output schema: %v, want %v", listed, want)
 	}
+	var events struct {
+		Result struct {
+			Events []struct {
+				Name          string
+				PayloadSchema map[string]any
+			}
+		}
+	}
+	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &events)
+	anyObject := map[string]bool{}
+	for _, event := range events.Result.Events {
+		anyObject[event.Name] = reflect.DeepEqual(event.PayloadSchema, map[string]any{"type": "object"})
+	}
+	if want := map[string]bool{"changes": true, "small": false}; !reflect.DeepEqual(anyObject, want) {
+		t.Fatalf("listed with any object as the payload: %v, want %v", anyObject, want)
+	}
 	if tool, err := document.Tool("large"); err != nil || len(tool.InputSchema.(json.RawMessage)) < 256<<10 {
 		t.Fatalf("a tool lost its large input schema: %v", err)
 	}
@@ -549,7 +829,7 @@ components:
 	if err != nil || result.IsError || !reflect.DeepEqual(result.StructuredContent, map[string]any{"id": "a"}) {
 		t.Fatalf("a result whose schema is not listed lost its structure: %+v, %v", result, err)
 	}
-	answer = `{"id": 1}`
+	body = `{"id": 1}`
 	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "large"}); err != nil || !result.IsError {
 		t.Fatalf("a result was not checked against a schema that is not listed: %+v, %v", result, err)
 	}

@@ -65,6 +65,10 @@ om serve https://api.example.com
 om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
 ```
 
+### Event streams
+
+A GET whose response is `text/event-stream` is served as an event type of the [MCP Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415), delivered by push. A client that reconnects resumes from its cursor, which om sends to the API as `Last-Event-ID`.
+
 ### Large APIs
 
 An API too large for one page of `tools/list` is served as three tools, `search`, `describe` and `call`, so an agent loads only the tools it needs. This is inspired by [RAG-MCP](https://arxiv.org/abs/2505.03275), [MCP-Zero](https://arxiv.org/abs/2506.01056), and [Claude tool search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) to minimize context bloat.

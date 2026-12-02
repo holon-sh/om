@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -29,20 +30,33 @@ func (c Catalog) compiler() compiler {
 
 // compile is the tool that serves o. id must be unique among the operations c compiles.
 func (c compiler) compile(o Operation, id string) (tool, error) {
-	listing, t := o.Listing(), tool{Operation: o}
-	if !toolName.MatchString(listing.Name) {
-		return tool{}, fmt.Errorf("%q is not an MCP tool name", listing.Name)
+	listing := o.Listing()
+	input, output, err := c.schemas(listing.Name, id, listing.InputSchema, "output", listing.OutputSchema)
+	return tool{o, input, output}, err
+}
+
+func (c compiler) subscription(s Subscription, id string) (eventType, error) {
+	listing := s.Listing()
+	if listing.PayloadSchema == nil {
+		return eventType{}, errors.New("no payload schema")
 	}
-	var err error
-	if t.input, err = c.input.compile(listing.InputSchema, id); err != nil {
-		return tool{}, fmt.Errorf("input schema: %w", err)
+	input, payload, err := c.schemas(listing.Name, "events/"+id, listing.InputSchema, "payload", listing.PayloadSchema)
+	return eventType{s, input, payload}, err
+}
+
+func (c compiler) schemas(name, id string, input json.RawMessage, result string, output json.RawMessage) (in, out *jsonschema.Schema, err error) {
+	if !toolName.MatchString(name) {
+		return nil, nil, fmt.Errorf("%q is not an MCP tool name", name)
 	}
-	if listing.OutputSchema != nil {
-		if t.output, err = c.output.compile(listing.OutputSchema, id); err != nil {
-			return tool{}, fmt.Errorf("output schema: %w", err)
+	if in, err = c.input.compile(input, id); err != nil {
+		return nil, nil, fmt.Errorf("input schema: %w", err)
+	}
+	if output != nil {
+		if out, err = c.output.compile(output, id); err != nil {
+			return nil, nil, fmt.Errorf("%s schema: %w", result, err)
 		}
 	}
-	return t, nil
+	return in, out, nil
 }
 
 // direction compiles schemas of inputs, or of outputs. They share one copy of each definition, a resource of its own,

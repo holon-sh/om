@@ -12,6 +12,7 @@ package graphql
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -23,7 +24,11 @@ import (
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
 // "graphql". Raising it strands stored GraphQL models only.
-const Format = 1
+const Format = 2
+
+func DecodeEvents(json.RawMessage) ([]core.Subscription, error) {
+	return nil, errors.New("this version of om serves no GraphQL event types")
+}
 
 // Operation is one named operation of a trusted document: the tool it is listed as and the document om sends for it.
 //

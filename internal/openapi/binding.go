@@ -20,7 +20,7 @@ import (
 // Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
 // including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
 // model then needs compiling again, and no other protocol's model is affected.
-const Format = 1
+const Format = 2
 
 // Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
 type Operation struct {
@@ -77,22 +77,29 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	}
 	decoded := make([]core.Operation, len(operations))
 	for i, o := range operations {
-		if !strings.HasPrefix(o.Path, "/") {
-			return nil, fmt.Errorf("operation %s: path %q does not begin with \"/\"", o.Name, o.Path)
-		}
-		for _, p := range o.Parameters {
-			if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) {
-				return nil, fmt.Errorf("operation %s: parameter %q has unknown location %q", o.Name, p.Name, p.In)
-			}
-			for name, field := range p.Fields {
-				if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, field.In) {
-					return nil, fmt.Errorf("operation %s: field %q has unknown location %q", o.Name, name, field.In)
-				}
-			}
+		if err := sendable(o.Name, o.Path, o.Parameters); err != nil {
+			return nil, err
 		}
 		decoded[i] = o
 	}
 	return decoded, nil
+}
+
+func sendable(name, path string, parameters []Parameter) error {
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
+	}
+	for _, p := range parameters {
+		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) {
+			return fmt.Errorf("operation %s: parameter %q has unknown location %q", name, p.Name, p.In)
+		}
+		for field, style := range p.Fields {
+			if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, style.In) {
+				return fmt.Errorf("operation %s: field %q has unknown location %q", name, field, style.In)
+			}
+		}
+	}
+	return nil
 }
 
 // Annotations follow HTTP's method semantics: GET, HEAD and OPTIONS are safe, PUT and DELETE idempotent.

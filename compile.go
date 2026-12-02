@@ -19,6 +19,11 @@ type Source interface {
 
 // OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
 // are the credentials each operation sends.
+//
+// A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
+// [describes a server-sent event].
+//
+// [describes a server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type OpenAPI struct {
 	// Data is the document, as JSON or YAML.
 	Data []byte
@@ -140,7 +145,7 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 	}
 	return Compiled{Document: Document{
 		Title: draft.Title, Version: draft.Version, Description: draft.Description, Server: catalog.Server, Inputs: catalog.Inputs,
-		format: format{p.key, p.version}, definitions: catalog.Definitions, operations: catalog.Operations,
+		format: format{p.key, p.version}, definitions: catalog.Definitions, operations: catalog.Operations, events: catalog.Events,
 	}, Omitted: omitted}, nil
 }
 
