@@ -50,9 +50,9 @@ func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
 	return decoded, nil
 }
 
-// Request is the GET the operation's tool would send for the same arguments, asking for the stream. A cursor is the
-// last event ID the client received, sent as [Last-Event-ID], which is how an event stream resumes. No event ID holds
-// a NUL, CR or LF, so a cursor with one is not one om issued.
+// Request is the GET the operation's tool would send for the same arguments, whose answer is the stream core asks for.
+// A cursor is the last event ID the client received, sent as [Last-Event-ID], which is how an event stream resumes. No
+// event ID holds a NUL, CR or LF, so a cursor with one is not one om issued.
 //
 // [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
 func (s Subscription) Request(arguments json.RawMessage, cursor string) (core.Request, error) {
@@ -60,7 +60,6 @@ func (s Subscription) Request(arguments json.RawMessage, cursor string) (core.Re
 	if err != nil {
 		return core.Request{}, err
 	}
-	request.Header.Set("Accept", core.EventStream)
 	switch {
 	case strings.ContainsAny(cursor, "\x00\r\n"):
 		return core.Request{}, core.Refusal("The cursor is not one om issued.")
@@ -69,6 +68,9 @@ func (s Subscription) Request(arguments json.RawMessage, cursor string) (core.Re
 	}
 	return request, nil
 }
+
+// Refused is the status and body, as [Operation.Result] refuses an answer.
+func (s Subscription) Refused(response core.Response) core.Refusal { return response.Refusal() }
 
 // Replays is true: a server-sent event stream resumes after a [Last-Event-ID], and a document does not say whether
 // its API honors one.

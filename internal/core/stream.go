@@ -274,7 +274,7 @@ func (s *subscription) serve(ctx context.Context, w http.ResponseWriter, upstrea
 	select {
 	case err := <-opened:
 		if err != nil {
-			respond(w, s.id, unopened(err))
+			respond(w, s.id, s.unopened(err))
 			return
 		}
 	case <-grace.C:
@@ -292,16 +292,16 @@ type read struct {
 }
 
 // unopened is the Events error for an API that did not open its stream: Forbidden for 403, which ends a subscription,
-// and otherwise an upstream error a client retries.
-func unopened(err error) *jsonrpc.Error {
+// and otherwise an upstream error a client retries. Its reason is the event type's [Subscription.Refused].
+func (s *subscription) unopened(err error) *jsonrpc.Error {
 	var answer Unopened
 	switch {
 	case !errors.As(err, &answer):
 		return upstreamError(refusalOf(err))
 	case answer.Status == http.StatusForbidden:
-		return eventsError(codeForbidden, "Forbidden", map[string]string{"reason": string(answer.Refusal())})
+		return eventsError(codeForbidden, "Forbidden", map[string]string{"reason": string(s.event.Refused(answer.Response))})
 	}
-	return upstreamError(answer.Refusal())
+	return upstreamError(s.event.Refused(answer.Response))
 }
 
 func upstreamError(reason Refusal) *jsonrpc.Error {
@@ -346,7 +346,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 				opened = nil
 				continue
 			}
-			refusal, method := unopened(err), "error"
+			refusal, method := s.unopened(err), "error"
 			if refusal.Code == codeForbidden {
 				method = "terminated"
 			}

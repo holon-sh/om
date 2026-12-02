@@ -274,7 +274,8 @@ func TestHandler(t *testing.T) {
 
 // TestEvents serves an API's event streams as MCP event types, delivered by push: a GET that only streams is an event
 // type, a GET that also answers JSON is a tool and an event type, and a POST that streams stays a tool. A client
-// subscribes, resumes after its cursor, and is refused as the Events extension says, all through Handler.
+// subscribes, resumes after its cursor, and is refused as the Events extension says, all through Handler. A GraphQL
+// subscription is an event type too, read over GraphQL over SSE, whose events have no cursor.
 func TestEvents(t *testing.T) {
 	const tick = `{"type": "object", "required": ["data"], "properties": {"event": {"const": "tick"}, "id": {"type": "string"},
   "data": {"type": "string", "contentMediaType": "application/json", "contentSchema": {"type": "object", "properties": {"n": {"type": "integer"}}}}}}`
@@ -402,8 +403,11 @@ paths:
 			EventID     string
 			Name        string
 			Data        json.RawMessage
-			Error       struct{ Code int }
-			Meta        struct {
+			Error       struct {
+				Code int
+				Data struct{ Reason string }
+			}
+			Meta struct {
 				SubscriptionID int `json:"io.modelcontextprotocol/subscriptionId"`
 			} `json:"_meta"`
 		}
@@ -444,6 +448,19 @@ paths:
 		return f.Method == "notifications/events/event" && f.Params.Name == "ticks" && (id == "" || f.Params.EventID == id) &&
 			string(f.Params.Data) == data && f.Params.Cursor != nil && strings.HasSuffix(*f.Params.Cursor, ":"+cursor)
 	}
+	outline := func(frames []frame) (names []string) {
+		for _, f := range frames {
+			name := strings.TrimPrefix(f.Method, "notifications/events/")
+			if f.Result != nil {
+				name = f.Result.ResultType
+			}
+			if f.Params.Error.Code != 0 {
+				name += fmt.Sprint(" ", f.Params.Error.Code)
+			}
+			names = append(names, name)
+		}
+		return names
+	}
 
 	first := subscribe(ticks("EURUSD", nil), 3)
 	if active := first[0].Params; first[0].Method != "notifications/events/active" || active.Cursor == nil || !strings.HasSuffix(*active.Cursor, ":") ||
@@ -479,17 +496,7 @@ paths:
 		"odd":  {"active", "error -32603", "event", "complete"},
 		"huge": {"active", "terminated -32025", "complete"},
 	} {
-		var got []string
-		for _, f := range subscribe(ticks(symbol, nil), 10) {
-			name := strings.TrimPrefix(f.Method, "notifications/events/")
-			if f.Result != nil {
-				name = f.Result.ResultType
-			}
-			if f.Params.Error.Code != 0 {
-				name += fmt.Sprint(" ", f.Params.Error.Code)
-			}
-			got = append(got, name)
-		}
+		got := outline(subscribe(ticks(symbol, nil), 10))
 		if <-resumed; !slices.Equal(got, want) {
 			t.Fatalf("the stream of %s: %v, want %v", symbol, got, want)
 		}
@@ -526,6 +533,95 @@ paths:
 			reply.Error.Code != test.code || test.data != "" && string(reply.Error.Data) != test.data {
 			t.Errorf("%s: HTTP %d, error %d %s", test.name, status, reply.Error.Code, reply.Error.Data)
 		}
+	}
+
+	type request struct {
+		method, accept, operationName, variables string
+	}
+	requests := make(chan request, 4)
+	graphQL := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			OperationName string
+			Variables     json.RawMessage
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		requests <- request{r.Method, r.Header.Get("Accept"), body.OperationName, string(body.Variables)}
+		if strings.Contains(string(body.Variables), "elsewhere") {
+			w.Header().Set("Content-Type", "application/json")
+			fmt.Fprint(w, `{"data":null,"errors":[{"message":"Subscriptions are not supported on this transport."}]}`)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		const (
+			result       = "event:next\ndata:{\"data\":{\"ticks\":{\"n\":1}}}\n\n"
+			undefined    = "event: ping\ndata: {}\n\n"
+			mistyped     = "event: next\ndata: {\"data\":{\"ticks\":{\"n\":\"one\"}}}\n\n"
+			requestError = "event:next\ndata:{\"errors\":[{\"message\":\"Unknown symbol\"}]}\n\n"
+			complete     = "event:complete\ndata:\n\n"
+		)
+		events := result + undefined + mistyped
+		if strings.Contains(string(body.Variables), "unknown") {
+			events = requestError
+		}
+		fmt.Fprint(w, events+complete)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	defer graphQL.Close()
+	compiled, err = om.Compile(t.Context(), om.GraphQL{
+		Endpoint: graphQL.URL, Subscriptions: om.GraphQLOverSSE{},
+		Schema: []byte("type Query { rate: Float } type Tick { n: Int! } type Subscription { ticks(symbol: String!): Tick! }"),
+		Operations: map[string][]byte{"ticks.graphql": []byte(`
+subscription ticks($symbol: String!) { ... on Subscription { ticks(symbol: $symbol) { n } } }
+subscription Aliased { ...Ticks other: ticks(symbol: "B") { n } }
+subscription Skipped($no: Boolean!) { ticks(symbol: "A") @skip(if: $no) { n } }
+subscription Typename { __typename }
+fragment Ticks on Subscription { ticks(symbol: "A") { n } }
+`)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var omitted []string
+	for _, omission := range compiled.Omitted {
+		omitted = append(omitted, omission.Operation)
+	}
+	if want := []string{"subscription Aliased", "subscription Skipped", "subscription Typename"}; !slices.Equal(omitted, want) {
+		t.Fatalf("subscriptions that do not select exactly one root field, whatever the variables: omitted %v, want %v", omitted, want)
+	}
+	model, err = json.Marshal(compiled.Document)
+	if err == nil {
+		err = json.Unmarshal(model, &document)
+	}
+	if again, _ := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.Contains(model, []byte(`"events":[{"name":"ticks"`)) {
+		t.Fatalf("a GraphQL model with event types did not round-trip: %v", err)
+	}
+	_, endpoint = connect(t, document, func(context.Context, string) (string, bool) { return "", false }, graphQL.Client().Transport)
+	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &list)
+	if len(list.Result.Events) != 1 || list.Result.Events[0]["name"] != "ticks" {
+		t.Fatalf("events/list of a GraphQL API: %v", list.Result.Events)
+	}
+	streamed := subscribe(ticks("EURUSD", "1000:2"), 10)
+	if got, want := outline(streamed), []string{"active", "event", "error -32603", "complete"}; !slices.Equal(got, want) ||
+		streamed[0].Params.Cursor != nil || streamed[0].Params.Truncated || string(streamed[1].Params.Data) != `{"data":{"ticks":{"n":1}}}` || streamed[1].Params.Cursor != nil {
+		t.Fatalf("a GraphQL subscription that cannot resume, whose root field is under a type condition, and whose stream complete ends while the connection stays open: %v, want %v: %+v",
+			got, want, streamed)
+	}
+	if sent := <-requests; sent != (request{http.MethodPost, "text/event-stream", "ticks", `{"symbol":"EURUSD"}`}) {
+		t.Fatalf("the GraphQL over SSE request: %+v", sent)
+	}
+	refused := subscribe(ticks("unknown", nil), 10)
+	<-requests
+	if got, want := outline(refused), []string{"active", "error -32603", "complete"}; !slices.Equal(got, want) ||
+		!strings.Contains(refused[1].Params.Error.Data.Reason, "Unknown symbol") {
+		t.Fatalf("a GraphQL request error, sent on an accepted stream: %v, want %v: %+v", got, want, refused)
+	}
+	var reply struct {
+		Error struct{ Data struct{ Reason string } }
+	}
+	answer(t, wire(t.Context(), endpoint, "events/stream", "ticks", ticks("elsewhere", nil)), &reply)
+	if <-requests; reply.Error.Data.Reason != "The GraphQL API answered HTTP 200:\n- Subscriptions are not supported on this transport." {
+		t.Fatalf("a GraphQL API that answers a subscription without a stream is not refused as a query would be: %q", reply.Error.Data.Reason)
 	}
 }
 

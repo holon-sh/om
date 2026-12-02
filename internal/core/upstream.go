@@ -65,8 +65,8 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 }
 
 // Unopened is the answer of an API that did not open an event stream: any status but 200, or any media type but
-// text/event-stream, which the [event stream] processing model fails a connection for. Its Refusal is what an agent
-// reads for the same answer to a tool call.
+// text/event-stream, which the [event stream] processing model fails a connection for. [Subscription.Refused] reads
+// it as a tool call of the same protocol would.
 //
 // [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
 type Unopened struct{ Response }
@@ -77,11 +77,12 @@ func (u Unopened) Error() string { return string(u.Refusal()) }
 // which is as far away as the event is large.
 const Oversized Refusal = "An upstream event exceeds 1 MiB."
 
-// Subscribe sends request and holds its answer open as an event stream, which ranging over the result reads. Where
-// [Upstream.Exchange] bounds a whole exchange, Subscribe bounds what a stream allows: no redirects, and 1 MiB for each
-// event. It sets no deadline for the answer to begin, since an API may send its headers with its first event; the
-// caller decides how long to wait before it tells its client. The stream itself lasts until ctx ends, the API ends
-// it, or the caller stops ranging, each of which closes the connection.
+// Subscribe sends request, asking for text/event-stream, the one answer it opens, and holds that answer open as an
+// event stream, which ranging over the result reads. Where [Upstream.Exchange] bounds a whole exchange, Subscribe
+// bounds what a stream allows: no redirects, and 1 MiB for each event. It sets no deadline for the answer to begin,
+// since an API may send its headers with its first event; the caller decides how long to wait before it tells its
+// client. The stream itself lasts until ctx ends, the API ends it, or the caller stops ranging, each of which closes
+// the connection.
 //
 // The server URL, the credentials and the User-Agent are those of an Exchange, read once, as the stream opens: a
 // credential that expires ends the stream when the API closes it, and the client's next events/stream reads a fresh
@@ -96,6 +97,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Ite
 	if err != nil {
 		return nil, err
 	}
+	sent.Header.Set("Accept", EventStream)
 	// The client's Timeout would end the stream with the exchange's 30 seconds.
 	client := *u.client
 	client.Timeout = 0

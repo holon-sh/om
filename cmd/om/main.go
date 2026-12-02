@@ -23,7 +23,7 @@ import (
 
 const usage = `Usage:
   om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
-  om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...`
+  om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] [-subscriptions sse] <GraphQL endpoint> <operations file>...`
 
 func main() {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
@@ -46,6 +46,14 @@ func main() {
 	flags.Func("schema", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset", set(&schema))
 	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL API as a bearer token")
 	flags.Func("header", "send OM_<NAME> to the GraphQL API in this header", set(&header))
+	var subscriptions om.SubscriptionTransport
+	flags.Func("subscriptions", "serve GraphQL subscriptions as event types, which the API delivers over sse (GraphQL over SSE)", func(given string) error {
+		if given != "sse" {
+			return errors.New(`is not "sse"`)
+		}
+		subscriptions = om.GraphQLOverSSE{}
+		return nil
+	})
 	var search *bool
 	flags.BoolFunc("search", "list search, describe and call instead of every tool; when unset, only if the tools do not fit on one page of tools/list", func(given string) error {
 		on, err := strconv.ParseBool(given)
@@ -58,7 +66,7 @@ func main() {
 	}
 	flags.Parse(os.Args[2:])
 	ctx := context.Background()
-	compiled, err := compile(ctx, flags.Args(), schema, *bearer, header)
+	compiled, err := compile(ctx, flags.Args(), schema, *bearer, header, subscriptions)
 	if errors.Is(err, errUsage) {
 		flags.Usage()
 		os.Exit(2)
@@ -79,7 +87,7 @@ var errUsage = errors.New("usage")
 // compile compiles the one source the arguments name: an OpenAPI description when there is one argument and no GraphQL
 // flag, and otherwise a GraphQL endpoint followed by its operations files. The GraphQL schema is the -schema file, or
 // the endpoint's answer to introspection, asked with the credential the tools will send.
-func compile(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Compiled, error) {
+func compile(ctx context.Context, args []string, schema string, bearer bool, header string, subscriptions om.SubscriptionTransport) (om.Compiled, error) {
 	var credential om.Credential
 	switch {
 	case bearer && header != "":
@@ -90,12 +98,12 @@ func compile(ctx context.Context, args []string, schema string, bearer bool, hea
 		credential = om.APIKeyHeader{Name: header}
 	}
 	switch {
-	case len(args) == 1 && schema == "" && credential == nil:
+	case len(args) == 1 && schema == "" && credential == nil && subscriptions == nil:
 		return compileOpenAPI(ctx, args[0])
 	case len(args) < 2:
 		return om.Compiled{}, errUsage
 	}
-	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}, Credential: credential}
+	source := om.GraphQL{Endpoint: args[0], Operations: map[string][]byte{}, Credential: credential, Subscriptions: subscriptions}
 	for _, path := range args[1:] {
 		data, err := os.ReadFile(path)
 		if err != nil {

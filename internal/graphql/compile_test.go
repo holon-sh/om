@@ -70,7 +70,7 @@ query Invalid { viewer { nmae } }
 query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 `),
 	}
-	kept, omitted, err := operations(github(t), files)
+	kept, omitted, err := operations(github(t), files, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,11 +82,11 @@ query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 		names = append(names, o.definition.Name)
 	}
 	if want := []string{
-		"omitted.graphql: anonymous query: an operation needs a name to be a tool",
-		"subscription Stars: a subscription answers with a stream, which a tool call cannot return",
-		"query Deferred: @defer delivers its result incrementally, which a tool call cannot return",
-		"query SpreadsDeferred: @defer delivers its result incrementally, which a tool call cannot return",
-		"query Streamed: @stream delivers its result incrementally, which a tool call cannot return",
+		"omitted.graphql: anonymous query: an operation needs a name to be a tool or an event type",
+		"subscription Stars: the API is not declared to deliver subscriptions over GraphQL over SSE, the one way om reads them",
+		"query Deferred: @defer delivers a result incrementally, in parts om does not assemble",
+		"query SpreadsDeferred: @defer delivers a result incrementally, in parts om does not assemble",
+		"query Streamed: @stream delivers a result incrementally, in parts om does not assemble",
 		"query Tagged: om cannot yet send a directive on a variable definition (vektah/gqlparser#540)",
 		`query Invalid: Cannot query field "nmae" on type "User". Did you mean "name"?`,
 		"query Huge: Int cannot represent non 32-bit signed integer value: 3000000000",
@@ -159,11 +159,11 @@ func TestOperationsRefuseTheDocuments(t *testing.T) {
 		},
 		"fragment variables": {"q.graphql": []byte("query Q { viewer { ...Login } } fragment Login($y: Int @skip(if: true)) on User { login }")},
 	} {
-		if _, _, err := operations(schema, files); err == nil {
+		if _, _, err := operations(schema, files, false); err == nil {
 			t.Fatalf("%s compiled", name)
 		}
 	}
-	_, _, err := operations(schema, map[string][]byte{"broken.graphql": []byte("query Q {\n  viewer {\n    login\n  }\n")})
+	_, _, err := operations(schema, map[string][]byte{"broken.graphql": []byte("query Q {\n  viewer {\n    login\n  }\n")}, false)
 	if err == nil || !strings.HasPrefix(err.Error(), "broken.graphql:5:1: ") {
 		t.Fatalf("a parse error does not name the file, line and column: %v", err)
 	}
@@ -180,7 +180,7 @@ type Query { greeting(loud: Boolean @deprecated(reason: "Always loud."), name: S
 	if err != nil {
 		t.Fatalf("SDL that declares built-in scalars and directives did not load: %v", err)
 	}
-	kept, _, err := operations(schema, map[string][]byte{"q.graphql": []byte("query Greeting { greeting(loud: true) }")})
+	kept, _, err := operations(schema, map[string][]byte{"q.graphql": []byte("query Greeting { greeting(loud: true) }")}, false)
 	if err != nil || len(kept) != 1 {
 		t.Fatalf("an operation on the built-in scalars did not compile: %v", err)
 	}

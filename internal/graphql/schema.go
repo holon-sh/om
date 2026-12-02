@@ -346,15 +346,19 @@ func setDescription(schema map[string]any, description string) {
 }
 
 // resultSchema is a tool's output schema, from the selection set of operation: the structured result Operation.Result
-// builds. Its data is exactly what the selection set resolves to, and never null: a response without data is an error
-// result. Its errors say which fields failed; many hosts give the model the structured result alone, so the description
-// of errors is one of the few places that says a result with errors is partial. Each error is the specification's
-// error shape without locations, which point into a document the agent never wrote.
+// builds, and the payload of each event Subscription.Occurrence delivers. Its data is exactly what the selection set
+// resolves to, and never null: a response without data is an error result. Its errors say which fields failed; many
+// hosts give the model the structured result alone, so the description of errors is one of the few places that says a
+// result with errors is partial. Each error is the specification's error shape without locations, which point into a
+// document the agent never wrote.
 // https://spec.graphql.org/September2025/#sec-Errors
 func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
 	root := api.Query
-	if operation.Operation == ast.Mutation {
+	switch operation.Operation {
+	case ast.Mutation:
 		root = api.Mutation
+	case ast.Subscription:
+		root = api.Subscription
 	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
 	return closed(map[string]any{

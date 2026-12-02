@@ -1,7 +1,7 @@
 // Package graphql is om's GraphQL protocol: trusted documents, the named operations of executable GraphQL documents
-// validated against the API's schema, served as one tool per named query or mutation. Each operation sends its fixed
-// document as a [GraphQL over HTTP] request and turns the [response] into a structured result of the response's data
-// and errors.
+// validated against the API's schema, served as one tool per named query or mutation, and one event type per named
+// subscription when the API delivers them in a way om reads. Each operation sends its fixed document as a [GraphQL
+// over HTTP] request and turns the [response] into a structured result of the response's data and errors.
 //
 // Only this package knows GraphQL, and only compiling parses it: a stored operation carries its document as text and
 // its schemas as JSON Schema, so serving needs no GraphQL parser.
@@ -12,7 +12,6 @@ package graphql
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"mime"
 	"net/http"
@@ -28,12 +27,6 @@ import (
 // Format 2 is the model that may store event types beside its operations, which an om that predates them would read
 // as nothing.
 const Format = 2
-
-// DecodeEvents reads the event types of a model whose format is Format. GraphQL compiles none yet, so any model that
-// stores them is one this version of om cannot serve.
-func DecodeEvents(json.RawMessage) ([]core.Subscription, error) {
-	return nil, errors.New("this version of om serves no GraphQL event types")
-}
 
 // Operation is one named operation of a trusted document: the tool it is listed as and the document om sends for it.
 //
@@ -54,7 +47,8 @@ type Operation struct {
 	Security core.Security `json:"security,omitempty"`
 }
 
-// Kind is an operation's type. A subscription never compiles: it answers with a stream, not one response.
+// Kind is an operation's type. A subscription is never an Operation: it answers with a stream, not one response, and
+// compiles to a [Subscription].
 type Kind string
 
 const (
@@ -193,19 +187,20 @@ func read(response core.Response) (envelope, error) {
 	case parsed && answer.Data != nil && (mediaType != graphQLResponse || response.Status/100 == 2):
 		return answer, nil
 	case parsed && len(answer.Errors) != 0:
-		return envelope{}, core.Refusal(failed(response.Status, answer.Errors))
+		return envelope{}, core.Refusal(failed(fmt.Sprintf("The GraphQL API answered HTTP %d:", response.Status), answer.Errors))
 	default:
 		return envelope{}, response.Refusal()
 	}
 }
 
-// failed is the text of an error result: the status and each GraphQL error with its code and path.
+// failed is the text of an error result: heading, which says what answered, and each GraphQL error with its code and
+// path.
 //
 //	The GraphQL API answered HTTP 200:
 //	- Field "nmae" is not defined by type "Repository". (GRAPHQL_VALIDATION_FAILED)
 //	- Could not resolve to a Repository with the name 'octocat/nope'. (NOT_FOUND) at repository
-func failed(status int, errors []fieldError) string {
-	text := fmt.Sprintf("The GraphQL API answered HTTP %d:", status)
+func failed(heading string, errors []fieldError) string {
+	text := heading
 	for _, e := range errors {
 		text += "\n- " + e.Message
 		var code string

@@ -33,14 +33,17 @@ type Source struct {
 	Operations map[string][]byte
 	Security   core.Security
 	Needs      []core.Need
+	// Subscriptions says the API delivers subscriptions as GraphQL over SSE, the one transport om reads. Without it a
+	// subscription is omitted: nothing in a schema says how, or whether, the endpoint delivers one.
+	Subscriptions bool
 }
 
 // Draft compiles source: one candidate per named query or mutation, whose tool is named after the operation and
-// whose schemas are its variables' and its result's. It fails as a whole when the endpoint is not an API server om
-// sends to, when the schema does not load, or when an operations file does not parse: those are the author's
-// mistakes, and no tool list is right until they are fixed. An operation that parses but cannot be a tool is omitted
-// with its reason, as operations decides; core.Finish then omits one whose name is longer than an MCP tool name
-// allows or is already taken.
+// whose schemas are its variables' and its result's, and one event type per named subscription, whose payload schema
+// is the result's. It fails as a whole when the endpoint is not an API server om sends to, when the schema does not
+// load, or when an operations file does not parse: those are the author's mistakes, and no tool list is right until
+// they are fixed. An operation that parses but cannot be served is omitted with its reason, as operations decides;
+// core.Finish then omits one whose name is longer than an MCP tool name allows or is already taken.
 //
 // The draft's title is the endpoint's host, and its description the schema's. Its version is empty: a schema declares
 // none, and every host that needs one substitutes its own. Its server is the endpoint, so it has no inputs of its own.
@@ -53,7 +56,7 @@ func Draft(source Source) (core.Draft, error) {
 	if err != nil {
 		return core.Draft{}, fmt.Errorf("GraphQL schema: %w", err)
 	}
-	kept, omitted, err := operations(api, source.Operations)
+	kept, omitted, err := operations(api, source.Operations, source.Subscriptions)
 	if err != nil {
 		return core.Draft{}, err
 	}
@@ -71,6 +74,16 @@ func Draft(source Source) (core.Draft, error) {
 		tool := core.Tool{
 			Name: o.definition.Name, Description: describe(o.definition),
 			InputSchema: json.RawMessage(marshal(input)), OutputSchema: json.RawMessage(marshal(resultSchema(api, o.definition))),
+		}
+		if o.definition.Operation == ast.Subscription {
+			draft.Events = append(draft.Events, core.Candidate[core.Subscription]{
+				Value: Subscription{
+					EventType: core.EventType{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema, PayloadSchema: tool.OutputSchema},
+					Document:  o.document, Security: source.Security,
+				},
+				Where: label(o.definition),
+			})
+			continue
 		}
 		draft.Candidates = append(draft.Candidates, core.Candidate[core.Operation]{
 			Value: Operation{Tool: tool, Document: o.document, Security: source.Security},
@@ -139,8 +152,8 @@ func validSchema(document *ast.SchemaDocument) (*ast.Schema, error) {
 	return validator.ValidateSchemaDocument(prelude)
 }
 
-// operation is one named query or mutation of the trusted documents that can be a tool: it passed the
-// specification's validation against the schema as its own document, which is exactly what om sends.
+// operation is one named operation of the trusted documents that om can serve: it passed the specification's
+// validation against the schema as its own document, which is exactly what om sends.
 // https://spec.graphql.org/September2025/#sec-Validation
 type operation struct {
 	// definition is the operation after validation, so each Field's Definition and ObjectDefinition, each
@@ -153,23 +166,23 @@ type operation struct {
 	document string
 }
 
-// operations reads the trusted documents, files by name, and returns the operations that can be tools, in file name
-// order and then source order, with the reasons for the others. It fails when a file does not parse, which includes
-// a type system definition in an operations file, or when two files define a fragment of one name.
+// operations reads the trusted documents, files by name, and returns the operations om can serve, in file name order
+// and then source order, with the reasons for the others. It fails when a file does not parse, which includes a type
+// system definition in an operations file, or when two files define a fragment of one name.
 //
 // Each file is parsed on its own, and fragments are shared across files by name, as GraphQL clients treat a project's
 // documents. An unused fragment is not an error: om validates each operation's own document.
 //
 // An operation is omitted when:
 //
-//   - it has no name, which a tool needs;
-//   - it is a subscription, which answers with a stream;
+//   - it has no name, which its tool or event type needs;
+//   - it is a subscription, and subscriptions is false: the API is not known to deliver its events in a way om reads;
 //   - it, or a fragment it spreads, uses @defer or @stream, whose incremental responses are not one result;
 //   - a variable definition carries a directive, which gqlparser's printer drops (vektah/gqlparser#540), so the
 //     document om would send is not the one the author wrote;
-//   - its document fails the specification's validation against schema, by gqlparser's rules and intRange. @stream is
-//     not in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
-func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []core.Omission, error) {
+//   - its document fails the specification's validation against schema, by the rules of validation. @stream is not
+//     in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
+func operations(schema *ast.Schema, files map[string][]byte, subscriptions bool) ([]operation, []core.Omission, error) {
 	var candidates ast.OperationList
 	fragments := map[string]*ast.FragmentDefinition{}
 	for _, file := range slices.Sorted(maps.Keys(files)) {
@@ -199,11 +212,11 @@ func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []cor
 		var reason string
 		switch {
 		case definition.Name == "":
-			reason = "an operation needs a name to be a tool"
-		case definition.Operation == ast.Subscription:
-			reason = "a subscription answers with a stream, which a tool call cannot return"
+			reason = "an operation needs a name to be a tool or an event type"
+		case definition.Operation == ast.Subscription && !subscriptions:
+			reason = "the API is not declared to deliver subscriptions over GraphQL over SSE, the one way om reads them"
 		case incremental != "":
-			reason = "@" + incremental + " delivers its result incrementally, which a tool call cannot return"
+			reason = "@" + incremental + " delivers a result incrementally, in parts om does not assemble"
 		case slices.ContainsFunc(definition.VariableDefinitions, func(v *ast.VariableDefinition) bool { return len(v.Directives) != 0 }):
 			reason = "om cannot yet send a directive on a variable definition (vektah/gqlparser#540)"
 		}
@@ -286,13 +299,62 @@ func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (
 	return slices.SortedFunc(maps.Values(spread), func(a, b *ast.FragmentDefinition) int { return strings.Compare(a.Name, b.Name) }), incremental
 }
 
-// validation is the specification's validation rules: gqlparser's, and intRange, the one part of Values of Correct
-// Type it skips. https://spec.graphql.org/September2025/#sec-Values-of-Correct-Type
+// validation is the specification's validation rules: gqlparser's, with singleRootField in place of its
+// SingleFieldSubscriptions, and intRange, the one part of Values of Correct Type it skips.
+// https://spec.graphql.org/September2025/#sec-Values-of-Correct-Type
 var validation = func() *rules.Rules {
 	all := rules.NewDefaultRules()
+	all.ReplaceRule(rules.SingleFieldSubscriptionsRule.Name, singleRootField)
 	all.AddRule("IntRange", intRange)
 	return all
 }()
+
+// singleRootField is the specification's Single Root Field rule: a subscription selects exactly one root field, which
+// is not an introspection field, and the request's variables cannot change which. gqlparser's SingleFieldSubscriptions
+// (v2.5.64) checks it only in part: it counts root fields by name where the rule counts response names, so two aliases
+// of one field pass, and it lets @skip or @include leave a root field out. Root fields are collected as the rule's
+// CollectSubscriptionFields collects them; a fragment whose type does not apply is left to the rules that refuse it.
+// https://spec.graphql.org/September2025/#sec-Single-Root-Field
+func singleRootField(observers *rule.Events, addError rule.AddErrFunc) {
+	observers.OnOperation(func(walker *rule.Walker, operation *ast.OperationDefinition) {
+		if operation.Operation != ast.Subscription || walker.Schema.Subscription == nil {
+			return
+		}
+		responseNames, visited := map[string]bool{}, map[string]bool{}
+		var collect func(ast.SelectionSet)
+		collect = func(set ast.SelectionSet) {
+			for _, selection := range set {
+				var directives ast.DirectiveList
+				switch selection := selection.(type) {
+				case *ast.Field:
+					directives = selection.Directives
+					if strings.HasPrefix(selection.Name, "__") {
+						addError(rule.Message("Subscription %q must not select an introspection top level field.", operation.Name), rule.At(selection.Position))
+					}
+					responseNames[selection.Alias] = true
+				case *ast.InlineFragment:
+					directives = selection.Directives
+					collect(selection.SelectionSet)
+				case *ast.FragmentSpread:
+					directives = selection.Directives
+					if fragment := selection.Definition; fragment != nil && !visited[fragment.Name] {
+						visited[fragment.Name] = true
+						collect(fragment.SelectionSet)
+					}
+				}
+				for _, name := range []string{"skip", "include"} {
+					if directive := directives.ForName(name); directive != nil {
+						addError(rule.Message("Subscription %q must not use @%s on its top level selections.", operation.Name, name), rule.At(directive.Position))
+					}
+				}
+			}
+		}
+		collect(operation.SelectionSet)
+		if len(responseNames) > 1 {
+			addError(rule.Message("Subscription %q must select only one top level field.", operation.Name), rule.At(operation.Position))
+		}
+	})
+}
 
 // intRange refuses an Int literal outside 32 bits, which gqlparser's ValuesOfCorrectType accepts and an API rejects
 // at every call. https://spec.graphql.org/September2025/#sec-Int

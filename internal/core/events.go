@@ -45,9 +45,13 @@ type Subscription interface {
 	// Listing is the event type events/list shows for the subscription, with schemas as stored.
 	Listing() EventType
 	// Request is what to send to open the stream, for arguments that already satisfy the event type's input schema,
-	// as the client sent them. cursor is the Cursor of the last occurrence the client received, or empty to start
-	// from now; a protocol whose streams cannot resume ignores it. A [Refusal] is shown to the client.
+	// as the client sent them; [Upstream.Subscribe] sets its Accept. cursor is the Cursor of the last occurrence the
+	// client received, or empty to start from now; a protocol whose streams cannot resume ignores it. A [Refusal] is
+	// shown to the client.
 	Request(arguments json.RawMessage, cursor string) (Request, error)
+	// Refused is what the client reads when the API answers Request without opening a stream: what an agent reads for
+	// the same answer to a tool call.
+	Refused(Response) Refusal
 	// Occurrence is what one item of the stream delivers. A zero Occurrence delivers nothing. A [Refusal] reports
 	// one occurrence the API failed to produce and leaves the subscription active; io.EOF says the API completed
 	// the stream, so no reconnection would deliver more.
