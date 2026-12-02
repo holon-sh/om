@@ -1,27 +1,26 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 236" width="760" height="236" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
-<title id="t">Tool calls per second, serving Stripe's API</title>
-<desc id="d">om: 27,161 calls per second; @ivotoby/openapi-mcp-server: 12,404 calls per second; FastMCP: 1,121 calls per second; mcp-openapi-proxy: 511 calls per second; awslabs.openapi-mcp-server: 7 calls per second.</desc>
-<line x1="232.0" y1="8" x2="232.0" y2="202" stroke="#d1d9e0" stroke-width="1"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 236" width="760" height="236" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<line x1="232.0" y1="8" x2="232.0" y2="202" stroke="#d1d9e0"/>
 <text x="232.0" y="220" font-size="12" fill="#59636e" text-anchor="middle">0</text>
-<line x1="389.3" y1="8" x2="389.3" y2="202" stroke="#d1d9e0" stroke-width="1"/>
-<text x="389.3" y="220" font-size="12" fill="#59636e" text-anchor="middle">10k</text>
-<line x1="546.7" y1="8" x2="546.7" y2="202" stroke="#d1d9e0" stroke-width="1"/>
-<text x="546.7" y="220" font-size="12" fill="#59636e" text-anchor="middle">20k</text>
-<line x1="704.0" y1="8" x2="704.0" y2="202" stroke="#d1d9e0" stroke-width="1"/>
-<text x="704.0" y="220" font-size="12" fill="#59636e" text-anchor="middle">30k</text>
+<line x1="370.7" y1="8" x2="370.7" y2="202" stroke="#d1d9e0"/>
+<text x="370.7" y="220" font-size="12" fill="#59636e" text-anchor="middle">1.0</text>
+<line x1="509.3" y1="8" x2="509.3" y2="202" stroke="#d1d9e0"/>
+<text x="509.3" y="220" font-size="12" fill="#59636e" text-anchor="middle">2.0</text>
+<line x1="648.0" y1="8" x2="648.0" y2="202" stroke="#d1d9e0"/>
+<text x="648.0" y="220" font-size="12" fill="#59636e" text-anchor="middle">3.0</text>
+<path d="M232 21h25.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-25.7z" fill="#2a78d6"/>
 <text x="220" y="35.5" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">om</text>
-<path d="M232 21.0h423.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-423.3z" fill="#2a78d6"/>
-<text x="667.3" y="35.5" font-size="13" font-weight="600" fill="#1f2328">27k</text>
+<text x="269.7" y="35.5" font-size="13" font-weight="600" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">0.21 ms</text>
+<path d="M232 59h43.4a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-43.4z" fill="#818b98"/>
 <text x="220" y="73.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">@ivotoby/openapi-mcp-server</text>
-<path d="M232 59.0h191.2a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-191.2z" fill="#818b98"/>
-<text x="435.2" y="73.5" font-size="13" font-weight="400" fill="#1f2328">12k</text>
+<text x="287.4" y="73.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">0.34 ms</text>
+<path d="M232 97h186.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-186.9z" fill="#818b98"/>
 <text x="220" y="111.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">FastMCP</text>
-<path d="M232 97.0h13.6a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-13.6z" fill="#818b98"/>
-<text x="257.6" y="111.5" font-size="13" font-weight="400" fill="#1f2328">1.1k</text>
+<text x="430.9" y="111.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">1.4 ms</text>
+<path d="M232 135h402.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-402.3z" fill="#818b98"/>
 <text x="220" y="149.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">mcp-openapi-proxy</text>
-<path d="M232 135.0h4.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-4.0z" fill="#818b98"/>
-<text x="248.0" y="149.5" font-size="13" font-weight="400" fill="#1f2328">511</text>
+<text x="646.3" y="149.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">2.9 ms</text>
+<rect x="232" y="173" width="424" height="20" fill="#818b98"/>
+<path d="M662 173h10a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-10z" fill="#818b98"/>
 <text x="220" y="187.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">awslabs.openapi-mcp-server</text>
-<path d="M232 173.0h1.0a1.0 1.0 0 0 1 1.0 1.0v18.0a1.0 1.0 0 0 1 -1.0 1.0h-1.0z" fill="#818b98"/>
-<text x="242.0" y="187.5" font-size="13" font-weight="400" fill="#1f2328">7</text>
+<text x="684.0" y="187.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">781 ms</text>
 </svg>

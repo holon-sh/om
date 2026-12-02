@@ -21,11 +21,11 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-dark.svg">
-  <img src=".github/benchmark-light.svg" alt="A bar chart of tool calls per second: om 27k, @ivotoby/openapi-mcp-server 12k, FastMCP 1.1k, mcp-openapi-proxy 511, awslabs.openapi-mcp-server 7.">
+  <img src=".github/benchmark-light.svg" alt="A bar chart of the median time of a tool call: om 0.21 ms, @ivotoby/openapi-mcp-server 0.34 ms, FastMCP 1.4 ms, mcp-openapi-proxy 2.9 ms, awslabs.openapi-mcp-server 781 ms.">
 </picture>
 </p>
 
-<p align="center"><i>Tool calls per second, serving Stripe's API to 32 concurrent callers.</i></p>
+<p align="center"><i>The median time of a tool call on Stripe's API, with the API answering locally. <a href="bench">How it is measured.</a></i></p>
 
 ## Install
 
