@@ -8,19 +8,19 @@
 <line x1="648.0" y1="8" x2="648.0" y2="202" stroke="#d1d9e0"/>
 <text x="648.0" y="220" font-size="12" fill="#59636e" text-anchor="middle">3.0</text>
 <path d="M232 21h25.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-25.7z" fill="#2a78d6"/>
-<text x="220" y="35.5" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">om</text>
+<text x="220" y="35.5" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">holon-sh/om</text>
 <text x="269.7" y="35.5" font-size="13" font-weight="600" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">0.21 ms</text>
 <path d="M232 59h43.4a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-43.4z" fill="#818b98"/>
-<text x="220" y="73.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">@ivotoby/openapi-mcp-server</text>
+<text x="220" y="73.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">ivo-toby/mcp-openapi-server</text>
 <text x="287.4" y="73.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">0.34 ms</text>
 <path d="M232 97h186.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-186.9z" fill="#818b98"/>
-<text x="220" y="111.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">FastMCP</text>
+<text x="220" y="111.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">PrefectHQ/fastmcp</text>
 <text x="430.9" y="111.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">1.4 ms</text>
 <path d="M232 135h402.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-402.3z" fill="#818b98"/>
-<text x="220" y="149.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">mcp-openapi-proxy</text>
+<text x="220" y="149.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">matthewhand/mcp-openapi-proxy</text>
 <text x="646.3" y="149.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">2.9 ms</text>
 <rect x="232" y="173" width="424" height="20" fill="#818b98"/>
 <path d="M662 173h10a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-10z" fill="#818b98"/>
-<text x="220" y="187.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">awslabs.openapi-mcp-server</text>
+<text x="220" y="187.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">awslabs/mcp</text>
 <text x="684.0" y="187.5" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke">781 ms</text>
 </svg>
