@@ -14,6 +14,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -74,20 +76,33 @@ type Response struct {
 	Status int
 	Header http.Header
 	Body   string
+	URL    *url.URL
+}
+
+// Text is the body as text, which is UTF-8, as JSON is: https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1
+func (r Response) Text() (string, error) {
+	switch {
+	case utf8.ValidString(r.Body):
+		return r.Body, nil
+	case r.Header.Get("Content-Type") != "":
+		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", r.Header.Get("Content-Type")))
+	}
+	return "", Refusal("The upstream response is not UTF-8.")
 }
 
 // Refusal is what the agent sees for a response its protocol does not read as an answer: "HTTP 502: Bad gateway",
-// or "HTTP 503" when the body is empty.
+// or "HTTP 503" when the body is empty or not text.
 func (r Response) Refusal() Refusal {
-	if r.Body == "" {
-		return Refusal(fmt.Sprintf("HTTP %d", r.Status))
+	if text, err := r.Text(); err == nil && text != "" {
+		return Refusal(fmt.Sprintf("HTTP %d: %s", r.Status, text))
 	}
-	return Refusal(fmt.Sprintf("HTTP %d: %s", r.Status, r.Body))
+	return Refusal(fmt.Sprintf("HTTP %d", r.Status))
 }
 
 // Outcome is a call's result before core checks it.
 type Outcome struct {
-	// Text is the result's text content; empty for none.
+	// Text is the result's content, empty for none: text when it is UTF-8, and otherwise the bytes of a response of its
+	// Content-Type.
 	Text string
 	// Structured is the result's structuredContent. It is set exactly when the tool has an output schema, and core
 	// refuses the result unless it satisfies that schema.

@@ -176,9 +176,13 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 // when it also has errors), and the data of a non-2xx response is not relied on, since an intermediary may have sent
 // it; with legacy application/json, the body decides.
 func read(response core.Response) (envelope, error) {
+	body, err := response.Text()
+	if err != nil && response.Status/100 == 2 {
+		return envelope{}, err
+	}
 	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	var answer envelope
-	parsed := (mediaType == graphQLResponse || mediaType == "application/json") && json.Unmarshal([]byte(response.Body), &answer) == nil
+	parsed := (mediaType == graphQLResponse || mediaType == "application/json") && json.Unmarshal([]byte(body), &answer) == nil
 	switch {
 	case parsed && answer.Data != nil && (mediaType != graphQLResponse || response.Status/100 == 2):
 		return answer, nil

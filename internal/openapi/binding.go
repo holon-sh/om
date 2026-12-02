@@ -255,7 +255,11 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 	}
 	outcome := core.Outcome{Text: response.Body}
 	if o.OutputSchema != nil {
-		outcome.Structured = json.RawMessage(cmp.Or(response.Body, "null"))
+		text, err := response.Text()
+		if err != nil {
+			return core.Outcome{}, err
+		}
+		outcome.Structured = json.RawMessage(cmp.Or(text, "null"))
 	}
 	return outcome, nil
 }
