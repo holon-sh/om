@@ -2,7 +2,7 @@
 
 <h1 align="center">om</h1>
 
-<p align="center"><code>om</code> serves an OpenAPI document or a GraphQL API as an <a href="https://modelcontextprotocol.io/docs/learn/server-concepts">MCP server</a>.</p>
+<p align="center"><code>om</code> serves a REST/GraphQL API as an <a href="https://modelcontextprotocol.io/docs/learn/server-concepts">MCP server</a>.</p>
 
 <p align="center">
 <a href="https://github.com/holon-sh/om/actions/workflows/ci.yml"><img src="https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -15,7 +15,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/flow-dark.gif">
-  <img src=".github/flow-light.gif" alt="Claude calls getSummary over MCP on om, which serves Wikipedia's OpenAPI document; om sends GET /api/rest_v1/page/summary/Earth to en.wikipedia.org, gets 200 with the summary, and Claude answers that Earth is the third planet from the Sun.">
+  <img src=".github/flow-light.gif" alt="Claude calls Wikipedia's page summary tool over MCP on om, which serves Wikipedia's own OpenAPI document; om sends GET /api/rest_v1/page/summary/Earth to en.wikipedia.org, gets 200 with the summary, and Claude answers that Earth is the third planet from the Sun.">
 </picture>
 
 ## Install
@@ -35,7 +35,7 @@ go install github.com/holon-sh/om/cmd/om@latest
 ## Quickstart
 
 ```sh
-om serve https://om.holon.tools/examples/wikipedia.yaml
+om serve 'https://en.wikipedia.org/api/rest_v1/?spec'
 ```
 
 Add the server to your agent, such as Claude Code, and ask it what Wikipedia says about Earth:
@@ -61,16 +61,13 @@ om serve https://api.example.com
 
 ### GraphQL
 
-You write the operations, and each one becomes a tool:
-
 ```sh
 om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
-OM_TOKEN=... om serve -bearer https://api.github.com/graphql operations/*.graphql
 ```
 
 ### Large APIs
 
-When an API's tools don't fit on one page of `tools/list`, `om serve` lists `search`, `describe` and `call` in their place.
+An API too large for one page of `tools/list` is served as three tools, `search`, `describe` and `call`, so an agent loads only the tools it needs. Finding tools on demand, rather than reading every definition up front, is what [RAG-MCP](https://arxiv.org/abs/2505.03275) and [MCP-Zero](https://arxiv.org/abs/2506.01056) show improves tool selection and shrinks prompts, and what Claude's [tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) does.
 
 ## Go library
 
