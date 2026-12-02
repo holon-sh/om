@@ -353,8 +353,11 @@ func setDescription(schema map[string]any, description string) {
 // https://spec.graphql.org/September2025/#sec-Errors
 func resultSchema(api *ast.Schema, operation *ast.OperationDefinition) map[string]any {
 	root := api.Query
-	if operation.Operation == ast.Mutation {
+	switch operation.Operation {
+	case ast.Mutation:
 		root = api.Mutation
+	case ast.Subscription:
+		root = api.Subscription
 	}
 	walk := selections{api: api, built: map[string]map[string]any{}}
 	return closed(map[string]any{

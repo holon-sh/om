@@ -75,7 +75,7 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		}
 		return Catalog{}, nil, err
 	}
-	catalog := Catalog{Server: draft.Server, Inputs: []Input{}}
+	catalog := Catalog{Server: draft.Server, Inputs: []Input{}, Operations: []Operation{}}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		catalog.Inputs = append(catalog.Inputs, inputs[name].Input)
 	}

@@ -61,7 +61,6 @@ query Viewer("How many repositories, at most 100." $count: Int = 10) {
 `),
 		"omitted.graphql": []byte(`
 query { viewer { login } }
-subscription Stars { viewer { login } }
 query Deferred { viewer { ... @defer { login } } }
 query SpreadsDeferred { viewer { ...Lazy } }
 query Streamed { viewer { repositories(first: 2) { nodes @stream { name } } } }
@@ -82,11 +81,10 @@ query Huge { viewer { repositories(first: 3000000000) { totalCount } } }
 		names = append(names, o.definition.Name)
 	}
 	if want := []string{
-		"omitted.graphql: anonymous query: an operation needs a name to be a tool",
-		"subscription Stars: a subscription answers with a stream, which a tool call cannot return",
-		"query Deferred: @defer delivers its result incrementally, which a tool call cannot return",
-		"query SpreadsDeferred: @defer delivers its result incrementally, which a tool call cannot return",
-		"query Streamed: @stream delivers its result incrementally, which a tool call cannot return",
+		"omitted.graphql: anonymous query: an operation needs a name to be a tool or an event type",
+		"query Deferred: @defer delivers a result incrementally, in parts om does not assemble",
+		"query SpreadsDeferred: @defer delivers a result incrementally, in parts om does not assemble",
+		"query Streamed: @stream delivers a result incrementally, in parts om does not assemble",
 		"query Tagged: om cannot yet send a directive on a variable definition (vektah/gqlparser#540)",
 		`query Invalid: Cannot query field "nmae" on type "User". Did you mean "name"?`,
 		"query Huge: Int cannot represent non 32-bit signed integer value: 3000000000",

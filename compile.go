@@ -39,7 +39,10 @@ type OpenAPI struct {
 
 // GraphQL is a GraphQL API and the trusted documents that choose its tools: each named query or mutation becomes one
 // tool, named after the operation, whose input is its variables and whose result is its response's data and errors.
-// A GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
+// Each named subscription becomes an event type, read over [GraphQL over SSE], whose payload is one such result. A
+// GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
+//
+// [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 type GraphQL struct {
 	// Endpoint is the URL om sends every operation to, as a GraphQL over HTTP POST: https, with a host, and without
 	// credentials, a query or a fragment. It is the Document's server.
