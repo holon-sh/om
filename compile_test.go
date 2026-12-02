@@ -136,6 +136,12 @@ components:
 	if !reflect.DeepEqual(requested, map[string]int{"/api/common/parameters.yaml": 1, "/api/schemas/pet.json": 1}) {
 		t.Fatalf("requested %v", requested)
 	}
+	unlocated := strings.NewReplacer("/v1", "https://api.example.test", "{$ref: schemas/pet.json}", "{$ref: '#/components/schemas/Pet'}",
+		"{$ref: 'common/parameters.yaml#/id'}", "{name: id, in: path, required: true, schema: {type: integer}}",
+		"Name: {type: string}", "Pet: {$ref: '"+server.URL+"/api/schemas/pet.json#/properties/id'}").Replace(api)
+	if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(unlocated), Transport: transport}); err != nil {
+		t.Fatalf("a document of unknown location with absolute references: %v", err)
+	}
 	for _, test := range []struct {
 		name      string
 		ref       string // replaces the parameters reference
