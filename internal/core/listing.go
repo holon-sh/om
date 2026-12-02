@@ -7,25 +7,27 @@ import (
 	"github.com/holon-sh/om/internal/schema"
 )
 
-// listing is what tools/list shows of a catalog's schemas, kept as normalized as the catalog. A tool's standalone
-// schemas are assembled from it on request, so nothing kept grows with the definitions that tools share.
+// listing is what tools/list and events/list show of a catalog's schemas, kept as normalized as the catalog. A tool's or
+// event type's standalone schemas are assembled from it on request, so nothing kept grows with the definitions they
+// share.
 type listing struct {
 	input, output schemas
 	// references are the definitions each definition references itself.
 	references map[string][]string
 }
 
-// schemas are the schemas of every tool's arguments, or of every tool's results.
+// schemas are the schemas of every tool's arguments and then every event type's, or of every tool's results and then
+// every event type's payloads.
 type schemas struct {
 	// forms are each definition as these schemas carry it in $defs: the stored bytes themselves when its direction
 	// leaves nothing out of it.
-	forms map[string]json.RawMessage
-	tools []listedSchema
+	forms  map[string]json.RawMessage
+	listed []listedSchema
 }
 
-// listedSchema is one tool's schema before the definitions it reaches are attached. With neither a root nor an error
-// the tool lists none: it has no output schema, or that is larger than a page of tools/list. Its operation's own schema
-// still checks its results, which MCP lets a tool structure [without listing one].
+// listedSchema is one schema before the definitions it reaches are attached. With neither a root nor an error a tool
+// lists none: it has no output schema, or that is larger than a page of tools/list. Its operation's own schema still
+// checks its results, which MCP lets a tool structure [without listing one].
 //
 // [without listing one]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content
 type listedSchema struct {
@@ -38,22 +40,27 @@ type listedSchema struct {
 // pruned for their direction: readOnly properties are not required of arguments, writeOnly properties are not required
 // of results.
 func (c *Catalog) standalone(i int) (Tool, error) {
-	c.once.Do(func() { c.listing = c.list() })
 	t := c.Operations[i].Listing()
 	var err error
-	if t.InputSchema, err = c.listing.assemble(c.listing.input, i); err != nil {
-		return Tool{}, err
+	t.InputSchema, t.OutputSchema, err = c.schemas(i)
+	return t, err
+}
+
+// schemas are the i-th of the catalog's operations and then its event types' standalone schemas, pruned as standalone
+// says.
+func (c *Catalog) schemas(i int) (input, output json.RawMessage, err error) {
+	c.once.Do(func() { c.listing = c.list() })
+	if input, err = c.listing.assemble(c.listing.input, i); err != nil {
+		return nil, nil, err
 	}
-	if t.OutputSchema, err = c.listing.assemble(c.listing.output, i); err != nil {
-		return Tool{}, err
-	}
-	return t, nil
+	output, err = c.listing.assemble(c.listing.output, i)
+	return input, output, err
 }
 
 // assemble is the i-th of the schemas with the definitions it reaches as $defs. The root's members and the forms are
 // already as encoding/json writes them, so encoding them undecoded gives the bytes that encoding the schema would.
 func (l *listing) assemble(s schemas, i int) (json.RawMessage, error) {
-	listed := s.tools[i]
+	listed := s.listed[i]
 	if listed.err != nil || len(listed.references) == 0 {
 		return bytes.Clone(listed.root), listed.err
 	}
@@ -99,15 +106,20 @@ func (c *Catalog) list() *listing {
 		references[name] = schema.References(definition)
 	}
 	direction := func(result bool) *lister {
-		return &lister{schemas{map[string]json.RawMessage{}, make([]listedSchema, len(c.Operations))}, c, decoded, references, result}
+		return &lister{schemas{map[string]json.RawMessage{}, make([]listedSchema, len(c.Operations)+len(c.Events))}, c, decoded, references, result}
 	}
 	input, output := direction(false), direction(true)
 	for i, o := range c.Operations {
 		t := o.Listing()
-		input.tools[i] = input.add(t.InputSchema)
+		input.listed[i] = input.add(t.InputSchema)
 		if t.OutputSchema != nil {
-			output.tools[i] = output.add(t.OutputSchema)
+			output.listed[i] = output.add(t.OutputSchema)
 		}
+	}
+	for i, s := range c.Events {
+		e := s.Listing()
+		input.listed[len(c.Operations)+i] = input.add(e.InputSchema)
+		output.listed[len(c.Operations)+i] = output.add(e.PayloadSchema)
 	}
 	return &listing{input.schemas, output.schemas, references}
 }

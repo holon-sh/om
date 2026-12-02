@@ -63,15 +63,16 @@ type protocol struct {
 	// key is the JSON key that holds a model's format, and it names the protocol, such as "openapi". Each
 	// protocol's versions are its own. A model from an om that predates these keys stores its format under "om"; it
 	// names no protocol here and is refused, and that om refuses these models as format 0.
-	key     string
-	name    string
-	version int
-	decode  func(json.RawMessage) ([]core.Operation, error)
+	key          string
+	name         string
+	version      int
+	decode       func(json.RawMessage) ([]core.Operation, error)
+	decodeEvents func(json.RawMessage) ([]core.Subscription, error)
 }
 
 var (
-	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, decode: openapi.Decode}
-	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, decode: graphql.Decode}
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents}
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents}
 )
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only
@@ -112,6 +113,7 @@ type stored struct {
 	Inputs      []Input                    `json:"inputs"`
 	Definitions map[string]json.RawMessage `json:"definitions,omitempty"`
 	Operations  json.RawMessage            `json:"operations"`
+	Events      json.RawMessage            `json:"events,omitempty"`
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
@@ -124,7 +126,13 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions, operations})
+	var events json.RawMessage
+	if len(d.catalog.Events) != 0 {
+		if events, err = json.Marshal(d.catalog.Events); err != nil {
+			return nil, err
+		}
+	}
+	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions, operations, events})
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +171,10 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	d.catalog.Definitions = model.Definitions
-	d.catalog.Operations, err = p.decode(model.Operations)
+	if d.catalog.Operations, err = p.decode(model.Operations); err != nil || model.Events == nil {
+		return err
+	}
+	d.catalog.Events, err = p.decodeEvents(model.Events)
 	return err
 }
 
@@ -173,8 +184,12 @@ func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, err
 	if _, err := d.served(); err != nil {
 		return nil, nil, err
 	}
+	capabilities := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
+	if len(d.catalog.Events) != 0 {
+		capabilities.AddExtension(core.EventsExtension, nil)
+	}
 	return &mcp.Implementation{Name: d.Title, Title: d.Title, Version: d.Version},
-		&mcp.ServerOptions{Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}, SupportedProtocolVersions: []string{"2026-07-28"}}, nil
+		&mcp.ServerOptions{Capabilities: capabilities, SupportedProtocolVersions: []string{"2026-07-28"}}, nil
 }
 
 // Tools is the page of tools a tools/list cursor names: as many standalone tools as fit in 256 KiB of names,
@@ -205,7 +220,12 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 // an input's value by name, and whether it is set, as an HTTP basic password may be empty; transport carries the
 // upstream requests. It refuses a model it cannot serve with an error, never a panic.
 //
+// It serves the document's event types too, by push through the [Events extension]: each events/stream holds its
+// response, and one request to the API, open for as long as both sides keep them, so a host must let that response
+// outlive its usual request timeouts.
+//
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
+// [Events extension]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
 func (d Document) Handler(lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) (http.Handler, error) {
 	implementation, options, err := d.Implementation()
 	if err != nil {

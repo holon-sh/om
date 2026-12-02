@@ -18,13 +18,14 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Catalog is a compiled API's tools as core serves them: its operations and the definitions their schemas share.
-// Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a decoded model
-// is checked again by [Catalog.Handler]. Neither changes once a tool has been listed, since every holder of the
-// catalog shares the listing it derives from them.
+// Catalog is a compiled API's tools and event types as core serves them: its operations, its subscriptions and the
+// definitions their schemas share. Operations are sorted by name, and names are unique MCP tool names, when [Finish]
+// built the catalog; a decoded model is checked again by [Catalog.Handler]. None changes once a tool or event type has
+// been listed, since every holder of the catalog shares the listing it derives from them.
 type Catalog struct {
 	Definitions map[string]json.RawMessage
 	Operations  []Operation
+	Events      []Subscription
 
 	once    sync.Once
 	listing *listing
@@ -38,29 +39,37 @@ const pageBytes = 256 << 10
 //
 // [invalid params]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling
 func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
+	tools, next, err := paged(c.Operations, cursor, func(i int, o Operation) (*mcp.Tool, int, error) {
+		tool, err := c.standalone(i)
+		return listed(tool, o.Annotations()), len(tool.Name) + len(tool.Title) + len(tool.Description) + len(tool.InputSchema) + len(tool.OutputSchema), err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &mcp.ListToolsResult{Tools: tools, NextCursor: next, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}, nil
+}
+
+func paged[T, L any](items []T, cursor string, list func(int, T) (L, int, error)) ([]L, string, error) {
 	start := 0
 	if cursor != "" {
 		var err error
 		start, err = strconv.Atoi(cursor)
-		if err != nil || start <= 0 || start >= len(c.Operations) {
-			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("invalid cursor %q", cursor)}
+		if err != nil || start <= 0 || start >= len(items) {
+			return nil, "", &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("invalid cursor %q", cursor)}
 		}
 	}
-	result := &mcp.ListToolsResult{Tools: []*mcp.Tool{}, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}
-	size := 0
-	for i, operation := range c.Operations[start:] {
-		tool, err := c.standalone(start + i)
+	page, size := []L{}, 0
+	for i, item := range items[start:] {
+		listed, bytes, err := list(start+i, item)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
-		size += len(tool.Name) + len(tool.Title) + len(tool.Description) + len(tool.InputSchema) + len(tool.OutputSchema)
-		if i > 0 && size > pageBytes {
-			result.NextCursor = strconv.Itoa(start + i)
-			break
+		if size += bytes; i > 0 && size > pageBytes {
+			return page, strconv.Itoa(start + i), nil
 		}
-		result.Tools = append(result.Tools, listed(tool, operation.Annotations()))
+		page = append(page, listed)
 	}
-	return result, nil
+	return page, "", nil
 }
 
 // Tool is the MCP tool named name, standalone: its schemas carry the definitions they reach as local $defs. It is nil
@@ -94,11 +103,16 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
-	server := mcp.NewServer(implementation, options)
-	tools, err := c.tools()
+	compiler := c.compiler()
+	tools, err := compileEach(c.Operations, "tool", func(o Operation) string { return o.Listing().Name }, compiler.compile)
 	if err != nil {
 		return nil, err
 	}
+	events, err := compileEach(c.Events, "event type", func(s Subscription) string { return s.Listing().Name }, compiler.subscription)
+	if err != nil {
+		return nil, err
+	}
+	server := mcp.NewServer(implementation, options)
 	for _, t := range tools {
 		listing := t.Listing()
 		if err := addTool(server, &mcp.Tool{Name: listing.Name, InputSchema: listing.InputSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -118,9 +132,16 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 			return next(ctx, method, request)
 		}
 	})
-	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
+	sdk := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, PropagateRequestCancellation: true, Logger: slog.Default(),
-	}), nil
+	})
+	if len(events) == 0 {
+		return sdk, nil
+	}
+	if err := c.offerEvents(server); err != nil {
+		return nil, err
+	}
+	return streams{events: events, upstream: upstream, sdk: sdk}, nil
 }
 
 func addTool(server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandler) (err error) {
@@ -140,34 +161,24 @@ type tool struct {
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-func (c *Catalog) tools() ([]tool, error) {
-	compiler := c.compiler()
-	registered := map[string]bool{}
-	tools := make([]tool, len(c.Operations))
-	for i, o := range c.Operations {
-		name := o.Listing().Name
-		if registered[name] {
-			return nil, fmt.Errorf("tool %q is defined more than once", name)
+func compileEach[T, C any](items []T, kind string, name func(T) string, compile func(T, string) (C, error)) (map[string]C, error) {
+	compiled := make(map[string]C, len(items))
+	for _, item := range items {
+		name := name(item)
+		if _, taken := compiled[name]; taken {
+			return nil, fmt.Errorf("%s %q is defined more than once", kind, name)
 		}
-		registered[name] = true
 		var err error
-		if tools[i], err = compiler.compile(o, name); err != nil {
-			return nil, fmt.Errorf("tool %q: %w", name, err)
+		if compiled[name], err = compile(item, name); err != nil {
+			return nil, fmt.Errorf("%s %q: %w", kind, name, err)
 		}
 	}
-	return tools, nil
+	return compiled, nil
 }
 
 // call runs one tools/call through upstream.
 func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) *mcp.CallToolResult {
-	if raw == nil {
-		raw = json.RawMessage("{}")
-	}
-	var values any
-	err := json.Unmarshal(raw, &values)
-	if err == nil {
-		err = t.input.Validate(values)
-	}
+	raw, err := arguments(t.input, raw)
 	if err != nil {
 		return failure(Refusal(fmt.Sprintf("Input validation error: Invalid arguments for tool %s: %v", t.Listing().Name, err)))
 	}
@@ -188,11 +199,7 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 		result.Content = []mcp.Content{&mcp.TextContent{Text: outcome.Text}}
 	}
 	if t.output != nil {
-		value, err := schema.Unmarshal(outcome.Structured)
-		if err == nil {
-			err = t.output.Validate(value)
-		}
-		if err != nil {
+		if err := conforms(t.output, outcome.Structured); err != nil {
 			return failure(Refusal(fmt.Sprintf("The upstream response does not match the tool's output schema: %v", err)))
 		}
 		result.StructuredContent = outcome.Structured
@@ -200,10 +207,34 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 	return result
 }
 
+func arguments(input *jsonschema.Schema, raw json.RawMessage) (json.RawMessage, error) {
+	if raw == nil {
+		raw = json.RawMessage("{}")
+	}
+	var values any
+	err := json.Unmarshal(raw, &values)
+	if err == nil {
+		err = input.Validate(values)
+	}
+	return raw, err
+}
+
+func conforms(result *jsonschema.Schema, data json.RawMessage) error {
+	value, err := schema.Unmarshal(data)
+	if err == nil {
+		err = result.Validate(value)
+	}
+	return err
+}
+
 func failure(err error) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(refusalOf(err))}}, IsError: true}
+}
+
+func refusalOf(err error) Refusal {
 	var refused Refusal
 	if !errors.As(err, &refused) {
 		refused = "Could not complete the upstream request."
 	}
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(refused)}}, IsError: true}
+	return refused
 }

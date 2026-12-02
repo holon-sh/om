@@ -66,6 +66,8 @@ components:
 	for server, want := range map[string]string{
 		"'../v2'": "https://spec.example.test:8443/api/v2",
 		"'{base}/v2', variables: {base: {default: beta}}": "https://spec.example.test:8443/api/specs/{OM_BASE}/v2",
+		"'https://{username}.gigantic-server.com:{port}/{basePath}', variables: {username: {default: demo}, port: {default: '8443'}, basePath: {default: v2}}": "https://{OM_USERNAME}.gigantic-server.com:{OM_PORT}/{OM_BASEPATH}",
+		"'{scheme}://example.test:{port}', variables: {scheme: {default: https}, port: {default: '8443'}}":                                                     "{OM_SCHEME}://example.test:{OM_PORT}",
 	} {
 		compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + strings.Replace(api, "'../v2'", server, 1)), Location: base})
 		if err != nil || compiled.Document.Server != want {
@@ -76,6 +78,7 @@ components:
 		{"Swagger", "swagger: '2.0'" + api},
 		{"No info", "openapi: '3.1.1'" + strings.Replace(api, "info:", "x-info:", 1)},
 		{"HTTP server", "openapi: '3.1.1'" + strings.Replace(api, "../v2", "http://example.test", 1)},
+		{"Port default out of range", "openapi: '3.1.1'" + strings.Replace(api, "'../v2'", "'https://example.test:{port}', variables: {port: {default: '65536'}}", 1)},
 		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -100,7 +103,7 @@ paths:
       responses:
         '200':
           description: ok
-          content: {application/json: {schema: {$ref: schemas/pet.json}}}
+          content: {application/json: {schema: {$ref: schemas/pet.json}}, text/event-stream: {itemSchema: {$ref: schemas/pet.json}}}
 components:
   schemas:
     Name: {type: string}
@@ -130,6 +133,9 @@ components:
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(compiled.Omitted) != 0 {
+		t.Fatalf("omitted %v", compiled.Omitted)
 	}
 	tool, err := compiled.Document.Tool("getPet")
 	if err != nil || tool == nil || !strings.Contains(string(tool.InputSchema.(json.RawMessage)), "integer") {
@@ -457,6 +463,7 @@ paths:
       operationId: listPets
       responses:
         '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
+        '206': {description: as they change, content: {text/event-stream: {}}}
         '404': {description: missing, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     head:
       operationId: checkPets

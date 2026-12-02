@@ -1,7 +1,7 @@
 // Package graphql is om's GraphQL protocol: trusted documents, the named operations of executable GraphQL documents
-// validated against the API's schema, served as one tool per named query or mutation. Each operation sends its fixed
-// document as a [GraphQL over HTTP] request and turns the [response] into a structured result of the response's data
-// and errors.
+// validated against the API's schema, served as one tool per named query or mutation and one event type per named
+// subscription. Each operation sends its fixed document as a [GraphQL over HTTP] request and turns the [response] into
+// a structured result of the response's data and errors.
 //
 // Only this package knows GraphQL, and only compiling parses it: a stored operation carries its document as text and
 // its schemas as JSON Schema, so serving needs no GraphQL parser.
@@ -23,7 +23,7 @@ import (
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
 // "graphql". Raising it strands stored GraphQL models only.
-const Format = 1
+const Format = 2
 
 // Operation is one named operation of a trusted document: the tool it is listed as and the document om sends for it.
 //
@@ -44,7 +44,7 @@ type Operation struct {
 	Security core.Security `json:"security,omitempty"`
 }
 
-// Kind is an operation's type. A subscription never compiles: it answers with a stream, not one response.
+// Kind is an operation's type.
 type Kind string
 
 const (

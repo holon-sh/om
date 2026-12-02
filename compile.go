@@ -19,6 +19,11 @@ type Source interface {
 
 // OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
 // are the credentials each operation sends.
+//
+// A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
+// [describes a server-sent event].
+//
+// [describes a server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type OpenAPI struct {
 	// Data is the document, as JSON or YAML.
 	Data []byte
@@ -34,7 +39,10 @@ type OpenAPI struct {
 
 // GraphQL is a GraphQL API and the trusted documents that choose its tools: each named query or mutation becomes one
 // tool, named after the operation, whose input is its variables and whose result is its response's data and errors.
-// A GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
+// Each named subscription becomes an event type, read over [GraphQL over SSE], whose payload is one such result. A
+// GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
+//
+// [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 type GraphQL struct {
 	// Endpoint is the URL om sends every operation to, as a GraphQL over HTTP POST: https, with a host, and without
 	// credentials, a query or a fragment. It is the Document's server.
