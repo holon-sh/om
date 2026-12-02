@@ -25,25 +25,20 @@ type EventType struct {
 func (e EventType) Listing() EventType { return e }
 
 // Subscription is one event type and the way its protocol reads the API's [event stream] of it. Like an [Operation]
-// it is pure: Request opens the stream from a cursor, and Occurrence makes one item an occurrence, a zero one for
-// none, a [Refusal] for one that failed, or io.EOF when the API completed the stream. An event type that Replays has
-// a cursor from its first notification, and one that does not has a null cursor throughout.
+// it is pure: Request is what opens the stream, and Occurrence is the payload one item delivers, nil for none, a
+// [Refusal] for one that failed, or io.EOF when the API completed the stream. core reads the stream, and an event type
+// that Replays resumes from the stream's last event ID; one that does not has a null cursor throughout.
 //
 // [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
 type Subscription interface {
 	Listing() EventType
-	Request(arguments json.RawMessage, cursor string) (Request, error)
-	Occurrence(Item) (Occurrence, error)
+	Request(arguments json.RawMessage) (Request, error)
+	Occurrence(Item) (json.RawMessage, error)
 	Replays() bool
 }
 
 type Item struct {
-	Type, Data, ID, LastEventID string
-}
-
-type Occurrence struct {
-	Data       json.RawMessage
-	ID, Cursor string
+	Type, Data, ID string
 }
 
 type eventType struct {

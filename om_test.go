@@ -370,7 +370,7 @@ paths:
 	var want []map[string]any
 	if err := json.Unmarshal([]byte(`[
   {"name": "rate", "delivery": ["push"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
-    "payloadSchema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "string"}, "event": {"type": "string"}, "id": {"type": "string"}, "retry": {"type": "integer", "minimum": 0}}}},
+    "payloadSchema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "string"}, "event": {"type": "string"}, "id": {"type": "string"}}}},
   {"name": "ticks", "description": "One event per tick", "delivery": ["push"], "payloadSchema": `+tick+`,
     "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"], "additionalProperties": false}}
 ]`), &want); err != nil {

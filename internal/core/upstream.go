@@ -70,16 +70,22 @@ func (u Unopened) Error() string { return string(u.Refusal()) }
 
 const Oversized Refusal = "An upstream event exceeds 1 MiB."
 
-// Subscribe sends request and holds its answer open as an [event stream], read from the Last-Event-ID the request sent,
-// for as long as ctx and the API allow, with no redirects and each event within the limit of a tool's result. An
-// answer that is not 200 with text/event-stream is [Unopened], as the stream's [processing model] fails it.
+// Subscribe sends request for an [event stream], resuming after lastEventID as [Last-Event-ID] when it is not empty,
+// and holds the answer open for as long as ctx and the API allow, with no redirects and each event within the limit
+// of a tool's result. An answer that is not 200 with text/event-stream is [Unopened], as the stream's
+// [processing model] fails it.
 //
 // [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+// [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
 // [processing model]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
-func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Item, error], error) {
+func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID string) (iter.Seq2[dispatched, error], error) {
 	sent, err := u.prepare(ctx, request)
 	if err != nil {
 		return nil, err
+	}
+	sent.Header.Set("Accept", EventStream)
+	if lastEventID != "" {
+		sent.Header.Set("Last-Event-ID", lastEventID)
 	}
 	client := *u.client
 	client.Timeout = 0
@@ -95,10 +101,10 @@ func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Ite
 		}
 		return nil, Unopened{answer}
 	}
-	return func(yield func(Item, error) bool) {
+	return func(yield func(dispatched, error) bool) {
 		defer response.Body.Close()
-		for item, err := range readEvents(response.Body, request.Header.Get("Last-Event-ID"), u.limit) {
-			if !yield(item, err) {
+		for next, err := range readEvents(response.Body, lastEventID, u.limit) {
+			if !yield(next, err) {
 				return
 			}
 		}

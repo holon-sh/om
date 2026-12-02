@@ -100,8 +100,6 @@ type subscription struct {
 	at        position
 	truncated bool
 	heartbeat time.Duration
-	stream    string
-	delivered int
 }
 
 func (s streams) subscribe(id jsonrpc.ID, params streamParams) (*subscription, *jsonrpc.Error) {
@@ -117,11 +115,11 @@ func (s streams) subscribe(id jsonrpc.ID, params streamParams) (*subscription, *
 	if refusal != nil {
 		return nil, refusal
 	}
-	request, err := event.Request(raw, at.cursor)
+	request, err := event.Request(raw)
 	if err != nil {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: string(refusalOf(err))}
 	}
-	return &subscription{id: id, event: event, request: request, at: at, truncated: truncated, heartbeat: grant(params.HeartbeatMs), stream: rand.Text()}, nil
+	return &subscription{id: id, event: event, request: request, at: at, truncated: truncated, heartbeat: grant(params.HeartbeatMs)}, nil
 }
 
 type position struct {
@@ -173,15 +171,15 @@ func (s *subscription) serve(ctx context.Context, w http.ResponseWriter, upstrea
 	defer cancel()
 	opened, reads := make(chan error, 1), make(chan read)
 	go func() {
-		stream, err := upstream.Subscribe(ctx, s.request)
+		stream, err := upstream.Subscribe(ctx, s.request, s.at.cursor)
 		opened <- err
 		if err != nil {
 			return
 		}
 		defer close(reads)
-		for item, err := range stream {
+		for next, err := range stream {
 			select {
-			case reads <- read{item, err}:
+			case reads <- read{next, err}:
 			case <-ctx.Done():
 				return
 			}
@@ -203,8 +201,8 @@ func (s *subscription) serve(ctx context.Context, w http.ResponseWriter, upstrea
 }
 
 type read struct {
-	item Item
-	err  error
+	dispatched
+	err error
 }
 
 func unopened(err error) *jsonrpc.Error {
@@ -262,7 +260,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 			case next.err != nil:
 				return
 			}
-			n, completed := s.occurred(next.item)
+			n, completed := s.occurred(next.dispatched)
 			switch {
 			case completed:
 				_ = s.end(w)
@@ -320,28 +318,23 @@ func frame(w http.ResponseWriter, message jsonrpc.Message) error {
 	return controller.Flush()
 }
 
-func (s *subscription) occurred(item Item) (message *notification, completed bool) {
-	occurrence, err := s.event.Occurrence(item)
+func (s *subscription) occurred(next dispatched) (message *notification, completed bool) {
+	data, err := s.event.Occurrence(next.Item)
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil, true
 	case err != nil:
 		return failed(refusalOf(err)), false
-	case occurrence.Data == nil:
+	case data == nil:
 		return nil, false
 	}
 	at := time.Now()
-	s.advance(at, occurrence.Cursor)
-	if err := conforms(s.event.payload, occurrence.Data); err != nil {
+	s.advance(at, next.lastEventID)
+	if err := conforms(s.event.payload, data); err != nil {
 		return failed(Refusal(fmt.Sprintf("The upstream event does not match the event type's payload schema: %v", err))), false
 	}
-	id := occurrence.ID
-	if id == "" {
-		s.delivered++
-		id = s.stream + "-" + strconv.Itoa(s.delivered)
-	}
 	return &notification{"event", map[string]any{
-		"eventId": id, "name": s.event.Listing().Name, "timestamp": at.UTC(), "data": occurrence.Data, "cursor": s.at,
+		"eventId": cmp.Or(next.ID, rand.Text()), "name": s.event.Listing().Name, "timestamp": at.UTC(), "data": data, "cursor": s.at,
 	}}, false
 }
 

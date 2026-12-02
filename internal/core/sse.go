@@ -9,13 +9,18 @@ import (
 	"strings"
 )
 
+type dispatched struct {
+	Item
+	lastEventID string
+}
+
 // readEvents reads body as the HTML Standard's [interpretation] dispatches an event stream, from lastEventID as a
 // reconnecting EventSource keeps it. om reads it itself because the Events cursor rests on that interpretation, which
 // the readers om could use lose.
 //
 // [interpretation]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
-func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, error] {
-	return func(yield func(Item, error) bool) {
+func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[dispatched, error] {
+	return func(yield func(dispatched, error) bool) {
 		lines := bufio.NewScanner(body)
 		lines.Buffer(nil, limit+2)
 		lines.Split(splitLines)
@@ -29,8 +34,8 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, e
 			}
 			if line == "" {
 				if data.Len() != 0 {
-					event.Data, event.LastEventID = strings.TrimSuffix(data.String(), "\n"), lastEventID
-					if !yield(event, nil) {
+					event.Data = strings.TrimSuffix(data.String(), "\n")
+					if !yield(dispatched{event, lastEventID}, nil) {
 						return
 					}
 				}
@@ -57,7 +62,7 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, e
 				continue
 			}
 			if size += len(line); size > limit {
-				yield(Item{}, Oversized)
+				yield(dispatched{}, Oversized)
 				return
 			}
 		}
@@ -65,7 +70,7 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, e
 			if errors.Is(err, bufio.ErrTooLong) {
 				err = Oversized
 			}
-			yield(Item{}, err)
+			yield(dispatched{}, err)
 		}
 	}
 }

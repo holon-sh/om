@@ -15,12 +15,10 @@ import (
 )
 
 // Subscription is an operation whose answer is an event stream. It is always a GET: a client reopens a subscription
-// whenever its connection drops, so opening one must be [safe]. It resumes after a cursor by sending it as
-// [Last-Event-ID], and delivers each event as the object OpenAPI 3.2 makes of a [server-sent event], which the
-// itemSchema describes, or genericEvent without one.
+// whenever its connection drops, so opening one must be [safe]. Each event delivers the object OpenAPI 3.2 makes of a
+// [server-sent event], which the itemSchema describes, or genericEvent without one.
 //
 // [safe]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1
-// [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
 // [server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type Subscription struct {
 	core.EventType
@@ -44,27 +42,18 @@ func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
 	return decoded, nil
 }
 
-func (s Subscription) Request(arguments json.RawMessage, cursor string) (core.Request, error) {
-	request, err := Operation{Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
-	if err != nil {
-		return core.Request{}, err
-	}
-	request.Header.Set("Accept", core.EventStream)
-	if cursor != "" {
-		request.Header.Set("Last-Event-ID", cursor)
-	}
-	return request, nil
+func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {
+	return Operation{Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
 }
 
 func (s Subscription) Replays() bool { return true }
 
-func (s Subscription) Occurrence(item core.Item) (core.Occurrence, error) {
-	data, err := json.Marshal(struct {
+func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
+	return json.Marshal(struct {
 		Data  string `json:"data"`
 		Event string `json:"event,omitempty"`
 		ID    string `json:"id,omitempty"`
 	}{item.Data, item.Type, item.ID})
-	return core.Occurrence{Data: data, ID: item.ID, Cursor: item.LastEventID}, err
 }
 
 var genericEvent = map[string]any{
@@ -74,7 +63,6 @@ var genericEvent = map[string]any{
 		"data":  map[string]any{"type": "string"},
 		"event": map[string]any{"type": "string"},
 		"id":    map[string]any{"type": "string"},
-		"retry": map[string]any{"type": "integer", "minimum": 0},
 	},
 }
 
