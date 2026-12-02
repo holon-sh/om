@@ -1,15 +1,21 @@
 package openapi
 
 import (
+	"bytes"
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
+	"mime"
+	"mime/multipart"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
@@ -53,8 +59,9 @@ type Operation struct {
 type Parameter struct {
 	Name string `json:"name"`
 	Style
-	// Fields are the properties of a Form whose Encoding Object gives a style, as a query parameter's, or a content
-	// type. Any other property is sent as the [default content type] of its value.
+	// Fields are the properties of a Form or Multipart form whose Encoding Object gives a style, as a query
+	// parameter's, or a content type, and the raw binary properties of a Multipart form, each in its part's media type.
+	// Any other property is sent as the [default content type] of its value.
 	//
 	// [default content type]: https://spec.openapis.org/oas/v3.2.0.html#encoding-content-type
 	Fields map[string]Style `json:"fields,omitempty"`
@@ -70,8 +77,10 @@ type Style struct {
 // simple in a path or header, form in a query or cookie, and deepObject for a query object.
 // https://spec.openapis.org/oas/v3.2.0.html#style-values
 //
-// Form is an argument whose properties are the pairs of the request body, and JSON and Text are a pair whose value is
-// of that content type. https://spec.openapis.org/oas/v3.2.0.html#encoding-the-x-www-form-urlencoded-media-type
+// Form is an argument whose properties are the pairs of the request body, Multipart one whose properties are its parts,
+// and JSON and Text are a pair whose value is of that content type.
+// https://spec.openapis.org/oas/v3.2.0.html#encoding-the-x-www-form-urlencoded-media-type
+// As a parameter's location, any other media type, Text among them, is an argument that is the whole request body.
 type Location string
 
 const (
@@ -83,7 +92,42 @@ const (
 	Form       Location = "application/x-www-form-urlencoded"
 	JSON       Location = "application/json"
 	Text       Location = "text/plain"
+	Multipart  Location = "multipart/form-data"
 )
+
+// concrete reports whether in is one media type, without parameters, rather than a range such as text/*:
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3.1
+func concrete(in Location) bool {
+	media, parameters, err := mime.ParseMediaType(string(in))
+	return err == nil && media == string(in) && len(parameters) == 0 && strings.Contains(media, "/") && !strings.Contains(media, "*")
+}
+
+func textual(in Location) bool {
+	return strings.HasPrefix(string(in), "text/")
+}
+
+// payload is value as a body of media type in, and the Content-Type it is sent with: a [text] type's value is its text,
+// in the [charset] UTF-8, JSON's is its JSON, and any other type's value is the bytes it carries as [base64].
+//
+// [text]: https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2.1
+// [charset]: https://www.rfc-editor.org/rfc/rfc2046.html#section-4.1.2
+// [base64]: https://www.rfc-editor.org/rfc/rfc4648.html#section-4
+func (in Location) payload(value any) ([]byte, string, error) {
+	if in == JSON {
+		data, err := json.Marshal(value)
+		return data, string(JSON), err
+	}
+	if textual(in) {
+		text, err := scalar(value)
+		return []byte(text), mime.FormatMediaType(string(in), map[string]string{"charset": "utf-8"}), err
+	}
+	encoded, _ := value.(string)
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, "", core.Refusal(fmt.Sprintf("The %s value is not base64.", in))
+	}
+	return data, string(in), nil
+}
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
 // with a missing or unknown parameter location, an unknown credential, or a path that does not begin with "/", fails the
@@ -108,11 +152,11 @@ func sendable(name, path string, parameters []Parameter) error {
 		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
 	}
 	for _, p := range parameters {
-		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) {
+		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !concrete(p.In) {
 			return fmt.Errorf("operation %s: parameter %q has unknown location %q", name, p.Name, p.In)
 		}
 		for field, style := range p.Fields {
-			if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, style.In) {
+			if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, style.In) && (p.In != Multipart || !concrete(style.In)) {
 				return fmt.Errorf("operation %s: field %q has unknown location %q", name, field, style.In)
 			}
 		}
@@ -135,7 +179,8 @@ func (o Operation) Annotations() *mcp.ToolAnnotations {
 var dotSegment = regexp.MustCompile(`(?i)^(?:\.|%2e){1,2}$`)
 
 // Request serializes each parameter in its location's style, substitutes the path, and sends the body argument's raw
-// bytes as the JSON body, or its properties as the form body, so numbers keep their precision.
+// bytes as the JSON body, its properties as the form body, its text as a text body, or its decoded bytes as a binary
+// body, so numbers keep their precision.
 func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(arguments, &fields); err != nil {
@@ -162,16 +207,19 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 				paths[parameter.Name] = part.simple(parameter.Explode)
 			}
 		case Header:
-			if part, err = argumentOf(value, scalar, func(value string) string { return value }); !part.undefined() {
+			if part, err = argumentOf(value, scalar, verbatim); !part.undefined() {
 				r.Header.Set(parameter.Name, part.simple(parameter.Explode))
 			}
-		case Form:
-			r.Header.Set("Content-Type", string(Form))
-			r.Body, err = parameter.form(value)
 		case Cookie:
 			r.Cookies, err = parameter.pairs(r.Cookies, parameter.Name, value, core.Encode)
 		case Query, DeepObject:
 			r.Query, err = parameter.pairs(r.Query, parameter.Name, value, core.Encode)
+		default:
+			if value != nil {
+				var contentType string
+				r.Body, contentType, err = parameter.body(value)
+				r.Header.Set("Content-Type", contentType)
+			}
 		}
 		if err != nil {
 			return core.Request{}, err
@@ -212,14 +260,26 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 	return outcome, nil
 }
 
-// form is value as a form body: the pairs of each of its properties, encoded as a [form] is, with a space as "+".
-//
-// [form]: https://url.spec.whatwg.org/#urlencoded-serializing
-func (p Parameter) form(value any) ([]byte, error) {
+// body is value as the whole request body, and the Content-Type it is sent with.
+func (p Parameter) body(value any) ([]byte, string, error) {
+	if p.In != Form && p.In != Multipart {
+		return p.In.payload(value)
+	}
 	body, ok := value.(map[string]any)
 	if !ok {
-		return nil, core.Refusal("A form body must be an object.")
+		return nil, "", core.Refusal("A form body must be an object.")
 	}
+	if p.In == Form {
+		data, err := p.form(body)
+		return data, string(Form), err
+	}
+	return p.multipart(body)
+}
+
+// form is body as a form body: the pairs of each of its properties, encoded as a [form] is, with a space as "+".
+//
+// [form]: https://url.spec.whatwg.org/#urlencoded-serializing
+func (p Parameter) form(body map[string]any) ([]byte, error) {
 	var pairs []core.Pair
 	var err error
 	for _, name := range slices.Sorted(maps.Keys(body)) {
@@ -229,6 +289,75 @@ func (p Parameter) form(value any) ([]byte, error) {
 	}
 	return []byte(core.Join(pairs, "&")), nil
 }
+
+// multipart is body as a multipart/form-data body: a part for each property, and for each item of an array, as its
+// [Encoding Object] has it. A property with a style is its [query pairs], a part for each, with neither percent-encoding
+// nor "=" and "&". A part's Content-Disposition is form-data with the part's [name], quoted, and no filename: the
+// specification lets it be left out when none is available, and the agent supplies none.
+//
+// [Encoding Object]: https://spec.openapis.org/oas/v3.2.0.html#encoding-by-name
+// [query pairs]: https://spec.openapis.org/oas/v3.2.0.html#appendix-c-using-rfc6570-based-serialization
+// [name]: https://www.rfc-editor.org/rfc/rfc7578.html#section-4.2
+func (p Parameter) multipart(body map[string]any) ([]byte, string, error) {
+	var data bytes.Buffer
+	form := multipart.NewWriter(&data)
+	write := func(name string, in Location, value any) error {
+		content, contentType, err := in.payload(value)
+		if err != nil {
+			return err
+		}
+		part, err := form.CreatePart(textproto.MIMEHeader{
+			"Content-Disposition": {`form-data; name="` + quoted.Replace(name) + `"`}, "Content-Type": {contentType},
+		})
+		if err == nil {
+			_, err = part.Write(content)
+		}
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(body)) {
+		style := p.Fields[name]
+		if style.In == Query || style.In == DeepObject {
+			pairs, err := style.pairs(nil, name, body[name], verbatim)
+			if err != nil {
+				return nil, "", err
+			}
+			for _, pair := range pairs {
+				if err := write(pair.Name, Text, pair.Value); err != nil {
+					return nil, "", err
+				}
+			}
+			continue
+		}
+		items, ok := body[name].([]any)
+		if !ok {
+			items = []any{body[name]}
+		}
+		for _, item := range items {
+			in := cmp.Or(style.In, Text)
+			switch item.(type) {
+			case nil:
+				continue
+			case map[string]any, []any:
+				in = cmp.Or(style.In, JSON)
+			}
+			if err := write(name, in, item); err != nil {
+				return nil, "", err
+			}
+		}
+	}
+	if err := form.Close(); err != nil {
+		return nil, "", err
+	}
+	return data.Bytes(), form.FormDataContentType(), nil
+}
+
+// quoted escapes a part name for its quoted parameter as an [HTML form] does, and leaves the rest in [UTF-8].
+//
+// [HTML form]: https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#multipart-form-data
+// [UTF-8]: https://www.rfc-editor.org/rfc/rfc7578.html#section-5.1.1
+var quoted = strings.NewReplacer(`"`, "%22", "\r", "%0D", "\n", "%0A")
+
+func verbatim(text string) string { return text }
 
 // pairs adds to pairs those that carry value in s. A field without a style is its [content]: JSON for an object or an
 // array inside an array, the text of any other value, and [one pair per item] of an array.
@@ -275,13 +404,13 @@ func deepObject(pairs []core.Pair, name string, value any, escape func(string) s
 			if strings.ContainsAny(key, "[]") {
 				return nil, core.Refusal(fmt.Sprintf("The key %q of a deepObject contains a bracket.", key))
 			}
-			if pairs, err = deepObject(pairs, name+"%5B"+escape(key)+"%5D", value[key], escape); err != nil {
+			if pairs, err = deepObject(pairs, name+escape("["+key+"]"), value[key], escape); err != nil {
 				return nil, err
 			}
 		}
 	case []any:
 		for i, item := range value {
-			if pairs, err = deepObject(pairs, fmt.Sprintf("%s%%5B%d%%5D", name, i), item, escape); err != nil {
+			if pairs, err = deepObject(pairs, name+escape("["+strconv.Itoa(i)+"]"), item, escape); err != nil {
 				return nil, err
 			}
 		}

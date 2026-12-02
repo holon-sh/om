@@ -81,16 +81,20 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
 	if op.RequestBody != nil && (op.RequestBody.Value.Required || method != http.MethodGet && method != http.MethodHead) {
 		body := op.RequestBody.Value
-		in, content := JSON, body.Content[string(JSON)]
-		if content == nil {
-			in, content = Form, body.Content[string(Form)]
-		}
+		in, content := bodyContent(body.Content)
 		switch {
 		case content == nil:
-			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s and %s are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
-		case in == Form && fieldless(content.Schema):
+			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form, Multipart)
+		case (in == Form || in == Multipart) && fieldless(content.Schema):
 		default:
-			shape, err := builder.convert(content.Schema)
+			schema, parts := content.Schema, map[string]Location{}
+			switch {
+			case in == Multipart:
+				schema, parts = multipartSchema(schema, content.Encoding)
+			case in != JSON && in != Form && !textual(in):
+				schema = encoded(schema, in)
+			}
+			shape, err := builder.convert(schema)
 			if err != nil {
 				return Operation{}, nil, fmt.Errorf("request body: %w", err)
 			}
@@ -98,11 +102,13 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 				return Operation{}, nil, err
 			}
 			if tool.Body = in == JSON; !tool.Body {
-				fields, err := compileFields(content.Encoding)
-				if err != nil {
-					return Operation{}, nil, err
+				var fields map[string]Style
+				if in == Form || in == Multipart {
+					if fields, err = compileFields(content.Encoding, parts); err != nil {
+						return Operation{}, nil, err
+					}
 				}
-				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: Form}, Fields: fields})
+				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: in}, Fields: fields})
 			}
 		}
 	}
@@ -198,12 +204,74 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
 }
 
-// compileFields are the form's properties whose Encoding Object gives a style or a content type. A property with style,
-// explode or allowReserved is serialized as a [query parameter], and then its contentType is ignored.
+func bodyContent(content openapi3.Content) (Location, *openapi3.MediaType) {
+	var chosen Location
+	for _, key := range slices.Sorted(maps.Keys(content)) {
+		if in := Location(key); rank(content, in) >= 0 && (chosen == "" || rank(content, in) < rank(content, chosen)) {
+			chosen = in
+		}
+	}
+	return chosen, content[string(chosen)]
+}
+
+// rank orders the media types om sends a request body as, JSON, then a form, then a multipart form, then a text type,
+// then a type whose schema is raw binary, and is -1 for any other. A media range such as text/* names no type to send:
+// https://spec.openapis.org/oas/v3.2.0.html#media-types
+func rank(content openapi3.Content, in Location) int {
+	switch {
+	case in == JSON:
+		return 0
+	case in == Form:
+		return 1
+	case in == Multipart:
+		return 2
+	case !concrete(in):
+		return -1
+	case textual(in):
+		return 3
+	case raw(content[string(in)].Schema):
+		return 4
+	}
+	return -1
+}
+
+// raw reports whether schema describes raw binary: in [OAS 3.0] a string of format binary, and in [OAS 3.1] and later a
+// schema that constrains nothing, with at most a contentMediaType and no contentEncoding.
+//
+// [OAS 3.0]: https://spec.openapis.org/oas/v3.0.4.html#considerations-for-file-uploads
+// [OAS 3.1]: https://spec.openapis.org/oas/v3.2.0.html#working-with-binary-data
+func raw(schema *openapi3.SchemaRef) bool {
+	if schema == nil {
+		return true
+	}
+	value := schema.Value
+	return value.Type.Is("string") && value.Format == "binary" || value.ContentEncoding == "" && value.IsEmpty()
+}
+
+// encoded is schema as the base64 string that carries raw binary of media type in in a JSON argument:
+// https://spec.openapis.org/oas/v3.2.0.html#working-with-binary-data
+func encoded(schema *openapi3.SchemaRef, in Location) *openapi3.SchemaRef {
+	var value openapi3.Schema
+	if schema != nil {
+		value = *schema.Value
+	}
+	value.Type, value.Format, value.ContentEncoding, value.ContentMediaType = &openapi3.Types{"string"}, "", "base64", string(in)
+	return &openapi3.SchemaRef{Value: &value}
+}
+
+// compileFields are the form's binary parts and the properties whose Encoding Object gives a style or a content type.
+// A property with style, explode or allowReserved is serialized as a [query parameter], and then its contentType is
+// ignored.
 //
 // [query parameter]: https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-for-rfc6570-style-serialization
-func compileFields(encodings openapi3.Encodings) (map[string]Style, error) {
+func compileFields(encodings openapi3.Encodings, parts map[string]Location) (map[string]Style, error) {
 	fields := map[string]Style{}
+	for name, in := range parts {
+		if !concrete(in) {
+			return nil, fmt.Errorf("request body property %q is binary of content type %s, which is not one media type", name, in)
+		}
+		fields[name] = Style{In: in}
+	}
 	for _, name := range slices.Sorted(maps.Keys(encodings)) {
 		encoding := cmp.Or(encodings[name], &openapi3.Encoding{})
 		switch in := Location(encoding.ContentType); {
@@ -213,6 +281,7 @@ func compileFields(encodings openapi3.Encodings) (map[string]Style, error) {
 				return nil, fmt.Errorf("request body property %q uses style %s, which is unsupported", name, encoding.Style)
 			}
 			fields[name] = style
+		case parts[name] != "":
 		case in == JSON || in == Text:
 			fields[name] = Style{In: in}
 		case in != "":
@@ -220,6 +289,38 @@ func compileFields(encodings openapi3.Encodings) (map[string]Style, error) {
 		}
 	}
 	return fields, nil
+}
+
+// multipartSchema is a multipart form's schema with each property whose schema is raw binary, or an array of it, as the
+// base64 that carries it, and the media type each such part is sent as: its contentType, by [default]
+// application/octet-stream.
+//
+// [default]: https://spec.openapis.org/oas/v3.2.0.html#encoding-content-type
+func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (*openapi3.SchemaRef, map[string]Location) {
+	parts := map[string]Location{}
+	if schema == nil {
+		return nil, parts
+	}
+	form := *schema.Value
+	form.Properties = maps.Clone(form.Properties)
+	for name, property := range form.Properties {
+		in := Location("application/octet-stream")
+		if encoding := encodings[name]; encoding != nil && encoding.ContentType != "" {
+			in = Location(encoding.ContentType)
+		}
+		switch items := property.Value.Items; {
+		case raw(property):
+			form.Properties[name] = encoded(property, in)
+		case property.Value.Type.Is("array") && items != nil && raw(items):
+			array := *property.Value
+			array.Items = encoded(items, in)
+			form.Properties[name] = &openapi3.SchemaRef{Value: &array}
+		default:
+			continue
+		}
+		parts[name] = in
+	}
+	return &openapi3.SchemaRef{Value: &form}, parts
 }
 
 func destination(credential core.Credential) string {

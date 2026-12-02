@@ -43,7 +43,7 @@ func TestCompile(t *testing.T) {
 	if key.Name != "OM_WIDGET_KEY" || key.Default != nil {
 		t.Fatalf("key input: %+v", key)
 	}
-	if len(omitted) != 1 || omitted[0].Operation != "POST /upload" {
+	if len(omitted) != 0 {
 		t.Fatalf("omissions: %+v", omitted)
 	}
 }
@@ -264,10 +264,10 @@ components:
 			`paths:
   /first:
     get:
-      requestBody: {required: true, content: {application/xml: {}}}
+      requestBody: {required: true, content: {application/*: {}}}
   /second:
     get:
-      requestBody: {content: {application/xml: {}}}
+      requestBody: {content: {application/*: {}}}
 `,
 			"GET /first",
 		},

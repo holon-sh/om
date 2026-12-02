@@ -54,6 +54,14 @@ paths:
           content:
             application/json:
               schema: {minimum: 0}
+    put:
+      operationId: describe-widget
+      requestBody:
+        content:
+          text/x-markdown: {schema: {type: string}}
+          text/plain: {schema: {type: string}}
+      responses:
+        '200': {description: Described}
     post:
       operationId: update-widget
       servers: [{url: 'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}}]
@@ -81,14 +89,31 @@ paths:
       callbacks:
         changed:
           $ref: '#/components/callbacks/Changed'
+  /images:
+    put:
+      operationId: upload-image
+      requestBody:
+        content:
+          image/png: {schema: {type: string, format: binary}}
+      responses:
+        '200':
+          description: Uploaded
   /upload:
     post:
+      operationId: upload-file
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
               type: object
+              properties:
+                file: {type: string, format: binary, description: The file}
+                purpose: {type: string}
+                expand: {type: array, items: {type: string}}
+                meta: {type: object}
+            encoding:
+              expand: {style: deepObject, explode: true}
       responses:
         '200':
           description: Uploaded
