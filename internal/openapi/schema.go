@@ -6,10 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
-	"github.com/getkin/kin-openapi/openapi3conv"
 	"github.com/holon-sh/om/internal/schema"
 )
 
@@ -25,9 +25,6 @@ type schemaBuilder struct {
 func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if ref == nil {
 		return map[string]any{}, nil
-	}
-	if b.doc.IsOpenAPI30() {
-		openapi3conv.UpgradeSchema(ref.Value)
 	}
 	data, err := json.Marshal(ref)
 	if err != nil {
@@ -61,6 +58,9 @@ func (b schemaBuilder) normalize(value any) error {
 		}
 		fields["$ref"] = reference
 	}
+	if b.doc.IsOpenAPI30() {
+		upgrade(fields)
+	}
 	for _, keyword := range []string{"$id", "$anchor", "$dynamicRef", "$dynamicAnchor"} {
 		if _, exists := fields[keyword]; exists {
 			return fmt.Errorf("schema keyword %s changes reference scope and is unsupported", keyword)
@@ -83,6 +83,36 @@ func (b schemaBuilder) normalize(value any) error {
 		}
 	}
 	return nil
+}
+
+// upgrade rewrites the keywords of a 3.0 [Schema Object] that 3.1 replaced, as kin-openapi's openapi3conv does.
+//
+// [Schema Object]: https://spec.openapis.org/oas/v3.0.3.html#schema-object
+func upgrade(fields map[string]any) {
+	if fields["nullable"] == true {
+		switch types := fields["type"].(type) {
+		case string:
+			fields["type"] = []any{types, "null"}
+		case []any:
+			if !slices.Contains(types, "null") {
+				fields["type"] = append(types, "null")
+			}
+		}
+	}
+	delete(fields, "nullable")
+	for bound, exclusive := range map[string]string{"minimum": "exclusiveMinimum", "maximum": "exclusiveMaximum"} {
+		if fields[exclusive] == true && fields[bound] != nil {
+			fields[exclusive] = fields[bound]
+			delete(fields, bound)
+		} else if _, boolean := fields[exclusive].(bool); boolean {
+			delete(fields, exclusive)
+		}
+	}
+	if example, ok := fields["example"]; ok {
+		examples, _ := fields["examples"].([]any)
+		fields["examples"] = append(examples, example)
+		delete(fields, "example")
+	}
 }
 
 func (b schemaBuilder) reference(reference string) (string, error) {

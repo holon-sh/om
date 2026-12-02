@@ -11,7 +11,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// compiler compiles operations to the tools that serve them, for Finish to check and for Handler to serve.
+// compiler compiles operations to the tools that serve them: in Finish, which keeps those it checks, or in Handler for a
+// decoded model.
 type compiler struct {
 	input, output direction
 }
@@ -23,6 +24,24 @@ func (c *Catalog) compiler() compiler {
 	}
 	return compiler{direction("urn:om:input", false), direction("urn:om:output", true)}
 }
+
+// compiled is the catalog's tools and event types: those [Finish] compiled, or, for a decoded model, compiled now.
+func (c *Catalog) compiled() (map[string]tool, map[string]eventType, error) {
+	if c.tools != nil {
+		return c.tools, c.events, nil
+	}
+	compiler := c.compiler()
+	tools, err := compileEach(c.Operations, "tool", operationName, compiler.compile)
+	if err != nil {
+		return nil, nil, err
+	}
+	events, err := compileEach(c.Events, "event type", subscriptionName, compiler.subscription)
+	return tools, events, err
+}
+
+func operationName(o Operation) string { return o.Listing().Name }
+
+func subscriptionName(s Subscription) string { return s.Listing().Name }
 
 // compile is the tool that serves o. id must be unique among the operations c compiles.
 func (c compiler) compile(o Operation, id string) (tool, error) {

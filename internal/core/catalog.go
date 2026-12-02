@@ -32,6 +32,8 @@ type Catalog struct {
 
 	once    sync.Once
 	listing *listing
+	tools   map[string]tool
+	events  map[string]eventType
 }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
@@ -106,12 +108,7 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
-	compiler := c.compiler()
-	tools, err := compileEach(c.Operations, "tool", func(o Operation) string { return o.Listing().Name }, compiler.compile)
-	if err != nil {
-		return nil, err
-	}
-	events, err := compileEach(c.Events, "event type", func(s Subscription) string { return s.Listing().Name }, compiler.subscription)
+	tools, events, err := c.compiled()
 	if err != nil {
 		return nil, err
 	}
