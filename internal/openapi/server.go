@@ -44,7 +44,7 @@ func resolveServer(servers openapi3.Servers, location *url.URL) (string, []core.
 			Source: "server variable " + name,
 		}
 		inputs = append(inputs, variable)
-		marker := fmt.Sprintf("1%018d", len(names))
+		marker := fmt.Sprintf("9%018o", len(names))
 		names = append(names, name)
 		withMarkers = append(withMarkers, match[0], marker)
 		withDefaults = append(withDefaults, marker, declared.Default)

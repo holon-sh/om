@@ -78,6 +78,7 @@ components:
 		{"Swagger", "swagger: '2.0'" + api},
 		{"No info", "openapi: '3.1.1'" + strings.Replace(api, "info:", "x-info:", 1)},
 		{"HTTP server", "openapi: '3.1.1'" + strings.Replace(api, "../v2", "http://example.test", 1)},
+		{"Port default out of range", "openapi: '3.1.1'" + strings.Replace(api, "'../v2'", "'https://example.test:{port}', variables: {port: {default: '65536'}}", 1)},
 		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
