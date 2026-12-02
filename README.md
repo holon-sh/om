@@ -1,40 +1,38 @@
-# om
+<p align="center"><img src=".github/om.svg" width="96" alt="A Go gopher biting into an OpenAPI document"></p>
 
-[![CI](https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/holon-sh/om/actions/workflows/ci.yml)
-[![Go](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go)](https://go.dev/doc/install)
-[![Go Reference](https://pkg.go.dev/badge/github.com/holon-sh/om.svg)](https://pkg.go.dev/github.com/holon-sh/om)
-[![MIT License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white)](https://discord.gg/jXExyBdy)
+<h1 align="center">om</h1>
 
-<img src=".github/om.svg" width="100" alt="A Go gopher biting into an OpenAPI document">
+<p align="center"><code>om</code> serves a REST/GraphQL API as an MCP server.</p>
 
-----
+<p align="center">
+<a href="https://om.holon.tools"><img src="https://img.shields.io/badge/try_it-om.holon.tools-171717" alt="Try it at om.holon.tools"></a>
+<a href="https://github.com/holon-sh/om/actions/workflows/ci.yml"><img src="https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+<a href="https://pkg.go.dev/github.com/holon-sh/om"><img src="https://pkg.go.dev/badge/github.com/holon-sh/om.svg" alt="Go Reference"></a>
+<a href="https://go.dev/doc/install"><img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go" alt="Go 1.27+"></a>
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
+</p>
 
-`om` serves an OpenAPI document or a GraphQL API as an [MCP server](https://modelcontextprotocol.io/docs/learn/server-concepts), with one tool per API operation.
+<p align="center"><a href="https://om.holon.tools">Try it in your browser</a> · <a href="https://om.holon.tools/docs/">Docs</a> · <a href="https://pkg.go.dev/github.com/holon-sh/om">Go reference</a></p>
 
-## Install
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/demo-dark.gif">
+  <img src=".github/demo-light.gif" alt="Claude, Codex and Cursor each ask what Wikipedia says about Earth, call getSummary on the wikipedia server om serves, and answer from its summary.">
+</picture>
+
+## Quickstart
 
 ```sh
 go install github.com/holon-sh/om/cmd/om@latest
+om serve https://om.holon.tools/examples/wikipedia.yaml
 ```
 
-## Example
-
-Serve the [Frankfurter](https://frankfurter.dev) exchange rates API.
+Add the server to your agent, such as Claude Code:
 
 ```sh
-om serve https://api.frankfurter.dev/v2/openapi.json
+claude mcp add --transport http wikipedia http://127.0.0.1:3000/mcp
 ```
 
-```
-MCP server listening at http://127.0.0.1:3000/mcp
-```
-
-Then add the server to an MCP client, such as Claude Code, and ask it for an exchange rate:
-
-```sh
-claude mcp add --transport http rates http://127.0.0.1:3000/mcp
-```
+Then ask it what Wikipedia says about Earth.
 
 ## Usage
 
@@ -43,80 +41,19 @@ om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or
 om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
 ```
 
-### OpenAPI
+Each OpenAPI operation becomes a tool. For GraphQL, you write the operations, and each one becomes a tool, such as [`sourcegraph.graphql`](https://om.holon.tools/examples/sourcegraph.graphql). When an API's tools don't fit on one page of `tools/list`, `om serve` lists `search`, `describe` and `call` in their place.
 
-```sh
-om serve openapi.yaml
-om serve https://example.com/openapi.yaml
-om serve https://api.example.com
-```
-
-The last one works when the API publishes an [API catalog](https://www.rfc-editor.org/rfc/rfc9727.html) or a [`service-desc` link](https://www.rfc-editor.org/rfc/rfc8631.html); failing those, `om` tries the [recommended](https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure) `openapi.json` and `openapi.yaml` under the URL.
-
-A tool is named after its operation's `operationId`, or its method and path without one. An operation that accepts only OAuth 2.0 or OpenID Connect is skipped unless the security scheme names the authorization server's metadata, in `oauth2MetadataUrl` or `openIdConnectUrl`, at its well-known `https` URL.
-
-### GraphQL
-
-```graphql
-# country.graphql
-"""
-A country by its ISO code.
-"""
-query Country("ISO 3166 code, such as BR." $code: ID!) {
-  country(code: $code) { name capital currency }
-}
-```
-
-```sh
-om serve https://countries.trevorblades.com/graphql country.graphql
-```
-
-Each named query or mutation in the files becomes one tool, named after the operation, and a fragment defined in one file may be spread in another. The tool's input is the operation's variables. Its result is the response's `data`, with `errors` beside it when the result is partial. A query is marked read-only.
-
-`om` reads the schema by introspection at startup.
-
-```sh
-OM_TOKEN=... om serve -bearer https://api.github.com/graphql operations/*.graphql
-OM_X_API_KEY=... om serve -header X-Api-Key -schema schema.graphql https://api.example.com/graphql operations/*.graphql
-```
-
-### Large APIs
-
-When an API's tools do not fit on one page of `tools/list` (256 KiB), `om serve` lists three tools in their place: `search` finds tools by the words in their names, titles and descriptions, `describe` returns their definitions, and `call` calls one. A client can still call any tool by its own name. `-search` lists the three tools for any API, and `-search=false` lists every tool.
-
-## Library
-
-```sh
-go get github.com/holon-sh/om
-```
-
-Compile an OpenAPI document and serve it. Error checks are left out.
+## Go library
 
 ```go
-data, err := os.ReadFile("openapi.json")
 compiled, err := om.Compile(ctx, om.OpenAPI{Data: data})
-
-lookup := func(_ context.Context, name string) (string, bool) { return os.LookupEnv(name) }
 handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
 http.Handle("/mcp", handler)
 ```
 
-`compiled.Document` encodes to JSON, so you can compile once, store it, and serve it later.
+## Docs
 
-A GraphQL API compiles the same way, from its schema and operations:
-
-```go
-query, err := os.ReadFile("country.graphql")
-endpoint := "https://countries.trevorblades.com/graphql"
-schema, err := om.Introspect(ctx, endpoint, nil, lookup, http.DefaultTransport)
-compiled, err := om.Compile(ctx, om.GraphQL{
-	Endpoint:   endpoint,
-	Schema:     schema,
-	Operations: map[string][]byte{"country.graphql": query},
-})
-```
-
-See [pkg.go.dev](https://pkg.go.dev/github.com/holon-sh/om) for the reference.
+[Quickstart](https://om.holon.tools/docs/) · [OpenAPI](https://om.holon.tools/docs/openapi/) · [GraphQL](https://om.holon.tools/docs/graphql/) · [Credentials](https://om.holon.tools/docs/credentials/) · [Go library](https://om.holon.tools/docs/go/) · [Reference](https://om.holon.tools/docs/reference/)
 
 ## License
 
