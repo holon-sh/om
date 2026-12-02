@@ -144,7 +144,9 @@ func serve(compiled om.Compiled, search *bool) error {
 // handler serves document's tools, or search, describe and call in their place when search is set, or, when it is
 // unset, when the tools do not fit on one page of tools/list.
 func handler(document om.Document, search *bool) (http.Handler, error) {
-	served, err := document.Handler(lookup, http.DefaultTransport)
+	upstream := http.DefaultTransport.(*http.Transport).Clone()
+	upstream.MaxIdleConnsPerHost = 100
+	served, err := document.Handler(lookup, upstream)
 	if err != nil {
 		return nil, err
 	}
