@@ -113,9 +113,9 @@ func load(ctx context.Context, data []byte, location *url.URL, transport http.Ro
 	return doc, nil
 }
 
-// internalize moves what other documents hold into doc's components, as kin-openapi's InternalizeRefs does. That
-// (v0.153.0) skips a Media Type Object's itemSchema, so each response's itemSchema is in a component of om's own while
-// InternalizeRefs runs, which rewrites its references as it rewrites those under schema.
+// internalize is kin-openapi's InternalizeRefs, which skips a Media Type Object's [itemSchema], made to reach it.
+//
+// [itemSchema]: https://spec.openapis.org/oas/v3.2.0.html#media-type-object
 func internalize(ctx context.Context, doc *openapi3.T) {
 	const items = "om itemSchemas"
 	held := &openapi3.Schema{}

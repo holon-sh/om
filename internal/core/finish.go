@@ -24,14 +24,12 @@ type Draft struct {
 	Definitions map[string]json.RawMessage
 	// Candidates are the operations the protocol could compile, in the protocol's source order.
 	Candidates []Candidate[Operation]
-	// Events are the event types the protocol could compile, in the protocol's source order. An operation the API
-	// answers both at once and as a stream is among Candidates and among Events.
-	Events []Candidate[Subscription]
+	Events     []Candidate[Subscription]
 	// Omitted are the operations the protocol could not compile.
 	Omitted []Omission
 }
 
-// Candidate is one compiled operation or subscription, and the inputs it needs.
+// Candidate is one compiled operation and the inputs it needs.
 type Candidate[T any] struct {
 	Value T
 	Needs []Need
@@ -55,11 +53,6 @@ func (o Omission) String() string { return o.Operation + ": " + o.Reason }
 
 // Finish applies, in the draft's order, the rules every protocol shares, which om.Compile documents, and unions the
 // OAuth scopes of inputs that name one issuer, so the catalog's JSON is deterministic.
-//
-// Event types follow the candidates and the same rules, in a namespace of their own: one is omitted when its name is
-// not an MCP tool name, which is also what an Mcp-Name header carries unencoded, when another event type has the
-// name, when its input or payload schema does not compile, or when an input it needs is taken. A draft whose only
-// kept candidates are event types is a catalog: an API may offer nothing but streams.
 func Finish(draft Draft) (Catalog, []Omission, error) {
 	inputs := map[string]Need{}
 	if err := addInputs(inputs, draft.Inputs...); err != nil {
@@ -105,7 +98,7 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		json.Unmarshal(listing.PayloadSchema, &payload)
 		roots = append(roots, input, payload)
 	}
-	// compile has already reached every kept tool's and event type's definitions, so this cannot fail.
+	// compile has already reached every kept tool's definitions, so this cannot fail.
 	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
 	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
@@ -114,8 +107,6 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 	return catalog, omitted, nil
 }
 
-// keep is, by name, the candidates of one kind the shared rules keep, in order: a candidate is omitted when check
-// refuses the i-th one, when an earlier one of its kind took its name, or when an input it needs takes another's name.
 func keep[T any](candidates []Candidate[T], kind string, inputs map[string]Need, omitted *[]Omission, check func(i int, value T) (name string, err error)) map[string]Candidate[T] {
 	kept := map[string]Candidate[T]{}
 	for i, candidate := range candidates {

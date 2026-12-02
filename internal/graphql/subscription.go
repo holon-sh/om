@@ -2,7 +2,6 @@ package graphql
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 
@@ -58,17 +57,12 @@ func (s Subscription) operation() Operation {
 //
 // [distinct connections]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md#distinct-connections-mode
 func (s Subscription) Request(arguments json.RawMessage, _ string) (core.Request, error) {
-	return s.operation().Request(arguments)
-}
-
-// Refused is what a query reads for the same answer: the GraphQL errors the API sent, or else its status and body,
-// which is also what an answer with data is: an API that executes the subscription as one request does not stream it.
-func (s Subscription) Refused(response core.Response) core.Refusal {
-	var refusal core.Refusal
-	if _, err := read(response); errors.As(err, &refusal) {
-		return refusal
+	request, err := s.operation().Request(arguments)
+	if err != nil {
+		return core.Request{}, err
 	}
-	return response.Refusal()
+	request.Header.Set("Accept", core.EventStream)
+	return request, nil
 }
 
 // Replays is false: the RFC defines no way to resume a response stream and gives an event no id, so a subscription

@@ -9,25 +9,14 @@ import (
 	"strings"
 )
 
-// readEvents reads body as a text/event-stream, as the HTML Standard's [interpretation] dispatches it, for a
-// connection that resumed after lastEventID, which seeds the stream's last event ID as a reconnecting EventSource
-// keeps it.
-//
-// om reads the stream itself because the interpretation is what the Events cursor rests on, and a general reader
-// loses it: github.com/tmaxmax/go-sse's Read (v0.12.0) dispatches a block that has no data, starts every connection
-// with an empty last event ID, and reports only the stream's last event ID, not the id a block set.
-//
-//   - A block without a data field dispatches nothing. An id it sets still becomes the last event ID.
-//   - Item.ID is the id the block itself set; Item.LastEventID is the stream's, which persists across blocks.
-//   - A comment, an unknown field and a retry field are read and dropped.
-//   - An event whose fields take more than limit bytes ends the range with [Oversized]; a stream that breaks ends it
-//     with the read error; a clean end ends it with none.
+// readEvents reads body as the HTML Standard's [interpretation] dispatches an event stream, from lastEventID as a
+// reconnecting EventSource keeps it. om reads it itself because the Events cursor rests on that interpretation, which
+// the readers om could use lose.
 //
 // [interpretation]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
 func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, error] {
 	return func(yield func(Item, error) bool) {
 		lines := bufio.NewScanner(body)
-		// A line longer than an event may be is an event over the limit, so the buffer holds one such line and its CRLF.
 		lines.Buffer(nil, limit+2)
 		lines.Split(splitLines)
 		var event Item
@@ -81,10 +70,6 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[Item, e
 	}
 }
 
-// splitLines splits an event stream into lines at each end of line its [format] allows: CRLF, LF or CR. A last line
-// with no end belongs to an event the stream never finished, which is not dispatched.
-//
-// [format]: https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream
 func splitLines(data []byte, atEOF bool) (int, []byte, error) {
 	i := bytes.IndexAny(data, "\r\n")
 	switch {
