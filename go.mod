@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-openapi/jsonpointer v0.22.5
-	github.com/holon-sh/mcp-bridge v0.0.18
+	github.com/holon-sh/mcp-bridge v0.0.19
 	github.com/modelcontextprotocol/go-sdk v1.9.0-pre.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/vektah/gqlparser/v2 v2.5.64
