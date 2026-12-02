@@ -38,7 +38,7 @@ var (
 	tool    = flag.String("tool", "", "the operationId to call; servers rename it, so its letters and digits are matched")
 	args    = flag.String("args", "{}", "the call's arguments")
 	body    = flag.String("body", "{}", "the JSON the API answers every request with")
-	callers = flag.Int("callers", 32, "concurrent callers")
+	callers = flag.Int("callers", 64, "concurrent callers")
 	length  = flag.Duration("for", 5*time.Second, "how long the concurrent callers call")
 	output  = flag.String("log", os.DevNull, "where the server's own output goes")
 )
