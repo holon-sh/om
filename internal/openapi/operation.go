@@ -84,10 +84,14 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		in, content := bodyContent(body.Content)
 		switch {
 		case content == nil:
-			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s and text/* are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
+			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
 		case in == Form && fieldless(content.Schema):
 		default:
-			shape, err := builder.convert(content.Schema)
+			schema := content.Schema
+			if in != JSON && in != Form && !textual(in) {
+				schema = encoded(schema, in)
+			}
+			shape, err := builder.convert(schema)
 			if err != nil {
 				return Operation{}, nil, fmt.Errorf("request body: %w", err)
 			}
@@ -198,20 +202,54 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 func bodyContent(content openapi3.Content) (Location, *openapi3.MediaType) {
 	var chosen Location
 	for _, key := range slices.Sorted(maps.Keys(content)) {
-		if in := Location(key); rank(in) >= 0 && (chosen == "" || rank(in) < rank(chosen)) {
+		if in := Location(key); rank(content, in) >= 0 && (chosen == "" || rank(content, in) < rank(content, chosen)) {
 			chosen = in
 		}
 	}
 	return chosen, content[string(chosen)]
 }
 
-// rank orders the media types om sends a request body as, JSON, then a form, then a text type, and is -1 for any other.
-// A media range such as text/* names no type to send: https://spec.openapis.org/oas/v3.2.0.html#media-types
-func rank(in Location) int {
-	if concrete(in) && textual(in) {
+// rank orders the media types om sends a request body as, JSON, then a form, then a text type, then a type whose schema
+// is raw binary, and is -1 for any other. A media range such as text/* names no type to send:
+// https://spec.openapis.org/oas/v3.2.0.html#media-types
+func rank(content openapi3.Content, in Location) int {
+	switch {
+	case in == JSON:
+		return 0
+	case in == Form:
+		return 1
+	case !concrete(in):
+		return -1
+	case textual(in):
 		return 2
+	case raw(content[string(in)].Schema):
+		return 3
 	}
-	return slices.Index([]Location{JSON, Form}, in)
+	return -1
+}
+
+// raw reports whether schema describes raw binary: in [OAS 3.0] a string of format binary, and in [OAS 3.1] and later a
+// schema that constrains nothing, with at most a contentMediaType and no contentEncoding.
+//
+// [OAS 3.0]: https://spec.openapis.org/oas/v3.0.4.html#considerations-for-file-uploads
+// [OAS 3.1]: https://spec.openapis.org/oas/v3.2.0.html#working-with-binary-data
+func raw(schema *openapi3.SchemaRef) bool {
+	if schema == nil {
+		return true
+	}
+	value := schema.Value
+	return value.Type.Is("string") && value.Format == "binary" || value.ContentEncoding == "" && value.IsEmpty()
+}
+
+// encoded is schema as the base64 string that carries raw binary of media type in in a JSON argument:
+// https://spec.openapis.org/oas/v3.2.0.html#working-with-binary-data
+func encoded(schema *openapi3.SchemaRef, in Location) *openapi3.SchemaRef {
+	var value openapi3.Schema
+	if schema != nil {
+		value = *schema.Value
+	}
+	value.Type, value.Format, value.ContentEncoding, value.ContentMediaType = &openapi3.Types{"string"}, "", "base64", string(in)
+	return &openapi3.SchemaRef{Value: &value}
 }
 
 // compileFields are the form's properties whose Encoding Object gives a style or a content type. A property with style,

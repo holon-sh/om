@@ -264,10 +264,10 @@ components:
 			`paths:
   /first:
     get:
-      requestBody: {required: true, content: {application/xml: {}}}
+      requestBody: {required: true, content: {application/*: {}}}
   /second:
     get:
-      requestBody: {content: {application/xml: {}}}
+      requestBody: {content: {application/*: {}}}
 `,
 			"GET /first",
 		},

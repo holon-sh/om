@@ -89,6 +89,15 @@ paths:
       callbacks:
         changed:
           $ref: '#/components/callbacks/Changed'
+  /images:
+    put:
+      operationId: upload-image
+      requestBody:
+        content:
+          image/png: {schema: {type: string, format: binary}}
+      responses:
+        '200':
+          description: Uploaded
   /upload:
     post:
       requestBody:

@@ -161,7 +161,7 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 4 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 5 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
@@ -239,6 +239,20 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("text body went out as %s %s", request.Method, request.Header.Get("Content-Type"))
 	} else if sent, err := io.ReadAll(request.Body); err != nil || string(sent) != "**ünd**" {
 		t.Fatalf("text body went out as %q: %v", sent, err)
+	}
+	if tool, err := document.Tool("upload-image"); err != nil || !strings.Contains(fmt.Sprint(tool.InputSchema), `"body":{"contentEncoding":"base64","contentMediaType":"image/png","type":"string"}`) {
+		t.Fatalf("a binary body's schema: %v, %v", tool.InputSchema, err)
+	}
+	if result := call("upload-image", map[string]any{"body": "iVBOR/8="}); result.IsError {
+		t.Fatalf("binary body rejected: %+v", result.Content[0])
+	}
+	if request := <-upstreamCalls; request.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("binary body went out as %s", request.Header.Get("Content-Type"))
+	} else if sent, err := io.ReadAll(request.Body); err != nil || string(sent) != "\x89PNG\xff" {
+		t.Fatalf("binary body went out as %q: %v", sent, err)
+	}
+	if result := call("upload-image", map[string]any{"body": "not base64"}); !result.IsError || len(upstreamCalls) != 0 {
+		t.Fatalf("a body argument that is not base64 reached the upstream: %+v", result.Content[0])
 	}
 	for body, want := range map[string]string{
 		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",
