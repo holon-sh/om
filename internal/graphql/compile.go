@@ -72,9 +72,9 @@ func Draft(source Source) (core.Draft, error) {
 			Name: o.definition.Name, Description: describe(o.definition),
 			InputSchema: json.RawMessage(marshal(input)), OutputSchema: json.RawMessage(marshal(resultSchema(api, o.definition))),
 		}
-		draft.Candidates = append(draft.Candidates, core.Candidate{
-			Operation: Operation{Tool: tool, Document: o.document, Security: source.Security},
-			Where:     label(o.definition),
+		draft.Candidates = append(draft.Candidates, core.Candidate[core.Operation]{
+			Value: Operation{Tool: tool, Document: o.document, Security: source.Security},
+			Where: label(o.definition),
 		})
 	}
 	return draft, nil

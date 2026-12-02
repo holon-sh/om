@@ -98,7 +98,7 @@ paths:
       responses:
         '200':
           description: ok
-          content: {application/json: {schema: {$ref: schemas/pet.json}}}
+          content: {application/json: {schema: {$ref: schemas/pet.json}}, text/event-stream: {itemSchema: {$ref: schemas/pet.json}}}
 components:
   schemas:
     Name: {type: string}
@@ -128,6 +128,9 @@ components:
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(compiled.Omitted) != 0 {
+		t.Fatalf("omitted %v", compiled.Omitted)
 	}
 	tool, err := compiled.Document.Tool("getPet")
 	if err != nil || tool == nil || !strings.Contains(string(tool.InputSchema.(json.RawMessage)), "integer") {
@@ -455,6 +458,7 @@ paths:
       operationId: listPets
       responses:
         '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
+        '206': {description: as they change, content: {text/event-stream: {}}}
         '404': {description: missing, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     head:
       operationId: checkPets

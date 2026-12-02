@@ -19,7 +19,9 @@ import (
 
 var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
 
-func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (Operation, []core.Need, error) {
+// compileOperation is the tool that sends op, with no argument for a header parameter ignoreHeader leaves out, or one
+// that ignored names.
+func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string, ignored ...string) (Operation, []core.Need, error) {
 	// A path key begins with a forward slash, as core.Request requires:
 	// https://spec.openapis.org/oas/v3.2.0.html#paths-object
 	if !strings.HasPrefix(path, "/") {
@@ -57,7 +59,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		return nil
 	}
 	for _, param := range effectiveParameters(item, op) {
-		if ignoreHeader(param) {
+		if ignoreHeader(param, ignored) {
 			continue
 		}
 		style, err := compileStyle(param)
@@ -154,9 +156,10 @@ func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) []*ope
 	})
 }
 
-func ignoreHeader(p *openapi3.Parameter) bool {
+// ignoreHeader reports whether p is a header om sends itself, or one of ignored, which are lowercase.
+func ignoreHeader(p *openapi3.Parameter, ignored []string) bool {
 	return p.In == openapi3.ParameterInHeader &&
-		slices.Contains([]string{"accept", "content-type", "authorization"}, strings.ToLower(p.Name))
+		slices.Contains(append([]string{"accept", "content-type", "authorization"}, ignored...), strings.ToLower(p.Name))
 }
 
 // styles are the styles om sends in each location, besides deepObject in a query.
@@ -338,7 +341,8 @@ func issuer(location string) (string, bool) {
 // resultSchema is the type of an operation's result text parsed as JSON: the union of the
 // application/json schemas of its [2xx responses], with null when one has no content, since om's
 // result then has no text. It is nil for [HEAD], whose responses have no body, when no 2xx response
-// carries JSON, when one carries only other media types, and when a schema is a boolean.
+// carries JSON, when one carries only other media types, and when a schema is a boolean. A GET's
+// response that is only an event stream is the operation's event type, which a tool call never returns.
 //
 // [2xx responses]: https://spec.openapis.org/oas/v3.2.0.html#responses-object
 // [HEAD]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2
@@ -352,7 +356,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
 		switch {
-		case !strings.HasPrefix(status, "2"):
+		case !strings.HasPrefix(status, "2"), method == http.MethodGet && onlyStream(content):
 			continue
 		case len(content) == 0:
 			nullable = true

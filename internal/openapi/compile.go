@@ -49,11 +49,21 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 		for _, method := range slices.Sorted(maps.Keys(methods)) {
 			where := method + " " + path
 			operation, needs, err := compileOperation(builder, item, methods[method], method, path)
+			var event *Subscription
+			tool := true
+			if err == nil {
+				event, tool, err = eventStream(builder, item, methods[method], method, path)
+			}
 			if err != nil {
 				draft.Omitted = append(draft.Omitted, core.Omission{Operation: where, Reason: err.Error()})
 				continue
 			}
-			draft.Candidates = append(draft.Candidates, core.Candidate{Operation: operation, Needs: needs, Where: where})
+			if tool {
+				draft.Candidates = append(draft.Candidates, core.Candidate[core.Operation]{Value: operation, Needs: needs, Where: where})
+			}
+			if event != nil {
+				draft.Events = append(draft.Events, core.Candidate[core.Subscription]{Value: *event, Needs: needs, Where: where})
+			}
 		}
 	}
 	draft.Definitions = make(map[string]json.RawMessage, len(builder.definitions))
@@ -98,7 +108,35 @@ func load(ctx context.Context, data []byte, location *url.URL, transport http.Ro
 		return nil, err
 	}
 	if len(refs.read) > 1 {
-		doc.InternalizeRefs(ctx, nil)
+		internalize(ctx, doc)
 	}
 	return doc, nil
+}
+
+// internalize moves what other documents hold into doc's components, as kin-openapi's InternalizeRefs does. That
+// (v0.153.0) skips a Media Type Object's itemSchema, so each response's itemSchema is in a component of om's own while
+// InternalizeRefs runs, which rewrites its references as it rewrites those under schema.
+func internalize(ctx context.Context, doc *openapi3.T) {
+	const items = "om itemSchemas"
+	held := &openapi3.Schema{}
+	for _, item := range doc.Paths.Map() {
+		for _, op := range item.Operations() {
+			for _, response := range op.Responses.Map() {
+				for _, media := range response.Value.Content {
+					if media.ItemSchema != nil {
+						held.AnyOf = append(held.AnyOf, media.ItemSchema)
+					}
+				}
+			}
+		}
+	}
+	if doc.Components == nil {
+		doc.Components = &openapi3.Components{}
+	}
+	if doc.Components.Schemas == nil {
+		doc.Components.Schemas = openapi3.Schemas{}
+	}
+	doc.Components.Schemas[items] = &openapi3.SchemaRef{Value: held}
+	doc.InternalizeRefs(ctx, nil)
+	delete(doc.Components.Schemas, items)
 }
