@@ -1,6 +1,7 @@
 // Command bench measures how long a tool call takes through an MCP server of an OpenAPI document: it starts the server
 // on a copy of the document whose API is a local HTTPS stub, calls one tool from one caller and then from many, and
-// prints the server's name, the median milliseconds of a call from one caller, the calls per second from many, and how
+// prints the server's name, the median milliseconds of a call from one caller, the calls per second from many, the
+// calls per second of CPU time the server spent on them, the most megabytes of memory the server held at once, and how
 // many calls failed. bench/run.sh runs it for om and for other servers.
 package main
 
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -134,6 +136,10 @@ func run() error {
 	}
 	slices.Sort(alone)
 
+	before, err := cpu(server.Process.Pid)
+	if err != nil {
+		return err
+	}
 	var done, failed atomic.Int64
 	deadline := time.Now().Add(*length)
 	var group sync.WaitGroup
@@ -149,8 +155,40 @@ func run() error {
 		})
 	}
 	group.Wait()
-	fmt.Printf("%s\t%.3f\t%.0f\t%d\n", *name, float64(alone[len(alone)/2].Microseconds())/1000, float64(done.Load())/length.Seconds(), failed.Load())
+	after, err := cpu(server.Process.Pid)
+	if err != nil {
+		return err
+	}
+	syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
+	<-exited
+	held := server.ProcessState.SysUsage().(*syscall.Rusage).Maxrss
+	if runtime.GOOS == "linux" {
+		held <<= 10
+	}
+	fmt.Printf("%s\t%.3f\t%.0f\t%.0f\t%.0f\t%d\n", *name, float64(alone[len(alone)/2].Microseconds())/1000, float64(done.Load())/length.Seconds(),
+		float64(done.Load())/(after-before).Seconds(), float64(held)/(1<<20), failed.Load())
 	return nil
+}
+
+func cpu(group int) (time.Duration, error) {
+	listed, err := exec.Command("ps", "-A", "-o", "pgid=,time=").Output()
+	if err != nil {
+		return 0, err
+	}
+	var spent time.Duration
+	for line := range strings.Lines(string(listed)) {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != strconv.Itoa(group) {
+			continue
+		}
+		var seconds float64
+		for part := range strings.SplitSeq(fields[1], ":") {
+			value, _ := strconv.ParseFloat(part, 64)
+			seconds = seconds*60 + value
+		}
+		spent += time.Duration(seconds * float64(time.Second))
+	}
+	return spent, nil
 }
 
 func letters(s string) string {

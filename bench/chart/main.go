@@ -1,5 +1,5 @@
 // Command chart reads the lines bench prints, one a run, and writes the README's chart of each server's median
-// milliseconds a call, for light and dark pages. It prints the medians and ranges it drew.
+// milliseconds a call, for light and dark pages. It prints the medians and ranges of every measure.
 package main
 
 import (
@@ -26,29 +26,39 @@ const (
 
 func main() {
 	var names []string
-	milliseconds, calls := map[string][]float64{}, map[string][]float64{}
+	runs := map[string][4][]float64{}
 	lines := bufio.NewScanner(os.Stdin)
 	for lines.Scan() {
 		var name string
-		var ms, rate float64
+		var measured [4]float64
 		var failed int
-		if _, err := fmt.Sscanf(strings.ReplaceAll(lines.Text(), "\t", " "), "%s %f %f %d", &name, &ms, &rate, &failed); err != nil || failed != 0 {
+		if _, err := fmt.Sscanf(strings.ReplaceAll(lines.Text(), "\t", " "), "%s %f %f %f %f %d", &name, &measured[0], &measured[1], &measured[2], &measured[3], &failed); err != nil || failed != 0 {
 			fmt.Fprintln(os.Stderr, "chart: a run that failed:", lines.Text())
 			os.Exit(1)
 		}
-		if milliseconds[name] == nil {
+		server, seen := runs[name]
+		if !seen {
 			names = append(names, name)
 		}
-		milliseconds[name], calls[name] = append(milliseconds[name], ms), append(calls[name], rate)
+		for i, value := range measured {
+			server[i] = append(server[i], value)
+		}
+		runs[name] = server
 	}
 	medians := make([]float64, len(names))
 	for i, name := range names {
-		slices.Sort(milliseconds[name])
-		slices.Sort(calls[name])
-		runs := milliseconds[name]
-		medians[i] = runs[len(runs)/2]
-		fmt.Printf("%-28s %8.3f ms (%.3f to %.3f)  %7.0f calls/s (%.0f to %.0f)  %d runs\n", name, medians[i], runs[0], runs[len(runs)-1],
-			calls[name][len(runs)/2], calls[name][0], calls[name][len(runs)-1], len(runs))
+		fmt.Printf("%-30s", name)
+		for j, unit := range []string{"ms", "calls/s", "calls/CPU-s", "MB"} {
+			measured := slices.Sorted(slices.Values(runs[name][j]))
+			figure := "%.0f"
+			if j == 0 {
+				figure = "%.3f"
+			}
+			fmt.Printf("  "+figure+" %s ("+figure+" to "+figure+")", measured[len(measured)/2], unit, measured[0], measured[len(measured)-1])
+		}
+		fmt.Printf("  %d runs\n", len(runs[name][0]))
+		milliseconds := slices.Sorted(slices.Values(runs[name][0]))
+		medians[i] = milliseconds[len(milliseconds)/2]
 	}
 
 	// The axis fits every server but one more than ten times slower than the next, whose bar is cut short.
