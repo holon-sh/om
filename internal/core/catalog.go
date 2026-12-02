@@ -8,8 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/holon-sh/om/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -17,15 +17,26 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Catalog is a compiled API as core serves it: its operations, the definitions their schemas share, and the upstream
-// they reach. Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a
-// decoded model is checked again by [Catalog.Handler].
+// Catalog is a compiled API's tools as core serves them: its operations and the definitions their schemas share.
+// Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a decoded model
+// is checked again by [Catalog.Handler].
 type Catalog struct {
-	Server      string
-	Inputs      []Input
-	Definitions map[string]json.RawMessage
-	Operations  []Operation
+	definitions map[string]json.RawMessage
+	operations  []Operation
+	// listing is the catalog's tools as tools/list shows them, made when first asked for.
+	listing func() *listing
 }
+
+// NewCatalog is the catalog of operations, whose schemas share definitions. Neither may change afterwards.
+func NewCatalog(definitions map[string]json.RawMessage, operations []Operation) *Catalog {
+	c := &Catalog{definitions: definitions, operations: operations}
+	c.listing = sync.OnceValue(c.list)
+	return c
+}
+
+// Definitions and Operations are what the catalog was made of, for its model's JSON.
+func (c *Catalog) Definitions() map[string]json.RawMessage { return c.definitions }
+func (c *Catalog) Operations() []Operation                 { return c.operations }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
 const pageBytes = 256 << 10
@@ -34,19 +45,19 @@ const pageBytes = 256 << 10
 // so it is valid across replicas holding the same model. A cursor Page did not issue is [invalid params].
 //
 // [invalid params]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling
-func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
+func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 	start := 0
 	if cursor != "" {
 		var err error
 		start, err = strconv.Atoi(cursor)
-		if err != nil || start <= 0 || start >= len(c.Operations) {
+		if err != nil || start <= 0 || start >= len(c.operations) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("invalid cursor %q", cursor)}
 		}
 	}
 	result := &mcp.ListToolsResult{Tools: []*mcp.Tool{}, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}
 	size := 0
-	for i, operation := range c.Operations[start:] {
-		tool, err := c.standalone(operation)
+	for i, operation := range c.operations[start:] {
+		tool, err := c.standalone(start + i)
 		if err != nil {
 			return nil, err
 		}
@@ -62,16 +73,16 @@ func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 
 // Tool is the MCP tool named name, standalone: its schemas carry the definitions they reach as local $defs. It is nil
 // when the catalog has no such tool.
-func (c Catalog) Tool(name string) (*mcp.Tool, error) {
-	index := slices.IndexFunc(c.Operations, func(o Operation) bool { return o.Listing().Name == name })
-	if index < 0 {
+func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
+	index, found := c.listing().positions[name]
+	if !found {
 		return nil, nil
 	}
-	tool, err := c.standalone(c.Operations[index])
+	tool, err := c.standalone(index)
 	if err != nil {
 		return nil, err
 	}
-	return listed(tool, c.Operations[index].Annotations()), nil
+	return listed(tool, c.operations[index].Annotations()), nil
 }
 
 func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
@@ -90,8 +101,7 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 // resultType that [MCP 2026-07-28] clients require.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
-func (c Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, lookup Lookup, transport http.RoundTripper) (http.Handler, error) {
-	upstream := NewUpstream(c.Server, c.Inputs, lookup, transport)
+func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
 	server := mcp.NewServer(implementation, options)
 	tools, err := c.tools()
 	if err != nil {
@@ -138,11 +148,11 @@ type tool struct {
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-func (c Catalog) tools() ([]tool, error) {
-	compiler := c.compiler()
+func (c *Catalog) tools() ([]tool, error) {
+	compiler := newCompiler(c.definitions)
 	registered := map[string]bool{}
-	tools := make([]tool, len(c.Operations))
-	for i, o := range c.Operations {
+	tools := make([]tool, len(c.operations))
+	for i, o := range c.operations {
 		name := o.Listing().Name
 		if registered[name] {
 			return nil, fmt.Errorf("tool %q is defined more than once", name)

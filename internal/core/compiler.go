@@ -15,14 +15,10 @@ type compiler struct {
 	input, output direction
 }
 
-func (c Catalog) compiler() compiler {
-	decoded := definitions{}
-	for name := range c.Definitions {
-		// load refuses one that does not decode.
-		decoded[name], _ = c.definition(name)
-	}
+func newCompiler(stored map[string]json.RawMessage) compiler {
+	decoded := decode(stored)
 	direction := func(base string, result bool) direction {
-		return direction{base, result, c, decoded, map[string]bool{}, schema.NewCompiler()}
+		return direction{base, result, stored, decoded, map[string]bool{}, schema.NewCompiler()}
 	}
 	return compiler{direction("urn:om:input", false), direction("urn:om:output", true)}
 }
@@ -50,7 +46,7 @@ func (c compiler) compile(o Operation, id string) (tool, error) {
 type direction struct {
 	base        string
 	result      bool
-	catalog     Catalog
+	stored      map[string]json.RawMessage
 	definitions definitions
 	// sound are the definitions known to be schemas, as are all those they reach.
 	sound    map[string]bool
@@ -82,13 +78,15 @@ func (d direction) load(name string) (any, error) {
 	if d.sound[name] {
 		return nil, nil
 	}
-	resource, err := d.catalog.definition(name)
+	resource, err := d.definitions.member(d.stored, name, d.result)
 	if err != nil {
 		return nil, err
 	}
 	location := d.location(name)
+	wrapped := map[string]any{"$defs": map[string]any{name: resource}}
+	d.rebase(wrapped)
 	// A schema that was refused may have added it already.
-	_ = d.add(location, map[string]any{"$defs": map[string]any{name: resource}})
+	_ = d.compiler.AddResource(location, wrapped)
 	_, err = d.compiler.Compile(location)
 	return d.definitions[name], err
 }

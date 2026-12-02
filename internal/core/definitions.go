@@ -11,51 +11,8 @@ import (
 	"github.com/holon-sh/om/internal/schema"
 )
 
-// standalone is the operation's tool with each schema carrying the definitions it reaches as local $defs, pruned for
-// its direction: readOnly properties are not required of arguments, writeOnly properties are not required of results.
-// It has no output schema when that is larger than a page of tools/list. An operation's own schema still checks its
-// results, which MCP lets a tool structure [without listing one].
-//
-// [without listing one]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#structured-content
-func (c Catalog) standalone(o Operation) (Tool, error) {
-	t := o.Listing()
-	var err error
-	if t.InputSchema, err = c.expand(t.InputSchema, false); err != nil {
-		return Tool{}, err
-	}
-	if t.OutputSchema != nil {
-		if t.OutputSchema, err = c.expand(t.OutputSchema, true); err != nil {
-			return Tool{}, err
-		}
-	}
-	return t, nil
-}
-
-// expand is root with the definitions it reaches, or nil for a result whose schema is larger than a page.
-func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
-	value, err := schema.Unmarshal(root)
-	if err != nil {
-		return nil, err
-	}
-	left := pageBytes - len(root)
-	reached, err := schema.Reach(func(name string) (any, error) {
-		if left -= len(c.Definitions[name]); result && left < 0 {
-			return nil, nil
-		}
-		return c.definition(name)
-	}, value)
-	if err != nil || result && left < 0 {
-		return nil, err
-	}
-	if fields, ok := value.(map[string]any); ok && len(reached) != 0 {
-		fields["$defs"] = reached
-	}
-	definitions(reached).prune(value, result)
-	return json.Marshal(value)
-}
-
-func (c Catalog) definition(name string) (any, error) {
-	definition, err := schema.Unmarshal(c.Definitions[name])
+func definition(stored map[string]json.RawMessage, name string) (any, error) {
+	definition, err := schema.Unmarshal(stored[name])
 	if err != nil {
 		return nil, fmt.Errorf("definition %q: %w", name, err)
 	}
@@ -64,14 +21,46 @@ func (c Catalog) definition(name string) (any, error) {
 
 type definitions map[string]any
 
+// decode is every stored definition that decodes, by name.
+func decode(stored map[string]json.RawMessage) definitions {
+	decoded := definitions{}
+	for name := range stored {
+		if value, err := definition(stored, name); err == nil {
+			decoded[name] = value
+		}
+	}
+	return decoded
+}
+
+// absent is the keyword of the properties a direction does not send: readOnly properties are not required of
+// arguments, writeOnly properties are not required of results.
+func absent(result bool) string {
+	if result {
+		return "writeOnly"
+	}
+	return "readOnly"
+}
+
+// member is the stored definition named name as a schema of its direction carries it in $defs, decoded anew so that d,
+// which resolves its references, stays as stored. The validator and tools/list both take a definition from here, so
+// a listed schema requires what its validator requires.
+func (d definitions) member(stored map[string]json.RawMessage, name string, result bool) (any, error) {
+	value, err := definition(stored, name)
+	if err != nil {
+		return nil, err
+	}
+	d.leaveOut(value, absent(result))
+	return value, nil
+}
+
 func (d definitions) prune(root any, result bool) {
 	if result {
-		d.leaveOut(root, "writeOnly")
+		d.leaveOut(root, absent(result))
 		return
 	}
 	fields, _ := root.(map[string]any)
 	for _, argument := range schema.Subschemas(fields) {
-		d.leaveOut(argument, "readOnly")
+		d.leaveOut(argument, absent(result))
 	}
 }
 

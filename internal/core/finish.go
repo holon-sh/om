@@ -52,12 +52,12 @@ func (o Omission) String() string { return o.Operation + ": " + o.Reason }
 
 // Finish applies, in the draft's order, the rules every protocol shares, which om.Compile documents, and unions the
 // OAuth scopes of inputs that name one issuer, so the catalog's JSON is deterministic.
-func Finish(draft Draft) (Catalog, []Omission, error) {
+func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	inputs := map[string]Need{}
 	if err := addInputs(inputs, draft.Inputs...); err != nil {
-		return Catalog{}, nil, err
+		return nil, nil, nil, err
 	}
-	compiler := Catalog{Definitions: draft.Definitions}.compiler()
+	compiler := newCompiler(draft.Definitions)
 	kept := map[string]Candidate{}
 	omitted := slices.Clone(draft.Omitted)
 	for i, candidate := range draft.Candidates {
@@ -80,16 +80,17 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 		if len(omitted) != 0 {
 			err = fmt.Errorf("%w (first omission: %s)", err, omitted[0])
 		}
-		return Catalog{}, nil, err
+		return nil, nil, nil, err
 	}
-	catalog := Catalog{Server: draft.Server, Inputs: []Input{}}
+	needed := []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
-		catalog.Inputs = append(catalog.Inputs, inputs[name].Input)
+		needed = append(needed, inputs[name].Input)
 	}
+	var operations []Operation
 	var roots []any
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
 		operation := kept[name].Operation
-		catalog.Operations = append(catalog.Operations, operation)
+		operations = append(operations, operation)
 		var input, output any
 		listing := operation.Listing()
 		json.Unmarshal(listing.InputSchema, &input)
@@ -98,11 +99,11 @@ func Finish(draft Draft) (Catalog, []Omission, error) {
 	}
 	// compile has already reached every kept tool's definitions, so this cannot fail.
 	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
-	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
+	definitions := make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
-		catalog.Definitions[name] = draft.Definitions[name]
+		definitions[name] = draft.Definitions[name]
 	}
-	return catalog, omitted, nil
+	return NewCatalog(definitions, operations), needed, omitted, nil
 }
 
 func addInputs(inputs map[string]Need, values ...Need) error {

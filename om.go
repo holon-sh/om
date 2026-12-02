@@ -23,6 +23,9 @@ import (
 // A Document is servable when [Compile] made it, or when it decoded from a model of a protocol and format this version
 // of om serves. Any other Document, including the zero one, decodes without error and is refused by every method, so a
 // host reports one refusal, from [Document.Implementation], wherever it asks.
+//
+// Copies of a Document share its tools, and what [Document.Tools], [Document.Tool] and tools/list derive from them the
+// first time one is asked, so a host decodes a model once and keeps the Document.
 type Document struct {
 	Title       string
 	Version     string
@@ -32,9 +35,8 @@ type Document struct {
 	Server string
 	Inputs []Input
 
-	format      format
-	definitions map[string]json.RawMessage
-	operations  []core.Operation
+	format  format
+	catalog *core.Catalog
 }
 
 // Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.
@@ -100,10 +102,6 @@ func known() string {
 	return strings.Join(names, ", ")
 }
 
-func (d Document) catalog() core.Catalog {
-	return core.Catalog{Server: d.Server, Inputs: d.Inputs, Definitions: d.definitions, Operations: d.operations}
-}
-
 // stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
 // protocol's own shape.
 type stored struct {
@@ -122,11 +120,11 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	operations, err := json.Marshal(d.operations)
+	operations, err := json.Marshal(d.catalog.Operations())
 	if err != nil {
 		return nil, err
 	}
-	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.definitions, operations})
+	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions(), operations})
 	if err != nil {
 		return nil, err
 	}
@@ -146,25 +144,28 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	*d = Document{Title: model.Title, Version: model.Version, Description: model.Description, Server: model.Server, Inputs: model.Inputs}
+	// The format is set with the catalog, or not at all, so a Document that a method serves has its tools.
+	var named format
 	for _, p := range protocols {
-		version, named := keys[p.key]
-		if !named {
+		version, found := keys[p.key]
+		if !found {
 			continue
 		}
-		if d.format.key != "" {
-			return fmt.Errorf("the model names both %q and %q as its protocol", d.format.key, p.key)
+		if named.key != "" {
+			return fmt.Errorf("the model names both %q and %q as its protocol", named.key, p.key)
 		}
-		if err := json.Unmarshal(version, &d.format.version); err != nil {
+		if err := json.Unmarshal(version, &named.version); err != nil {
 			return fmt.Errorf("model format %q: %w", p.key, err)
 		}
-		d.format.key = p.key
+		named.key = p.key
 	}
+	d.format = named
 	p, err := d.served()
 	if err != nil {
 		return nil
 	}
-	d.definitions = model.Definitions
-	d.operations, err = p.decode(model.Operations)
+	operations, err := p.decode(model.Operations)
+	d.catalog = core.NewCatalog(model.Definitions, operations)
 	return err
 }
 
@@ -190,7 +191,7 @@ func (d Document) Tools(cursor string) (*mcp.ListToolsResult, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	return d.catalog().Page(cursor)
+	return d.catalog.Page(cursor)
 }
 
 // Tool is the tool named name, standalone, as tools/list shows it, with its schemas as json.RawMessage. It is nil when
@@ -199,7 +200,7 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	return d.catalog().Tool(name)
+	return d.catalog.Tool(name)
 }
 
 // Handler serves the document's operations as [MCP 2026-07-28] tools over Streamable HTTP, statelessly. lookup supplies
@@ -212,5 +213,5 @@ func (d Document) Handler(lookup func(ctx context.Context, name string) (string,
 	if err != nil {
 		return nil, err
 	}
-	return d.catalog().Handler(implementation, options, lookup, transport)
+	return d.catalog.Handler(implementation, options, core.NewUpstream(d.Server, d.Inputs, lookup, transport))
 }
