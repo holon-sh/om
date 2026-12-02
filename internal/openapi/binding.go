@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -72,6 +73,7 @@ type Style struct {
 //
 // Form is an argument whose properties are the pairs of the request body, and JSON and Text are a pair whose value is
 // of that content type. https://spec.openapis.org/oas/v3.2.0.html#encoding-the-x-www-form-urlencoded-media-type
+// As a parameter's location, a text media type, Text among them, is an argument that is the whole request body.
 type Location string
 
 const (
@@ -84,6 +86,22 @@ const (
 	JSON       Location = "application/json"
 	Text       Location = "text/plain"
 )
+
+// concrete reports whether in is one media type, without parameters, rather than a range such as text/*:
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3.1
+func concrete(in Location) bool {
+	media, parameters, err := mime.ParseMediaType(string(in))
+	return err == nil && media == string(in) && len(parameters) == 0 && strings.Contains(media, "/") && !strings.Contains(media, "*")
+}
+
+// textual reports whether in is a [text] media type. A request body of one is its argument's text, sent with the
+// [charset] UTF-8.
+//
+// [text]: https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2.1
+// [charset]: https://www.rfc-editor.org/rfc/rfc2046.html#section-4.1.2
+func textual(in Location) bool {
+	return strings.HasPrefix(string(in), "text/")
+}
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
 // with a missing or unknown parameter location, an unknown credential, or a path that does not begin with "/", fails the
@@ -108,7 +126,7 @@ func sendable(name, path string, parameters []Parameter) error {
 		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
 	}
 	for _, p := range parameters {
-		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) {
+		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !(concrete(p.In) && textual(p.In)) {
 			return fmt.Errorf("operation %s: parameter %q has unknown location %q", name, p.Name, p.In)
 		}
 		for field, style := range p.Fields {
@@ -135,7 +153,7 @@ func (o Operation) Annotations() *mcp.ToolAnnotations {
 var dotSegment = regexp.MustCompile(`(?i)^(?:\.|%2e){1,2}$`)
 
 // Request serializes each parameter in its location's style, substitutes the path, and sends the body argument's raw
-// bytes as the JSON body, or its properties as the form body, so numbers keep their precision.
+// bytes as the JSON body, its properties as the form body, or its text as a text body, so numbers keep their precision.
 func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(arguments, &fields); err != nil {
@@ -172,6 +190,13 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 			r.Cookies, err = parameter.pairs(r.Cookies, parameter.Name, value, core.Encode)
 		case Query, DeepObject:
 			r.Query, err = parameter.pairs(r.Query, parameter.Name, value, core.Encode)
+		default:
+			if value != nil {
+				var text string
+				text, err = scalar(value)
+				r.Header.Set("Content-Type", mime.FormatMediaType(string(parameter.In), map[string]string{"charset": "utf-8"}))
+				r.Body = []byte(text)
+			}
 		}
 		if err != nil {
 			return core.Request{}, err
