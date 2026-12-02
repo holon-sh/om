@@ -25,17 +25,14 @@ import (
 // gqlparser parses schemas and executable documents, validates documents with the specification's rules, and prints
 // them. What it lacks, om carries here: one operation's own document, and the guards against what its printer drops.
 
-// Source is a GraphQL API and the trusted documents that choose its tools, after om.GraphQL's credential became the
-// security every operation sends and the inputs that security reads.
+// Source is a GraphQL API and the trusted documents that choose its tools and event types, after om.GraphQL's
+// credential became the security every operation sends and the inputs that security reads.
 type Source struct {
 	Endpoint   string
 	Schema     []byte
 	Operations map[string][]byte
 	Security   core.Security
 	Needs      []core.Need
-	// Subscriptions says the API delivers subscriptions as GraphQL over SSE, the one transport om reads. Without it a
-	// subscription is omitted: nothing in a schema says how, or whether, the endpoint delivers one.
-	Subscriptions bool
 }
 
 // Draft compiles source: one candidate per named query or mutation, whose tool is named after the operation and
@@ -56,7 +53,7 @@ func Draft(source Source) (core.Draft, error) {
 	if err != nil {
 		return core.Draft{}, fmt.Errorf("GraphQL schema: %w", err)
 	}
-	kept, omitted, err := operations(api, source.Operations, source.Subscriptions)
+	kept, omitted, err := operations(api, source.Operations)
 	if err != nil {
 		return core.Draft{}, err
 	}
@@ -176,13 +173,12 @@ type operation struct {
 // An operation is omitted when:
 //
 //   - it has no name, which its tool or event type needs;
-//   - it is a subscription, and subscriptions is false: the API is not known to deliver its events in a way om reads;
 //   - it, or a fragment it spreads, uses @defer or @stream, whose incremental responses are not one result;
 //   - a variable definition carries a directive, which gqlparser's printer drops (vektah/gqlparser#540), so the
 //     document om would send is not the one the author wrote;
 //   - its document fails the specification's validation against schema, by the rules of validation. @stream is not
 //     in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
-func operations(schema *ast.Schema, files map[string][]byte, subscriptions bool) ([]operation, []core.Omission, error) {
+func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []core.Omission, error) {
 	var candidates ast.OperationList
 	fragments := map[string]*ast.FragmentDefinition{}
 	for _, file := range slices.Sorted(maps.Keys(files)) {
@@ -213,8 +209,6 @@ func operations(schema *ast.Schema, files map[string][]byte, subscriptions bool)
 		switch {
 		case definition.Name == "":
 			reason = "an operation needs a name to be a tool or an event type"
-		case definition.Operation == ast.Subscription && !subscriptions:
-			reason = "the API is not declared to deliver subscriptions over GraphQL over SSE, the one way om reads them"
 		case incremental != "":
 			reason = "@" + incremental + " delivers a result incrementally, in parts om does not assemble"
 		case slices.ContainsFunc(definition.VariableDefinitions, func(v *ast.VariableDefinition) bool { return len(v.Directives) != 0 }):

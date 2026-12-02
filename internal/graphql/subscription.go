@@ -14,8 +14,13 @@ import (
 // has an output schema: every event of the [response stream] is an execution result, so a payload is what a query's
 // structured result is.
 //
+// The GraphQL specification leaves how a response stream is delivered open, and GraphQL over HTTP puts subscriptions
+// [out of scope]. GraphQL over SSE is the transport om reads because it needs nothing a query does not have, as
+// [Subscription.Request] shows.
+//
 // [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 // [response stream]: https://spec.graphql.org/September2025/#sec-Subscription
+// [out of scope]: https://graphql.github.io/graphql-over-http/draft/
 type Subscription struct {
 	core.EventType
 	// Document is the subscription and every fragment it spreads, as [Operation.Document] is.

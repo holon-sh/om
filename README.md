@@ -48,7 +48,7 @@ claude mcp add --transport http wikipedia http://127.0.0.1:3000/mcp
 
 ```
 om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
-om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] [-subscriptions sse] <GraphQL endpoint> <operations file>...
+om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
 ```
 
 ### OpenAPI
@@ -69,7 +69,7 @@ om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
 
 A GET whose response is `text/event-stream` is served as an event type of the [MCP Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415), delivered by push. A client that reconnects resumes from its cursor, which om sends to the API as `Last-Event-ID`.
 
-A GraphQL subscription is served as an event type when you pass `-subscriptions sse`, for an API that delivers subscriptions over [GraphQL over SSE](https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md) at its endpoint. Without it, subscriptions are skipped.
+A GraphQL subscription is served as an event type, whose stream om opens at the API's endpoint over [GraphQL over SSE](https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md).
 
 ### Large APIs
 

@@ -185,7 +185,7 @@ func load(t *testing.T, sdl string) *ast.Schema {
 // parse is the one operation of document, as the compile step keeps it: validated against api.
 func parse(t *testing.T, api *ast.Schema, document string) *ast.OperationDefinition {
 	t.Helper()
-	kept, omitted, err := operations(api, map[string][]byte{"operation.graphql": []byte(document)}, false)
+	kept, omitted, err := operations(api, map[string][]byte{"operation.graphql": []byte(document)})
 	if err != nil || len(omitted) != 0 || len(kept) != 1 {
 		t.Fatalf("kept %d operations, omitted %v, error %v", len(kept), omitted, err)
 	}

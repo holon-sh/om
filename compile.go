@@ -39,9 +39,15 @@ type OpenAPI struct {
 	Transport http.RoundTripper
 }
 
-// GraphQL is a GraphQL API and the trusted documents that choose its tools: each named query or mutation becomes one
-// tool, named after the operation, whose input is its variables and whose result is its response's data and errors.
-// A GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
+// GraphQL is a GraphQL API and the trusted documents that choose its tools and event types: each named query or
+// mutation becomes one tool, named after the operation, whose input is its variables and whose result is its
+// response's data and errors. Each named subscription becomes an event type, named and with input in the same way,
+// whose payload is one execution result. om opens its stream at the endpoint over [GraphQL over SSE], which defines no
+// way to resume, so a client that reconnects starts from now; an API that does not speak it refuses each stream, in
+// its own words, as it opens. A GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL
+// carries both.
+//
+// [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 type GraphQL struct {
 	// Endpoint is the URL om sends every operation to, as a GraphQL over HTTP POST: https, with a host, and without
 	// credentials, a query or a fragment. It is the Document's server.
@@ -49,36 +55,11 @@ type GraphQL struct {
 	// Schema is the API's schema: SDL, or the JSON of an introspection result, which [Introspect] fetches.
 	Schema []byte
 	// Operations are the trusted documents by file name: executable GraphQL documents whose named operations become
-	// tools. A fragment defined in one may be spread in another.
+	// tools and event types. A fragment defined in one may be spread in another.
 	Operations map[string][]byte
 	// Credential is what every operation sends to authenticate. It is nil for an API that needs none.
 	Credential Credential
-	// Subscriptions is how the API delivers a subscription's events. Each named subscription then becomes an event
-	// type, named after the operation, whose input is its variables and whose payload is one execution result. It is
-	// nil when the API delivers none, or in a way om does not read: subscriptions are then left out, each with that
-	// reason.
-	Subscriptions SubscriptionTransport
 }
-
-// SubscriptionTransport is how a GraphQL API delivers the events of a subscription: [GraphQLOverSSE]. The GraphQL
-// specification leaves it open, as "[delivery agnostic]", and GraphQL over HTTP leaves subscriptions [out of scope],
-// so like the endpoint and the credential it is a fact about the API that no schema states.
-//
-// [delivery agnostic]: https://spec.graphql.org/September2025/#sec-Subscription
-// [out of scope]: https://graphql.github.io/graphql-over-http/draft/
-type SubscriptionTransport interface {
-	subscriptions()
-}
-
-// GraphQLOverSSE is the [GraphQL over SSE] RFC of the GraphQL over HTTP working group, in its distinct connections
-// mode: each subscription is one POST to the endpoint, which the API answers with a text/event-stream of execution
-// results. The RFC defines no way to resume a stream, so these event types have no cursor, and a client that
-// reconnects starts from now.
-//
-// [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
-type GraphQLOverSSE struct{}
-
-func (GraphQLOverSSE) subscriptions() {}
 
 // Credential is how a GraphQL API authenticates every request: a [BearerToken] or an [APIKeyHeader]. om names the
 // input that holds the secret, as it does for an OpenAPI security scheme, and the host supplies its value.
@@ -137,7 +118,6 @@ func (g GraphQL) draft(context.Context) (core.Draft, protocol, error) {
 	}
 	draft, err := graphql.Draft(graphql.Source{
 		Endpoint: g.Endpoint, Schema: g.Schema, Operations: g.Operations, Security: security, Needs: needs,
-		Subscriptions: g.Subscriptions != nil,
 	})
 	return draft, graphQL, err
 }

@@ -569,8 +569,8 @@ paths:
 	}))
 	defer graphQL.Close()
 	compiled, err = om.Compile(t.Context(), om.GraphQL{
-		Endpoint: graphQL.URL, Subscriptions: om.GraphQLOverSSE{},
-		Schema: []byte("type Query { rate: Float } type Tick { n: Int! } type Subscription { ticks(symbol: String!): Tick! }"),
+		Endpoint: graphQL.URL,
+		Schema:   []byte("type Query { rate: Float } type Tick { n: Int! } type Subscription { ticks(symbol: String!): Tick! }"),
 		Operations: map[string][]byte{"ticks.graphql": []byte(`
 subscription ticks($symbol: String!) { ... on Subscription { ticks(symbol: $symbol) { n } } }
 subscription Aliased { ...Ticks other: ticks(symbol: "B") { n } }
@@ -709,7 +709,6 @@ query ` + long + ` { raw }
 `),
 			"change.graphql": []byte(`
 mutation Rename($id: ID!, $name: String!) { rename(id: $id, name: $name) { id name } }
-subscription Changes { node(id: "1") { id } }
 `),
 			"duplicate.graphql": []byte(`query Actors { raw }`),
 		},
@@ -722,7 +721,7 @@ subscription Changes { node(id: "1") { id } }
 	for _, omission := range compiled.Omitted {
 		omitted = append(omitted, omission.Operation)
 	}
-	if want := []string{"subscription Changes", "query " + long, "query Actors"}; !reflect.DeepEqual(omitted, want) {
+	if want := []string{"query " + long, "query Actors"}; !reflect.DeepEqual(omitted, want) {
 		t.Fatalf("omitted %q, want %q", omitted, want)
 	}
 	stored, err := json.Marshal(compiled.Document)

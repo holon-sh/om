@@ -1,7 +1,7 @@
 // Package graphql is om's GraphQL protocol: trusted documents, the named operations of executable GraphQL documents
-// validated against the API's schema, served as one tool per named query or mutation, and one event type per named
-// subscription when the API delivers them in a way om reads. Each operation sends its fixed document as a [GraphQL
-// over HTTP] request and turns the [response] into a structured result of the response's data and errors.
+// validated against the API's schema, served as one tool per named query or mutation and one event type per named
+// subscription. Each operation sends its fixed document as a [GraphQL over HTTP] request and turns the [response] into
+// a structured result of the response's data and errors.
 //
 // Only this package knows GraphQL, and only compiling parses it: a stored operation carries its document as text and
 // its schemas as JSON Schema, so serving needs no GraphQL parser.

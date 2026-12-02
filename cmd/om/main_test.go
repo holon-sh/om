@@ -58,7 +58,7 @@ func TestCompileURL(t *testing.T) {
 			original := http.DefaultTransport
 			defer func() { http.DefaultTransport = original }()
 			http.DefaultTransport = server.Client().Transport // which reaches the server as any host of example.com
-			compiled, err := compile(t.Context(), []string{test.target}, "", false, "", nil)
+			compiled, err := compile(t.Context(), []string{test.target}, "", false, "")
 			if test.tool == "" {
 				if err == nil {
 					t.Fatal("compiled a target that names no one document")
@@ -95,7 +95,7 @@ func TestCompileFile(t *testing.T) {
 		}
 	}
 	t.Chdir(directory)
-	compiled, err := compile(t.Context(), []string{"openapi.json"}, "", false, "", nil)
+	compiled, err := compile(t.Context(), []string{"openapi.json"}, "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,36 +108,31 @@ func TestCompileFile(t *testing.T) {
 func TestCompileGraphQL(t *testing.T) {
 	directory := t.TempDir()
 	schema, operations := filepath.Join(directory, "schema.graphql"), filepath.Join(directory, "viewer.graphql")
-	for path, text := range map[string]string{
-		schema:     "type Query { viewer: String } type Subscription { viewer: String }",
-		operations: "query Viewer { viewer } subscription Viewed { viewer }",
-	} {
+	for path, text := range map[string]string{schema: "type Query { viewer: String }", operations: "query Viewer { viewer }"} {
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for name, arguments := range map[string]struct {
-		args          []string
-		bearer        bool
-		header        string
-		subscriptions om.SubscriptionTransport
+		args   []string
+		bearer bool
+		header string
 	}{
 		"a GraphQL flag without operations": {args: []string{"https://api.test/graphql"}, bearer: true},
 		"both credentials":                  {args: []string{"https://api.test/graphql", operations}, bearer: true, header: "X-Api-Key"},
-		"-subscriptions without operations": {args: []string{"https://api.test/graphql"}, subscriptions: om.GraphQLOverSSE{}},
 	} {
-		if _, err := compile(t.Context(), arguments.args, "", arguments.bearer, arguments.header, arguments.subscriptions); !errors.Is(err, errUsage) {
+		if _, err := compile(t.Context(), arguments.args, "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	compiled, err := compile(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key", om.GraphQLOverSSE{})
+	compiled, err := compile(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key")
 	if err != nil {
 		t.Fatal(err)
 	}
 	document := compiled.Document
 	if tool, err := document.Tool("Viewer"); err != nil || tool == nil || document.Server != "https://api.test/graphql" ||
-		!reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_X_API_KEY"}}) || len(compiled.Omitted) != 0 {
-		t.Fatalf("a GraphQL API with a schema file, whose subscriptions it delivers over SSE: %+v, %v, omitted %v", document, err, compiled.Omitted)
+		!reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_X_API_KEY"}}) {
+		t.Fatalf("a GraphQL API with a schema file: %+v, %v", document, err)
 	}
 }
 
