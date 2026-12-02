@@ -25,7 +25,7 @@
 </picture>
 </p>
 
-<p align="center"><i>The median time of a tool call on Stripe's API, with the API answering locally. <a href="bench">How it is measured.</a></i></p>
+<p align="center"><i>The median time of a tool call on Stripe's API. <a href="bench">How it is measured.</a></i></p>
 
 ## Install
 
