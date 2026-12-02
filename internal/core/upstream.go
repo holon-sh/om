@@ -196,7 +196,7 @@ func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) 
 		return "", Refusal("The server variables do not form a valid API server URL.")
 	}
 	if scheme != "" {
-		if err := CheckServer(address, address.Hostname()); err != nil {
+		if err := CheckServer(address, address.Hostname(), address.Port()); err != nil {
 			return "", Refusal(fmt.Sprintf("The API server %v; set environment variable %s.", err, scheme))
 		}
 	}
