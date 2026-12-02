@@ -15,11 +15,9 @@ import (
 var placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
 
 // resolveServer is the document's first server as a URL template whose variables are inputs named OM_<VARIABLE>, each
-// with the document's default, and those inputs.
-//
-// A URL that begins with a variable, and that its defaults make absolute, takes its scheme from that variable's value,
-// which a [Server Variable Object]'s default only stands in for, and a [Server Object]'s URL is the template with its
-// variables substituted. Such a URL is neither resolved nor checked here: [core.Upstream] checks the server of a call.
+// with the document's default, and those inputs. A URL that begins with a variable and that its defaults make absolute
+// is left for [core.Upstream] to check on each call: a [Server Object]'s URL is its template with the variables
+// substituted, and a [Server Variable Object]'s default is only the value sent when no other is supplied.
 //
 // [Server Object]: https://spec.openapis.org/oas/v3.1.0.html#server-object
 // [Server Variable Object]: https://spec.openapis.org/oas/v3.1.0.html#server-variable-object

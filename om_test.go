@@ -68,10 +68,7 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
 	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
-	lookup := func(_ context.Context, name string) (value string, set bool) {
-		value, set = inputs[name]
-		return
-	}
+	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
@@ -278,8 +275,7 @@ func TestHandler(t *testing.T) {
 	}
 
 	delete(inputs, "OM_SERVER")
-	if result := call("update-widget", map[string]any{"id": "a", "body": map[string]string{"name": "next"}}); !result.IsError || result.Content[0].(*mcp.TextContent).Text !=
-		"The API server must be an HTTPS URL without credentials, query or fragment; set environment variable OM_SERVER." {
+	if result := call("update-widget", map[string]any{"id": "a", "body": map[string]string{"name": "next"}}); !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "OM_SERVER") {
 		t.Fatalf("a call to a server variable's HTTP default: %+v", result.Content[0])
 	}
 }

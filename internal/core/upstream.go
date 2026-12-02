@@ -107,8 +107,6 @@ func unanswered(err error) error {
 	return err
 }
 
-// serverURL is Server with its variables filled, each value as one encoded segment. A variable Server begins with holds
-// the URL's scheme: its value goes in as written, and the server it makes is checked.
 func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) {
 	server, scheme := u.Server, ""
 	for _, input := range u.Inputs {

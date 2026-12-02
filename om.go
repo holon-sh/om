@@ -28,9 +28,7 @@ type Document struct {
 	Version     string
 	Description string
 	// Server is the URL every operation is sent to. Its {name} variables are filled from the Inputs that have a
-	// Default. A variable it begins with holds the URL's scheme, and a call is refused unless the server its value
-	// makes is an HTTPS one. A host may replace Server with another URL template of the same API; holon replaces it
-	// with the app's URL.
+	// Default. A host may replace it with another URL template of the same API; holon replaces it with the app's URL.
 	Server string
 	Inputs []Input
 
