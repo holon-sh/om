@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -115,7 +116,7 @@ const EventStream = "text/event-stream"
 
 func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, error) {
 	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
-	server, err := u.serverURL(lookup)
+	server, err := u.serverURL(cmp.Or(request.Server, u.Server), lookup)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +171,11 @@ func unanswered(err error) error {
 	return err
 }
 
-func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) {
-	server, scheme := u.Server, ""
+func (u Upstream) serverURL(template string, lookup func(string) (string, bool)) (string, error) {
+	server, scheme := template, ""
 	for _, input := range u.Inputs {
-		if input.Default == nil {
+		variable := "{" + input.Name + "}"
+		if input.Default == nil || !strings.Contains(template, variable) {
 			continue
 		}
 		value, ok := lookup(input.Name)
@@ -183,8 +185,7 @@ func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) 
 		if input.Choices != nil && !slices.Contains(input.Choices, value) || value == "." || value == ".." {
 			return "", Refusal(fmt.Sprintf("Environment variable %s is not a permitted server value.", input.Name))
 		}
-		variable := "{" + input.Name + "}"
-		if strings.HasPrefix(u.Server, variable) {
+		if strings.HasPrefix(template, variable) {
 			scheme = input.Name
 		} else {
 			value = Encode(value)

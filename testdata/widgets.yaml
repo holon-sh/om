@@ -56,6 +56,7 @@ paths:
               schema: {minimum: 0}
     post:
       operationId: update-widget
+      servers: [{url: 'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}}]
       parameters:
         - name: user-agent
           in: header

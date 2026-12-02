@@ -16,6 +16,8 @@ import (
 // schemaBuilder converts OpenAPI schemas, adding the components they reference to definitions.
 type schemaBuilder struct {
 	doc         *openapi3.T
+	location    *url.URL
+	server      string
 	definitions map[string]any
 	added       *[]string
 }

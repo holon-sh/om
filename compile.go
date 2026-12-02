@@ -146,9 +146,13 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 	if err != nil {
 		return Compiled{}, err
 	}
+	version := p.version
+	if len(p.servers(catalog)) == 0 {
+		version = p.oldest
+	}
 	return Compiled{Document: Document{
 		Title: draft.Title, Version: draft.Version, Description: draft.Description, Server: draft.Server, Inputs: inputs,
-		format: format{p.key, p.version}, catalog: catalog,
+		format: format{p.key, version}, catalog: catalog,
 	}, Omitted: omitted}, nil
 }
 

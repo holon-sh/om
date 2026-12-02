@@ -20,11 +20,29 @@ import (
 // Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
 // including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
 // model then needs compiling again, and no other protocol's model is affected.
-const Format = 2
+const Format = 3
+
+const Oldest = 2
+
+func Servers(catalog *core.Catalog) []string {
+	var servers []string
+	for _, o := range catalog.Operations {
+		if o := o.(Operation); o.Server != "" {
+			servers = append(servers, o.Server)
+		}
+	}
+	for _, s := range catalog.Events {
+		if s := s.(Subscription); s.Server != "" {
+			servers = append(servers, s.Server)
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(servers)))
+}
 
 // Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
 type Operation struct {
 	core.Tool
+	Server     string        `json:"server,omitempty"`
 	Method     string        `json:"method"`
 	Path       string        `json:"path"`
 	Parameters []Parameter   `json:"parameters,omitempty"`
@@ -124,7 +142,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 		return core.Request{}, err
 	}
 	paths := map[string]string{}
-	r := core.Request{Method: o.Method, Header: http.Header{}, Security: o.Security}
+	r := core.Request{Server: o.Server, Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
 		r.Header.Set("Accept", "application/json")
 	}

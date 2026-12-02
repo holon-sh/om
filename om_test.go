@@ -53,6 +53,8 @@ func TestHandler(t *testing.T) {
         default: us
         enum: [us, eu]
 `), []byte("  - url: '{server}/{version}'\n    variables:\n      server: {default: 'http://localhost'}\n      version: {default: v1}\n"), 1)
+	fixture = bytes.Replace(fixture, []byte(`'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}`),
+		[]byte(`'{server}/v2', variables: {server: {default: 'http://localhost'}}`), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
@@ -67,8 +69,11 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(model, &document); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
-		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 2: %v", err)
+	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":3,`)) {
+		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 3: %v", err)
+	}
+	if servers, err := document.Servers(); err != nil || !slices.Equal(servers, []string{"{OM_SERVER}/{OM_VERSION}", "{OM_SERVER}/v2"}) {
+		t.Fatalf("servers: %q, %v", servers, err)
 	}
 	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
 	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
@@ -95,6 +100,7 @@ func TestHandler(t *testing.T) {
 	}
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
+		fmt.Sprintf(shaped, 3, `"path":"/"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
@@ -106,10 +112,10 @@ func TestHandler(t *testing.T) {
 		}
 	}
 	for _, unsendable := range []string{
-		fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(shaped, 2, inBody), fmt.Sprintf(shaped, 2, `"path":"@evil.test/x"`),
-		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"id"}]`),
-		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
-		fmt.Sprintf(shaped, 2, `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},"path":"@evil.test/x"`),
+		fmt.Sprintf(shaped, 3, oauth2), fmt.Sprintf(shaped, 3, inBody), fmt.Sprintf(shaped, 3, `"path":"@evil.test/x"`),
+		fmt.Sprintf(shaped, 3, `"path":"/","parameters":[{"name":"id"}]`),
+		fmt.Sprintf(shaped, 3, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
+		fmt.Sprintf(shaped, 3, `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},"path":"@evil.test/x"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"subscription S { s }"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":""`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"query a { a }"}],"events":[{"name":"e","document":"query e { e }"`),
@@ -125,7 +131,7 @@ func TestHandler(t *testing.T) {
 	}
 	for keyword, served := range map[string]bool{"$comment": true, "$schema": false, "$dynamicRef": false} {
 		var stored om.Document
-		err := json.Unmarshal(fmt.Appendf(nil, shaped, 2, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
+		err := json.Unmarshal(fmt.Appendf(nil, shaped, 3, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
 		if err == nil {
 			_, err = stored.Handler(lookup, upstream.Client().Transport)
 		}
@@ -219,7 +225,7 @@ func TestHandler(t *testing.T) {
 	select {
 	case request := <-upstreamCalls:
 		body, err := io.ReadAll(request.Body)
-		if err != nil || request.Method != "POST" || string(body) != `{"name":"next"}` ||
+		if err != nil || request.Method != "POST" || request.URL.Path != "/v2/widgets/a" || string(body) != `{"name":"next"}` ||
 			request.Header.Get("Content-Type") != "application/json" || request.UserAgent() != "widgets/1" {
 			t.Fatalf("incorrect upstream JSON request: %s %s from %s: %v", request.Method, body, request.UserAgent(), err)
 		}
@@ -344,8 +350,8 @@ paths:
 	if err == nil {
 		err = json.Unmarshal(model, &document)
 	}
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
+		t.Fatalf("a model whose operations name no server of their own was not written in OpenAPI format 2: %v", err)
 	}
 	document.Server = upstream.URL
 	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)

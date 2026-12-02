@@ -51,6 +51,7 @@ type Operation interface {
 
 // Request is what an operation sends, before core fills in the server and the credentials.
 type Request struct {
+	Server string
 	Method string
 	// Path is appended to the server URL. It is empty or begins with "/", and it is already percent-encoded.
 	Path string
