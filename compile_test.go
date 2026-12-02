@@ -63,22 +63,21 @@ components:
     Unused: {type: string, enum: [a], default: b, pattern: '(a)\1'}
 `
 	base := &url.URL{Scheme: "https", Host: "spec.example.test:8443", Path: "/api/specs/openapi.yaml"}
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + api), Location: base})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compiled.Document.Server != "https://spec.example.test:8443/api/v2" {
-		t.Fatalf("server: %s", compiled.Document.Server)
-	}
-	for _, test := range []struct{ name, doc string }{
-		{"Swagger", "swagger: '2.0'" + api},
-		{"No info", "openapi: '3.1.1'" + strings.Replace(api, "info:", "x-info:", 1)},
-		{"HTTP server", "openapi: '3.1.1'" + strings.Replace(api, "../v2", "http://example.test", 1)},
-		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1)},
+	withServer := func(server string) string { return "openapi: '3.1.1'" + strings.Replace(api, "'../v2'", server, 1) }
+	for _, test := range []struct{ name, doc, server string }{
+		{"Relative server", withServer("'../v2'"), "https://spec.example.test:8443/api/v2"},
+		{"Relative server that begins with a variable", withServer("'{base}/v2', variables: {base: {default: beta}}"),
+			"https://spec.example.test:8443/api/specs/{OM_BASE}/v2"},
+		{"Server whose scheme is in a variable", withServer("'{base}/v2', variables: {base: {default: 'http://localhost'}}"), "{OM_BASE}/v2"},
+		{"Swagger", "swagger: '2.0'" + api, ""},
+		{"No info", "openapi: '3.1.1'" + strings.Replace(api, "info:", "x-info:", 1), ""},
+		{"HTTP server", withServer("'http://example.test'"), ""},
+		{"No tools", "openapi: '3.1.1'" + strings.Replace(api, "get:\n", "trace:\n", 1), ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(test.doc), Location: base}); err == nil {
-				t.Fatal("compiled a document outside the boundary")
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(test.doc), Location: base})
+			if (err == nil) != (test.server != "") || compiled.Document.Server != test.server {
+				t.Fatalf("server %q, want %q: %v", compiled.Document.Server, test.server, err)
 			}
 		})
 	}
