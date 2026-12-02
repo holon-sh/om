@@ -43,7 +43,7 @@ func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("invalid cursor %q", cursor)}
 		}
 	}
-	result := &mcp.ListToolsResult{Tools: []*mcp.Tool{}, Cacheable: mcp.Cacheable{CacheScope: "public"}}
+	result := &mcp.ListToolsResult{Tools: []*mcp.Tool{}, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}
 	size := 0
 	for i, operation := range c.Operations[start:] {
 		tool, err := c.standalone(operation)

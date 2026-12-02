@@ -39,8 +39,8 @@ claude mcp add --transport http rates http://127.0.0.1:3000/mcp
 ## Usage
 
 ```
-om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
-om serve [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
+om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
+om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
 ```
 
 ### OpenAPI
@@ -79,6 +79,10 @@ Each named query or mutation in the files becomes one tool, named after the oper
 OM_TOKEN=... om serve -bearer https://api.github.com/graphql operations/*.graphql
 OM_X_API_KEY=... om serve -header X-Api-Key -schema schema.graphql https://api.example.com/graphql operations/*.graphql
 ```
+
+### Large APIs
+
+When an API's tools do not fit on one page of `tools/list` (256 KiB), `om serve` lists three tools in their place: `search` finds tools by the words in their names, titles and descriptions, `describe` returns their definitions, and `call` calls one. A client can still call any tool by its own name. `-search` lists the three tools for any API, and `-search=false` lists every tool.
 
 ## Library
 
