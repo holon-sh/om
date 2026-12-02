@@ -74,7 +74,11 @@ func main() {
 		for tick := 0.0; tick <= end+step/2; tick += step {
 			x := left + tick/end*plot
 			fmt.Fprintf(&svg, `<line x1="%.1f" y1="%d" x2="%.1f" y2="%d" stroke="%s"/>`+"\n", x, top-4, x, top+row*len(names), t.grid)
-			fmt.Fprintf(&svg, `<text x="%.1f" y="%d" font-size="12" fill="%s" text-anchor="middle">%s</text>`+"\n", x, top+row*len(names)+18, t.muted, amount(tick))
+			label := "0"
+			if tick > 0 {
+				label = fmt.Sprintf("%g ms", tick)
+			}
+			fmt.Fprintf(&svg, `<text x="%.1f" y="%d" font-size="12" fill="%s" text-anchor="middle">%s</text>`+"\n", x, top+row*len(names)+18, t.muted, label)
 		}
 		for i, name := range names {
 			y, fill, weight := float64(top+row*i+(row-bar)/2), t.others, 400
@@ -84,18 +88,21 @@ func main() {
 			length := max(medians[i]/end*plot, 2)
 			radius := min(4, length/2)
 			if medians[i] > end {
-				// Cut short: the bar runs past the axis with a gap in it.
-				length = plot + 28
+				// Cut short: the bar runs past the axis, with a hatched break in it.
+				length = plot + 30
 				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s"/>`+"\n", left, y, plot+8, bar, fill)
-				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s"/>`+"\n", left+plot+14, y, length-plot-18, bar-8, length-plot-18, fill)
+				for _, x := range []int{left + plot + 9, left + plot + 13} {
+					fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5"/>`+"\n", x, y+bar, bar, fill)
+				}
+				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s"/>`+"\n", left+plot+18, y, length-plot-22, bar-8, length-plot-22, fill)
 			} else {
 				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s"/>`+"\n",
 					left, y, length-radius, radius, radius, radius, radius, bar-2*radius, radius, radius, radius, radius, length-radius, fill)
 			}
 			fmt.Fprintf(&svg, `<text x="%d" y="%.1f" font-size="14" font-weight="%d" fill="%s" text-anchor="end">%s</text>`+"\n", left-12, y+bar/2+4.5, weight, t.ink, name)
 			// The page's colour around the figure keeps a grid line from running through it.
-			fmt.Fprintf(&svg, `<text x="%.1f" y="%.1f" font-size="13" font-weight="%d" fill="%s" stroke="%s" stroke-width="4" paint-order="stroke">%s ms</text>`+"\n",
-				left+length+8, y+bar/2+4.5, weight, t.ink, t.page, amount(medians[i]))
+			fmt.Fprintf(&svg, `<text x="%.1f" y="%.1f" font-size="13" font-weight="%d" fill="%s" stroke="%s" stroke-width="4" paint-order="stroke">%s</text>`+"\n",
+				left+length+8, y+bar/2+4.5, weight, t.ink, t.page, written(medians[i]))
 		}
 		svg.WriteString("</svg>\n")
 		if err := os.WriteFile(".github/benchmark-"+mode+".svg", []byte(svg.String()), 0o644); err != nil {
@@ -105,14 +112,17 @@ func main() {
 	}
 }
 
-func amount(ms float64) string {
-	switch {
-	case ms == 0:
-		return "0"
-	case ms < 1:
-		return fmt.Sprintf("%.2f", ms)
-	case ms < 10:
-		return fmt.Sprintf("%.1f", ms)
+// written is a time to three figures or more, in microseconds under a millisecond.
+func written(ms float64) string {
+	value, unit := ms, "ms"
+	if ms < 1 {
+		value, unit = ms*1000, "µs"
 	}
-	return fmt.Sprintf("%.0f", ms)
+	switch {
+	case value < 10:
+		return fmt.Sprintf("%.2f %s", value, unit)
+	case value < 100:
+		return fmt.Sprintf("%.1f %s", value, unit)
+	}
+	return fmt.Sprintf("%.0f %s", value, unit)
 }

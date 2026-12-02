@@ -19,10 +19,10 @@ A call the server refuses, or answers with a tool error, fails the run.
 
 | Server | A call | Calls a second |
 | --- | --- | --- |
-| holon-sh/om, at [#56](https://github.com/holon-sh/om/pull/56) | 0.21 ms (0.20 to 0.22) | 17,615 (16,970 to 17,991) |
-| ivo-toby/mcp-openapi-server (`@ivotoby/openapi-mcp-server` 1.18.0) | 0.34 ms (0.33 to 0.35) | 8,790 (8,596 to 9,117) |
-| PrefectHQ/fastmcp (`fastmcp` 4.2.6) | 1.4 ms (1.4 to 1.5) | 690 (574 to 782) |
-| matthewhand/mcp-openapi-proxy (`mcp-openapi-proxy` 0.4.0) | 2.9 ms (2.7 to 3.4) | 364 (308 to 390) |
+| holon-sh/om, at [#56](https://github.com/holon-sh/om/pull/56) | 214 µs (204 to 218) | 17,615 (16,970 to 17,991) |
+| ivo-toby/mcp-openapi-server (`@ivotoby/openapi-mcp-server` 1.18.0) | 342 µs (330 to 351) | 8,790 (8,596 to 9,117) |
+| PrefectHQ/fastmcp (`fastmcp` 4.2.6) | 1.38 ms (1.36 to 1.46) | 690 (574 to 782) |
+| matthewhand/mcp-openapi-proxy (`mcp-openapi-proxy` 0.4.0) | 2.93 ms (2.67 to 3.39) | 364 (308 to 390) |
 | awslabs/mcp (`awslabs.openapi-mcp-server` 1.1.9) | 781 ms (775 to 783) | 7 |
 
 ## What differs between the servers
