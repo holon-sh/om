@@ -20,10 +20,8 @@ type Source interface {
 // OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
 // are the credentials each operation sends.
 //
-// A GET whose 2xx response is a text/event-stream is an event type, named as the operation's tool would be, whose
-// input is the operation's parameters and whose payload is one event as OpenAPI 3.2 [describes a server-sent event]:
-// an object of its data, event and id, which the response's itemSchema is the schema of. It is a tool as well only
-// when a 2xx response has other content a tool call can return.
+// A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
+// [describes a server-sent event].
 //
 // [describes a server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type OpenAPI struct {
@@ -132,8 +130,7 @@ type Omission = core.Omission
 // Compile turns source into a Document and the operations it left out. Every protocol ends in the same rules: an
 // operation is left out when its name is not an MCP tool name or is taken, when its schemas do not compile, or when an
 // input it needs takes the name of an input from elsewhere in the source; operations and inputs are sorted by name; and
-// only the definitions kept tools reach are stored. Event types follow the same rules among themselves. It fails when
-// neither an operation nor an event type is left.
+// only the definitions kept tools reach are stored. It fails when no operation is left.
 func Compile(ctx context.Context, source Source) (Compiled, error) {
 	if source == nil {
 		return Compiled{}, errors.New("no source to compile")

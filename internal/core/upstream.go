@@ -64,39 +64,23 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 	return u.read(response)
 }
 
-// Unopened is the answer of an API that did not open an event stream: any status but 200, or any media type but
-// text/event-stream, which the [event stream] processing model fails a connection for. Its Refusal is what an agent
-// reads for the same answer to a tool call.
-//
-// [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
 type Unopened struct{ Response }
 
 func (u Unopened) Error() string { return string(u.Refusal()) }
 
-// Oversized ends a stream whose next event is larger than one event may be. Reading on would need the event's end,
-// which is as far away as the event is large.
 const Oversized Refusal = "An upstream event exceeds 1 MiB."
 
-// Subscribe sends request and holds its answer open as an event stream, which ranging over the result reads. Where
-// [Upstream.Exchange] bounds a whole exchange, Subscribe bounds what a stream allows: no redirects, and 1 MiB for each
-// event. It sets no deadline for the answer to begin, since an API may send its headers with its first event; the
-// caller decides how long to wait before it tells its client. The stream itself lasts until ctx ends, the API ends
-// it, or the caller stops ranging, each of which closes the connection.
+// Subscribe sends request and holds its answer open as an [event stream], read from the Last-Event-ID the request sent,
+// for as long as ctx and the API allow, with no redirects and each event within the limit of a tool's result. An
+// answer that is not 200 with text/event-stream is [Unopened], as the stream's [processing model] fails it.
 //
-// The server URL, the credentials and the User-Agent are those of an Exchange, read once, as the stream opens: a
-// credential that expires ends the stream when the API closes it, and the client's next events/stream reads a fresh
-// one.
-//
-// An answer that opens no stream is an [Unopened] error, read within Exchange's limits. The range yields an error as
-// its last pair when the stream ends any other way than cleanly; [Oversized] is an event over the limit. The stream is
-// read by [readEvents] from the last event ID the request sent as Last-Event-ID, as an EventSource that reconnects
-// keeps it, and a retry field is read and dropped: om never reconnects on its own.
+// [event stream]: https://html.spec.whatwg.org/multipage/server-sent-events.html#event-stream-interpretation
+// [processing model]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
 func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Item, error], error) {
 	sent, err := u.prepare(ctx, request)
 	if err != nil {
 		return nil, err
 	}
-	// The client's Timeout would end the stream with the exchange's 30 seconds.
 	client := *u.client
 	client.Timeout = 0
 	response, err := client.Do(sent)
@@ -113,7 +97,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Ite
 	}
 	return func(yield func(Item, error) bool) {
 		defer response.Body.Close()
-		for item, err := range readEvents(response.Body, request.Header.Get("Last-Event-ID"), eventLimit) {
+		for item, err := range readEvents(response.Body, request.Header.Get("Last-Event-ID"), u.limit) {
 			if !yield(item, err) {
 				return
 			}
@@ -121,18 +105,8 @@ func (u Upstream) Subscribe(ctx context.Context, request Request) (iter.Seq2[Ite
 	}, nil
 }
 
-// EventStream is the media type of a [server-sent event] stream, which OpenAPI 3.2 lists among the [sequential media
-// types]: a stream of items with no end the format defines.
-//
-// [server-sent event]: https://html.spec.whatwg.org/multipage/server-sent-events.html#text/event-stream
-// [sequential media types]: https://spec.openapis.org/oas/v3.2.0.html#sequential-media-types
 const EventStream = "text/event-stream"
 
-// eventLimit is the most one upstream event may hold, as a tool's result may.
-const eventLimit = 1 << 20
-
-// prepare is request as it is sent: the server URL filled from the inputs, the credentials attached, and om's
-// User-Agent. It is the one place an exchange and an event stream read an input's value.
 func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, error) {
 	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
 	server, err := u.serverURL(lookup)
@@ -172,7 +146,6 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 	return sent, nil
 }
 
-// read is response, its body read within core's limits.
 func (u Upstream) read(response *http.Response) (Response, error) {
 	text, err := responseText(response, u.limit)
 	if err != nil {

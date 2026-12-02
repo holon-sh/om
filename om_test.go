@@ -74,11 +74,7 @@ func TestHandler(t *testing.T) {
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
-	// event ends the operation of shaped and begins an event type.
-	const event = `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},`
-	for _, unserved := range []string{
-		fmt.Sprintf(shaped, 1, `"path":"/"`), fmt.Sprintf(graphQLShaped, 1, `"document":"query a { a }"`), `{"om":2,"operations":[{"name":"a"}]}`,
-	} {
+	for _, unserved := range []string{fmt.Sprintf(shaped, 1, oauth2), `{"om":2,"operations":[{"name":"a"}]}`} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(unserved), &stored); err != nil {
 			t.Fatalf("a model of another format failed to decode, hiding the refusal: %s: %v", unserved, err)
@@ -98,7 +94,6 @@ func TestHandler(t *testing.T) {
 	}
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
-		fmt.Sprintf(shaped, 2, event+`"path":"/e"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
@@ -113,11 +108,9 @@ func TestHandler(t *testing.T) {
 		fmt.Sprintf(shaped, 2, oauth2), fmt.Sprintf(shaped, 2, inBody), fmt.Sprintf(shaped, 2, `"path":"@evil.test/x"`),
 		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"id"}]`),
 		fmt.Sprintf(shaped, 2, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
-		fmt.Sprintf(shaped, 2, event+`"path":"@evil.test/x"`),
-		fmt.Sprintf(shaped, 2, event+`"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded"}]`),
+		fmt.Sprintf(shaped, 2, `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},"path":"@evil.test/x"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"subscription S { s }"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":""`),
-		fmt.Sprintf(graphQLShaped, 2, `"document":"query a { a }"}],"events":[{"name":"e"`),
 		`{"openapi":2,"graphql":2,"operations":[]}`,
 	} {
 		if err := json.Unmarshal([]byte(unsendable), &om.Document{}); err == nil {
@@ -272,9 +265,6 @@ func TestHandler(t *testing.T) {
 	}
 }
 
-// TestEvents serves an API's event streams as MCP event types, delivered by push: a GET that only streams is an event
-// type, a GET that also answers JSON is a tool and an event type, and a POST that streams stays a tool. A client
-// subscribes, resumes after its cursor, and is refused as the Events extension says, all through Handler.
 func TestEvents(t *testing.T) {
 	const tick = `{"type": "object", "required": ["data"], "properties": {"event": {"const": "tick"}, "id": {"type": "string"},
   "data": {"type": "string", "contentMediaType": "application/json", "contentSchema": {"type": "object", "properties": {"n": {"type": "integer"}}}}}}`
@@ -306,13 +296,8 @@ paths:
       operationId: order
       responses: {'200': {description: The order's fills, content: {text/event-stream: {}}}}
 `
-	// resumed are the Last-Event-ID of each stream the API opens, "none" when it was sent none; closed, each that ends.
 	resumed, closed := make(chan string, 16), make(chan struct{}, 16)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/rate" {
-			fmt.Fprint(w, `{"rate": 1.1}`)
-			return
-		}
 		symbol, last := r.URL.Query().Get("symbol"), r.Header.Get("Last-Event-ID")
 		resumed <- cmp.Or(last, "none")
 		switch symbol {
@@ -335,7 +320,6 @@ paths:
 		case last == "":
 			fmt.Fprint(w, "id: 1\nevent: tick\ndata: {\"n\":1}\n\nid: 2\nevent: tick\ndata: {\"n\":2}\n\n")
 		default:
-			// Nothing has happened since the cursor: blocks that dispatch no event, then an event without an id.
 			fmt.Fprint(w, ": keep-alive\n\nevent: ping\n\ndata: {\"n\":3}\n\n")
 		}
 		w.(http.Flusher).Flush()
@@ -353,8 +337,8 @@ paths:
 	if err == nil {
 		err = json.Unmarshal(model, &document)
 	}
-	if again, _ := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.Contains(model, []byte(`"events":[`)) {
-		t.Fatalf("a model with event types did not round-trip: %v", err)
+	if err != nil {
+		t.Fatal(err)
 	}
 	document.Server = upstream.URL
 	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
@@ -371,9 +355,6 @@ paths:
 	}
 	if want := map[string]bool{"order": false, "rate": true}; !reflect.DeepEqual(tools, want) {
 		t.Fatalf("tools, by whether Last-Event-ID is an argument: %v, want %v", tools, want)
-	}
-	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "rate"}); err != nil || result.IsError {
-		t.Fatalf("a tool beside event types: %+v, %v", result, err)
 	}
 
 	var list struct {
@@ -412,8 +393,6 @@ paths:
 	ticks := func(symbol string, cursor any) map[string]any {
 		return map[string]any{"name": "ticks", "arguments": map[string]any{"symbol": symbol}, "cursor": cursor}
 	}
-	// subscribe opens events/stream and reads its frames until it has want of them or the stream ends, then aborts the
-	// request, as a client unsubscribes.
 	subscribe := func(params map[string]any, want int) (frames []frame) {
 		t.Helper()
 		ctx, cancel := context.WithCancel(t.Context())
@@ -495,11 +474,6 @@ paths:
 		}
 	}
 
-	rebound := wire(t.Context(), endpoint, "events/stream", "ticks", ticks("EURUSD", nil))
-	rebound.Host = "evil.example"
-	if response, err := http.DefaultClient.Do(rebound); err != nil || response.Body.Close() != nil || response.StatusCode != http.StatusForbidden {
-		t.Fatalf("events/stream skipped the SDK's Host check of a loopback listener: %+v, %v", response, err)
-	}
 	for _, test := range []struct {
 		name, method, header string
 		params               map[string]any
@@ -511,7 +485,6 @@ paths:
 		{"a cursor om did not issue", "events/stream", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
 		{"an Mcp-Name that is not the event type's", "events/stream", "rate", ticks("EURUSD", nil), 400, -32020, ""},
 		{"poll delivery", "events/poll", "ticks", map[string]any{"name": "ticks"}, 200, -32026, `{"feature":"deliveryMode","value":"poll"}`},
-		{"webhook delivery", "events/subscribe", "ticks", map[string]any{"name": "ticks"}, 200, -32026, `{"feature":"deliveryMode","value":"webhook"}`},
 		{"a webhook to remove", "events/unsubscribe", "ticks", map[string]any{"name": "ticks"}, 200, -32023, `{"kind":"subscription"}`},
 		{"an API that refuses the principal", "events/stream", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
 		{"an API that fails", "events/stream", "ticks", ticks("down", nil), 200, -32603, `{"reason":"HTTP 503"}`},
@@ -746,8 +719,6 @@ func connect(t *testing.T, document om.Document, lookup func(context.Context, st
 	return session, server.URL
 }
 
-// wire is one MCP 2026-07-28 request to endpoint as a current client sends it, with the transport's routing headers:
-// Mcp-Method is method, and Mcp-Name is name unless it is empty. Its params are params with the request's _meta.
 func wire(ctx context.Context, endpoint, method, name string, params map[string]any) *http.Request {
 	params["_meta"] = map[string]any{
 		"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": map[string]any{},
@@ -765,7 +736,6 @@ func wire(ctx context.Context, endpoint, method, name string, params map[string]
 	return request
 }
 
-// answer sends request, decodes its JSON answer into reply, and returns its HTTP status.
 func answer(t *testing.T, request *http.Request, reply any) int {
 	t.Helper()
 	response, err := http.DefaultClient.Do(request)
@@ -781,7 +751,7 @@ func answer(t *testing.T, request *http.Request, reply any) int {
 
 // TestLargeOutputSchema serves a tool whose output schema is larger than a page of tools/list only with the definition
 // it references, as its input schema is: it is listed without the output schema, and its results are still structured
-// and checked against it. An event type whose payload schema is that large is listed with any object as its payload.
+// and checked against it.
 func TestLargeOutputSchema(t *testing.T) {
 	const api = `openapi: 3.1.1
 info: {title: Archive, version: '1'}

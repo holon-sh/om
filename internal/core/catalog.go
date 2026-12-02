@@ -17,17 +17,15 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Catalog is a compiled API as core serves it: its operations, its event types, the definitions their schemas share,
-// and the upstream they reach. Operations are sorted by name, and names are unique MCP tool names, when [Finish] built
-// the catalog, and so are Events among themselves; a decoded model is checked again by [Catalog.Handler].
+// Catalog is a compiled API as core serves it: its operations, the definitions their schemas share, and the upstream
+// they reach. Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a
+// decoded model is checked again by [Catalog.Handler].
 type Catalog struct {
 	Server      string
 	Inputs      []Input
 	Definitions map[string]json.RawMessage
 	Operations  []Operation
-	// Events are the event types, each with the way its protocol reads the API's stream. tools/list pages
-	// Operations and events/list pages Events, each by index, so neither list holds what the other lists.
-	Events []Subscription
+	Events      []Subscription
 }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
@@ -48,8 +46,6 @@ func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 	return &mcp.ListToolsResult{Tools: tools, NextCursor: next, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}, nil
 }
 
-// paged lists the page of items a cursor names: from the item at the cursor's index, as many as fit in pageBytes of
-// the sizes list gives them, and at least one, with the cursor of the next page, or none after the last.
 func paged[T, L any](items []T, cursor string, list func(T) (L, int, error)) ([]L, string, error) {
 	start := 0
 	if cursor != "" {
@@ -101,10 +97,6 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // It pages tools/list itself and answers tools/call through the SDK's tool dispatch, which gives the result the
 // resultType that [MCP 2026-07-28] clients require.
-//
-// A catalog with event types also serves the Events extension, by push: the SDK answers events/list and refuses the
-// other delivery modes ([Catalog.offerEvents]), and [streams] answers events/stream. options must then declare
-// [EventsExtension], which om.Document.Implementation does.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, lookup Lookup, transport http.RoundTripper) (http.Handler, error) {
@@ -167,9 +159,6 @@ type tool struct {
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
-// compileEach is, by name, what compile makes of each of a stored model's tools or event types, which kind names. It
-// is where a stored model fails structurally: a name used twice, a name that is not an MCP tool name, or a schema that
-// does not compile.
 func compileEach[T, C any](items []T, kind string, name func(T) string, compile func(T, string) (C, error)) (map[string]C, error) {
 	compiled := make(map[string]C, len(items))
 	for _, item := range items {
@@ -216,7 +205,6 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 	return result
 }
 
-// arguments are the arguments a client sent, an empty object when it sent none, once they satisfy input.
 func arguments(input *jsonschema.Schema, raw json.RawMessage) (json.RawMessage, error) {
 	if raw == nil {
 		raw = json.RawMessage("{}")
@@ -229,7 +217,6 @@ func arguments(input *jsonschema.Schema, raw json.RawMessage) (json.RawMessage, 
 	return raw, err
 }
 
-// conforms checks a result the API gave against its schema, every digit of its numbers kept.
 func conforms(result *jsonschema.Schema, data json.RawMessage) error {
 	value, err := schema.Unmarshal(data)
 	if err == nil {
@@ -242,7 +229,6 @@ func failure(err error) *mcp.CallToolResult {
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(refusalOf(err))}}, IsError: true}
 }
 
-// refusalOf is what a client reads for err: its text when it is a [Refusal], and otherwise no detail.
 func refusalOf(err error) Refusal {
 	var refused Refusal
 	if !errors.As(err, &refused) {

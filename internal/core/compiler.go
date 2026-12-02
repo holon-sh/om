@@ -35,9 +35,6 @@ func (c compiler) compile(o Operation, id string) (tool, error) {
 	return tool{o, input, output}, err
 }
 
-// subscription is the event type that serves s: its input schema compiled as a tool's is, and its payload schema as
-// a tool's output schema is, so a payload omits what is writeOnly. id must be unique among the subscriptions c
-// compiles; it shares no resource with an operation of the same id.
 func (c compiler) subscription(s Subscription, id string) (eventType, error) {
 	listing := s.Listing()
 	if listing.PayloadSchema == nil {
@@ -47,8 +44,6 @@ func (c compiler) subscription(s Subscription, id string) (eventType, error) {
 	return eventType{s, input, payload}, err
 }
 
-// schemas compiles the input schema, and the result schema unless it is nil, of a tool or event type once its name
-// is an MCP tool name. result names the result schema in an error.
 func (c compiler) schemas(name, id string, input json.RawMessage, result string, output json.RawMessage) (in, out *jsonschema.Schema, err error) {
 	if !toolName.MatchString(name) {
 		return nil, nil, fmt.Errorf("%q is not an MCP tool name", name)

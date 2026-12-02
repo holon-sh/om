@@ -1,6 +1,5 @@
-// Package om serves an API as an MCP server, one tool per operation and one event type per event stream. [Compile]
-// turns an OpenAPI document, or a GraphQL schema and trusted documents, into a [Document]: a model a host stores as
-// JSON and serves with [Document.Handler].
+// Package om serves an API as an MCP server, one tool per operation. [Compile] turns an OpenAPI document, or a GraphQL
+// schema and trusted documents, into a [Document]: a model a host stores as JSON and serves with [Document.Handler].
 //
 // This package is the whole public surface for compiling and serving. A host never sees an operation's protocol.
 package om
@@ -18,9 +17,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Document is a compiled API: its identity, its server, the inputs a host supplies, and its tools and event types,
-// each with the way its protocol reaches the API. Its JSON encoding is the model a host stores between compiling and
-// serving.
+// Document is a compiled API: its identity, its server, the inputs a host supplies, and its tools, each with the way
+// its protocol reaches the API. Its JSON encoding is the model a host stores between compiling and serving.
 //
 // A Document is servable when [Compile] made it, or when it decoded from a model of a protocol and format this version
 // of om serves. Any other Document, including the zero one, decodes without error and is refused by every method, so a
@@ -64,11 +62,10 @@ type protocol struct {
 	// key is the JSON key that holds a model's format, and it names the protocol, such as "openapi". Each
 	// protocol's versions are its own. A model from an om that predates these keys stores its format under "om"; it
 	// names no protocol here and is refused, and that om refuses these models as format 0.
-	key     string
-	name    string
-	version int
-	decode  func(json.RawMessage) ([]core.Operation, error)
-	// decodeEvents reads a model's event types, which it stores beside its operations when it has any.
+	key          string
+	name         string
+	version      int
+	decode       func(json.RawMessage) ([]core.Operation, error)
 	decodeEvents func(json.RawMessage) ([]core.Subscription, error)
 }
 
@@ -109,8 +106,8 @@ func (d Document) catalog() core.Catalog {
 	return core.Catalog{Server: d.Server, Inputs: d.Inputs, Definitions: d.definitions, Operations: d.operations, Events: d.events}
 }
 
-// stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations and, when
-// the API has any, the event types, each in the protocol's own shape.
+// stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
+// protocol's own shape.
 type stored struct {
 	Title       string                     `json:"title"`
 	Version     string                     `json:"version"`
@@ -123,8 +120,7 @@ type stored struct {
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
-// and event types in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store
-// it by digest.
+// in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest.
 func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
@@ -147,9 +143,8 @@ func (d Document) MarshalJSON() ([]byte, error) {
 }
 
 // UnmarshalJSON reads a model. A model of a protocol or format this version of om does not serve decodes without its
-// operations and event types, whose shape it cannot know, and every method then refuses it. A model of a format it
-// serves decodes strictly: an operation or event type it cannot send, such as one with an unknown credential, fails
-// the decode.
+// operations, whose shape it cannot know, and every method then refuses it. A model of a format it serves decodes
+// strictly: an operation it cannot send, such as one with an unknown credential, fails the decode.
 func (d *Document) UnmarshalJSON(data []byte) error {
 	var model stored
 	if err := json.Unmarshal(data, &model); err != nil {
@@ -187,11 +182,6 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 
 // Implementation is the MCP server om serves the document as and the options it serves it with. It refuses a model of
 // a protocol or format this version of om does not serve.
-//
-// A document with event types declares the [Events extension], with empty settings: a stored model's event types
-// never change, so it sends no list_changed.
-//
-// [Events extension]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
 func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, error) {
 	if _, err := d.served(); err != nil {
 		return nil, nil, err
@@ -232,11 +222,9 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 // an input's value by name, and whether it is set, as an HTTP basic password may be empty; transport carries the
 // upstream requests. It refuses a model it cannot serve with an error, never a panic.
 //
-// It serves the document's event types too, through the [Events extension]: events/list lists them, and events/stream
-// delivers one by push, as a response that stays open for as long as the client and the API both keep it. Each open
-// stream holds one request to the API, sent with the inputs lookup supplied as it opened. The handler keeps nothing
-// once a stream closes, and a client that reconnects resumes with the cursor it holds. A host must let that response
-// outlive its usual request timeouts. Poll and webhook delivery are refused as unsupported.
+// It serves the document's event types too, by push through the [Events extension]: each events/stream holds its
+// response, and one request to the API, open for as long as both sides keep them, so a host must let that response
+// outlive its usual request timeouts.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 // [Events extension]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415

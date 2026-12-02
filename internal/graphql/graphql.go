@@ -24,13 +24,8 @@ import (
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
 // "graphql". Raising it strands stored GraphQL models only.
-//
-// Format 2 is the model that may store event types beside its operations, which an om that predates them would read
-// as nothing.
 const Format = 2
 
-// DecodeEvents reads the event types of a model whose format is Format. GraphQL compiles none yet, so any model that
-// stores them is one this version of om cannot serve.
 func DecodeEvents(json.RawMessage) ([]core.Subscription, error) {
 	return nil, errors.New("this version of om serves no GraphQL event types")
 }

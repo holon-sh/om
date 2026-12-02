@@ -20,9 +20,6 @@ import (
 // Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
 // including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
 // model then needs compiling again, and no other protocol's model is affected.
-//
-// Format 2 has event types. A format 1 model lists a GET event stream as a tool, and an om that predates event types
-// reads a model's "events" key as nothing.
 const Format = 2
 
 // Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
@@ -88,8 +85,6 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	return decoded, nil
 }
 
-// sendable refuses a stored request this package cannot send: a path that does not begin with "/", or a parameter
-// or a form field in an unknown location.
 func sendable(name, path string, parameters []Parameter) error {
 	if !strings.HasPrefix(path, "/") {
 		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
