@@ -65,16 +65,17 @@ type protocol struct {
 	// key is the JSON key that holds a model's format, and it names the protocol, such as "openapi". Each
 	// protocol's versions are its own. A model from an om that predates these keys stores its format under "om"; it
 	// names no protocol here and is refused, and that om refuses these models as format 0.
-	key          string
-	name         string
-	version      int
-	decode       func(json.RawMessage) ([]core.Operation, error)
-	decodeEvents func(json.RawMessage) ([]core.Subscription, error)
+	key  string
+	name string
+	// version is the format the protocol writes, and oldest the earliest it serves.
+	version, oldest int
+	decode          func(json.RawMessage) ([]core.Operation, error)
+	decodeEvents    func(json.RawMessage) ([]core.Subscription, error)
 }
 
 var (
-	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents}
-	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents}
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, oldest: openapi.Oldest, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents}
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents}
 )
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only
@@ -87,11 +88,11 @@ func (d Document) served() (protocol, error) {
 		switch {
 		case d.format.key != p.key:
 			continue
-		case d.format.version == p.version:
+		case p.oldest <= d.format.version && d.format.version <= p.version:
 			return p, nil
 		default:
-			return protocol{}, fmt.Errorf("%s model format %d is not served by this version of om, which serves %s format %d; compile the document again",
-				p.name, d.format.version, p.name, p.version)
+			return protocol{}, fmt.Errorf("%s model format %d is not served by this version of om, which serves %s; compile the document again",
+				p.name, d.format.version, p.formats())
 		}
 	}
 	return protocol{}, fmt.Errorf("the model names no protocol this version of om serves (%s); compile the document again", known())
@@ -100,9 +101,16 @@ func (d Document) served() (protocol, error) {
 func known() string {
 	names := make([]string, len(protocols))
 	for i, p := range protocols {
-		names[i] = fmt.Sprintf("%s format %d", p.name, p.version)
+		names[i] = p.formats()
 	}
 	return strings.Join(names, ", ")
+}
+
+func (p protocol) formats() string {
+	if p.oldest == p.version {
+		return fmt.Sprintf("%s format %d", p.name, p.version)
+	}
+	return fmt.Sprintf("%s formats %d to %d", p.name, p.oldest, p.version)
 }
 
 // stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
@@ -119,7 +127,8 @@ type stored struct {
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
-// in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest.
+// in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest; one
+// decoded from an older format this version serves keeps that format.
 func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
