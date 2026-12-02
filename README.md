@@ -21,7 +21,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-dark.svg">
-  <img src=".github/benchmark-light.svg" alt="A bar chart of the median time of a tool call: holon-sh/om 214 µs, ivo-toby/mcp-openapi-server 342 µs, PrefectHQ/fastmcp 1.38 ms, matthewhand/mcp-openapi-proxy 2.93 ms, awslabs/mcp 781 ms.">
+  <img src=".github/benchmark-light.svg" alt="A bar chart of the median time of a tool call: holon-sh/om 169 µs, ivo-toby/mcp-openapi-server 247 µs, PrefectHQ/fastmcp 1.07 ms, matthewhand/mcp-openapi-proxy 2.16 ms, awslabs/mcp 538 ms.">
 </picture>
 </p>
 
