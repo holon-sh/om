@@ -73,9 +73,13 @@ An API too large for one page of `tools/list` is served as three tools, `search`
 
 ```go
 compiled, err := om.Compile(ctx, om.OpenAPI{Data: data})
-handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
+transport := http.DefaultTransport.(*http.Transport).Clone()
+transport.MaxIdleConnsPerHost = 100
+handler, err := compiled.Document.Handler(lookup, transport)
 http.Handle("/mcp", handler)
 ```
+
+`http.DefaultTransport` keeps two idle connections a host, so under concurrent calls to an HTTP/1.1 API most calls would open a new connection. `om serve` keeps 100.
 
 ## Docs
 
