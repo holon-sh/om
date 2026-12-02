@@ -4,12 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/holon-sh/om"
@@ -136,19 +139,47 @@ func TestCompileGraphQL(t *testing.T) {
 	}
 }
 
+// TestUpstreamConnections keeps [persistent connections] to an HTTP/1.1 API open across concurrent calls.
+//
+// [persistent connections]: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3
+func TestUpstreamConnections(t *testing.T) {
+	var opened atomic.Int64
+	api := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	api.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	api.StartTLS()
+	defer api.Close()
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = api.Client().Transport
+	served := document(t, "")
+	served.Server = api.URL
+	session := connect(t, served, new(false))
+	const callers, calls = 32, 20
+	var group sync.WaitGroup
+	for range callers {
+		group.Go(func() {
+			for range calls {
+				if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "a"}); err != nil || result.IsError {
+					t.Errorf("call: %+v, %v", result, err)
+					return
+				}
+			}
+		})
+	}
+	group.Wait()
+	if n := opened.Load(); n > 2*callers {
+		t.Fatalf("opened %d connections to the API for %d calls from %d callers", n, callers*calls, callers)
+	}
+}
+
 // TestSearch serves search, describe and call in place of the tools of a document whose tools do not fit on one page of
 // tools/list, and as -search says for any document.
 func TestSearch(t *testing.T) {
-	document := func(description string) om.Document {
-		t.Helper()
-		compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"},
-			"servers": [{"url": "https://api.example.test"}], "paths": {"/a": {"get": {"operationId": "a", "description": %q}}, "/b": {"get": {"operationId": "b"}}}}`, description)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return compiled.Document
-	}
-	large, small := document(strings.Repeat("w", 256<<10)), document("")
+	large, small := document(t, strings.Repeat("w", 256<<10)), document(t, "")
 	for _, test := range []struct {
 		name     string
 		document om.Document
@@ -161,19 +192,8 @@ func TestSearch(t *testing.T) {
 		{"-search=false", large, new(false), []string{"a", "b"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			endpoint, err := handler(test.document, test.search)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server := httptest.NewServer(endpoint)
-			defer server.Close()
-			session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
 			var tools []string
-			for tool, err := range session.Tools(t.Context(), nil) {
+			for tool, err := range connect(t, test.document, test.search).Tools(t.Context(), nil) {
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -184,4 +204,31 @@ func TestSearch(t *testing.T) {
 			}
 		})
 	}
+}
+
+func document(t *testing.T, description string) om.Document {
+	t.Helper()
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"},
+		"servers": [{"url": "https://api.example.test"}], "paths": {"/a": {"get": {"operationId": "a", "description": %q}}, "/b": {"get": {"operationId": "b"}}}}`, description)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compiled.Document
+}
+
+func connect(t *testing.T, document om.Document, search *bool) *mcp.ClientSession {
+	t.Helper()
+	endpoint, err := handler(document, search)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(endpoint)
+	t.Cleanup(server.Close)
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: server.URL, HTTPClient: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: 64}}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
 }
