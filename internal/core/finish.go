@@ -61,14 +61,9 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	}
 	compiler := (&Catalog{Definitions: draft.Definitions}).compiler()
 	omitted := slices.Clone(draft.Omitted)
-	kept := keep(draft.Candidates, "tool", inputs, &omitted, func(i int, o Operation) (string, error) {
-		_, err := compiler.compile(o, strconv.Itoa(i))
-		return o.Listing().Name, err
-	})
-	events := keep(draft.Events, "event type", inputs, &omitted, func(i int, s Subscription) (string, error) {
-		_, err := compiler.subscription(s, strconv.Itoa(i))
-		return s.Listing().Name, err
-	})
+	kept := keep(draft.Candidates, "tool", inputs, &omitted, operationName, compiler.compile)
+	events := keep(draft.Events, "event type", inputs, &omitted, subscriptionName, compiler.subscription)
+	definitions := compiler.input.definitions
 	if len(kept) == 0 && len(events) == 0 {
 		err := errors.New("the API has no supported operations")
 		if len(omitted) != 0 {
@@ -76,13 +71,13 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		}
 		return nil, nil, nil, err
 	}
-	catalog, needed := &Catalog{Operations: []Operation{}}, []Input{}
+	catalog, needed := &Catalog{Operations: []Operation{}, tools: kept, events: events}, []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		needed = append(needed, inputs[name].Input)
 	}
 	var roots []any
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
-		operation := kept[name].Value
+		operation := kept[name].Operation
 		catalog.Operations = append(catalog.Operations, operation)
 		var input, output any
 		listing := operation.Listing()
@@ -91,7 +86,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		roots = append(roots, input, output)
 	}
 	for _, name := range slices.Sorted(maps.Keys(events)) {
-		subscription := events[name].Value
+		subscription := events[name].Subscription
 		catalog.Events = append(catalog.Events, subscription)
 		var input, payload any
 		listing := subscription.Listing()
@@ -100,7 +95,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		roots = append(roots, input, payload)
 	}
 	// compile has already reached every kept tool's definitions, so this cannot fail.
-	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
+	reached, _ := schema.Reach(func(name string) (any, error) { return definitions[name], nil }, roots...)
 	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
 		catalog.Definitions[name] = draft.Definitions[name]
@@ -108,12 +103,16 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	return catalog, needed, omitted, nil
 }
 
-func keep[T any](candidates []Candidate[T], kind string, inputs map[string]Need, omitted *[]Omission, check func(i int, value T) (name string, err error)) map[string]Candidate[T] {
-	kept := map[string]Candidate[T]{}
+func keep[T, C any](candidates []Candidate[T], kind string, inputs map[string]Need, omitted *[]Omission, name func(T) string, compile func(T, string) (C, error)) map[string]C {
+	kept, where, tried := map[string]C{}, map[string]string{}, map[string]bool{}
 	for i, candidate := range candidates {
-		name, err := check(i, candidate.Value)
-		if existing, taken := kept[name]; err == nil && taken {
-			err = fmt.Errorf("%s name %q is already used by %s", kind, name, existing.Where)
+		name, id := name(candidate.Value), "candidates/"+strconv.Itoa(i)
+		if !tried[name] {
+			id, tried[name] = name, true
+		}
+		compiled, err := compile(candidate.Value, id)
+		if existing, taken := where[name]; err == nil && taken {
+			err = fmt.Errorf("%s name %q is already used by %s", kind, name, existing)
 		}
 		if err == nil {
 			err = addInputs(inputs, candidate.Needs...)
@@ -122,7 +121,7 @@ func keep[T any](candidates []Candidate[T], kind string, inputs map[string]Need,
 			*omitted = append(*omitted, Omission{candidate.Where, err.Error()})
 			continue
 		}
-		kept[name] = candidate
+		kept[name], where[name] = compiled, candidate.Where
 	}
 	return kept
 }

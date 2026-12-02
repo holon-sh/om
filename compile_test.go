@@ -197,6 +197,19 @@ func TestOmissions(t *testing.T) {
 			"GET /second",
 		},
 		{
+			"tool name of an operation left out",
+			`paths:
+  /first:
+    get:
+      operationId: "get:first"
+      parameters: [{name: id, in: query, schema: {type: unknown}}]
+  /second:
+    get:
+      operationId: "get/first"
+`,
+			"GET /first",
+		},
+		{
 			"credential and server variable share an environment variable",
 			`paths:
   /first:
