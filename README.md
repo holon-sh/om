@@ -18,6 +18,15 @@
   <img src=".github/flow-light.gif" alt="Claude calls Wikipedia's page summary tool over MCP on om, which serves Wikipedia's own OpenAPI document; om sends GET /api/rest_v1/page/summary/Earth to en.wikipedia.org, gets 200 with the summary, and Claude answers that Earth is the third planet from the Sun.">
 </picture>
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-dark.svg">
+  <img src=".github/benchmark-light.svg" alt="A bar chart of tool calls per second: om 27k, @ivotoby/openapi-mcp-server 12k, FastMCP 1.1k, mcp-openapi-proxy 511, awslabs.openapi-mcp-server 7.">
+</picture>
+</p>
+
+<p align="center"><i>Tool calls per second, serving Stripe's API to 32 concurrent callers.</i></p>
+
 ## Install
 
 On macOS or Linux:
