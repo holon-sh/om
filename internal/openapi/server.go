@@ -17,7 +17,8 @@ var placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
 // resolveServer is the document's first server as a URL template whose variables are inputs named OM_<VARIABLE>, each
 // with the document's default, and those inputs. A URL that begins with a variable and that its defaults make absolute
 // is left for [core.Upstream] to check on each call: a [Server Object]'s URL is its template with the variables
-// substituted, and a [Server Variable Object]'s default is only the value sent when no other is supplied.
+// substituted, and a [Server Variable Object]'s default is only the value sent when no other is supplied. Digits stand
+// for each variable while the URL is parsed, because a variable may be its port, as in the [Server Object]'s example.
 //
 // [Server Object]: https://spec.openapis.org/oas/v3.1.0.html#server-object
 // [Server Variable Object]: https://spec.openapis.org/oas/v3.1.0.html#server-variable-object
@@ -43,7 +44,7 @@ func resolveServer(servers openapi3.Servers, location *url.URL) (string, []core.
 			Source: "server variable " + name,
 		}
 		inputs = append(inputs, variable)
-		marker := fmt.Sprintf("om-variable-%d", len(names))
+		marker := fmt.Sprintf("1%018d", len(names))
 		names = append(names, name)
 		withMarkers = append(withMarkers, match[0], marker)
 		withDefaults = append(withDefaults, marker, declared.Default)
@@ -51,18 +52,18 @@ func resolveServer(servers openapi3.Servers, location *url.URL) (string, []core.
 	}
 	defaults, named := strings.NewReplacer(withDefaults...), strings.NewReplacer(withInputs...)
 	template := strings.NewReplacer(withMarkers...).Replace(server.URL)
+	if byDefault, err := url.Parse(defaults.Replace(template)); strings.HasPrefix(server.URL, "{") && err == nil && byDefault.IsAbs() {
+		return named.Replace(template), inputs, nil
+	}
 	address, err := url.Parse(template)
 	if err != nil {
 		return "", nil, errors.New("invalid OpenAPI server URL")
-	}
-	if byDefault, err := url.Parse(defaults.Replace(template)); strings.HasPrefix(server.URL, "{") && err == nil && byDefault.IsAbs() {
-		return named.Replace(template), inputs, nil
 	}
 	if location != nil {
 		address = location.ResolveReference(address)
 	}
 	address.Host = strings.ToLower(address.Host)
-	if err := core.CheckServer(address, defaults.Replace(address.Hostname())); err != nil {
+	if err := core.CheckServer(address, defaults.Replace(address.Hostname()), defaults.Replace(address.Port())); err != nil {
 		return "", nil, fmt.Errorf("OpenAPI server %w", err)
 	}
 	return named.Replace(address.String()), inputs, nil

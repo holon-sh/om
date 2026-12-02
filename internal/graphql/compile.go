@@ -88,7 +88,7 @@ func Endpoint(raw string) (*url.URL, error) {
 		return nil, errors.New("invalid GraphQL endpoint URL")
 	}
 	address.Host = strings.ToLower(address.Host)
-	if err := core.CheckServer(address, address.Hostname()); err != nil {
+	if err := core.CheckServer(address, address.Hostname(), address.Port()); err != nil {
 		return nil, fmt.Errorf("GraphQL endpoint %w", err)
 	}
 	return address, nil

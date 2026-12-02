@@ -66,6 +66,8 @@ components:
 	for server, want := range map[string]string{
 		"'../v2'": "https://spec.example.test:8443/api/v2",
 		"'{base}/v2', variables: {base: {default: beta}}": "https://spec.example.test:8443/api/specs/{OM_BASE}/v2",
+		"'https://{username}.gigantic-server.com:{port}/{basePath}', variables: {username: {default: demo}, port: {default: '8443'}, basePath: {default: v2}}": "https://{OM_USERNAME}.gigantic-server.com:{OM_PORT}/{OM_BASEPATH}",
+		"'{scheme}://example.test:{port}', variables: {scheme: {default: https}, port: {default: '8443'}}":                                                     "{OM_SCHEME}://example.test:{OM_PORT}",
 	} {
 		compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + strings.Replace(api, "'../v2'", server, 1)), Location: base})
 		if err != nil || compiled.Document.Server != want {
