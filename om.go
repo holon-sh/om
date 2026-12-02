@@ -180,7 +180,7 @@ func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, err
 
 // Tools is the page of tools a tools/list cursor names: as many standalone tools as fit in 256 KiB of names,
 // descriptions and schemas, and at least one. Its cacheScope is public, since a model's tools do not depend on who
-// asks. A cursor Tools did not issue is [invalid params].
+// asks, and its ttlMs is a minute. A cursor Tools did not issue is [invalid params].
 //
 // A tool whose output schema is larger than 256 KiB, with the definitions it references, is listed without it: clients
 // cannot take a megabyte per tool. Its results are still structured and checked against that schema.

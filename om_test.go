@@ -136,6 +136,9 @@ func TestHandler(t *testing.T) {
 	if len(page.Tools) != 1 || page.NextCursor == "" {
 		t.Fatalf("a page of tools/list went past 256 KiB of tool definitions: %d tools", len(page.Tools))
 	}
+	if page.CacheScope != "public" || page.TTLMs != 60_000 {
+		t.Fatalf("a page of tools/list may be kept for %d ms with cacheScope %q, want a minute by anyone", page.TTLMs, page.CacheScope)
+	}
 	if _, err := session.ListTools(t.Context(), &mcp.ListToolsParams{Cursor: "unknown"}); err == nil {
 		t.Fatal("tools/list accepted a cursor it never issued")
 	}

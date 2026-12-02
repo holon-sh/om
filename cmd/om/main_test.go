@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/holon-sh/om"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // TestCompileURL compiles the URL of an API whose host publishes site, by path: an API catalog's JSON, or the name of
@@ -106,5 +107,55 @@ func TestCompileGraphQL(t *testing.T) {
 	if tool, err := document.Tool("Viewer"); err != nil || tool == nil || document.Server != "https://api.test/graphql" ||
 		!reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_X_API_KEY"}}) {
 		t.Fatalf("a GraphQL API with a schema file: %+v, %v", document, err)
+	}
+}
+
+// TestSearch serves search, describe and call in place of the tools of a document whose tools do not fit on one page of
+// tools/list, and as -search says for any document.
+func TestSearch(t *testing.T) {
+	document := func(description string) om.Document {
+		t.Helper()
+		compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"},
+			"servers": [{"url": "https://api.example.test"}], "paths": {"/a": {"get": {"operationId": "a", "description": %q}}, "/b": {"get": {"operationId": "b"}}}}`, description)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return compiled.Document
+	}
+	large, small := document(strings.Repeat("w", 256<<10)), document("")
+	for _, test := range []struct {
+		name     string
+		document om.Document
+		search   *bool
+		tools    []string
+	}{
+		{"Tools that do not fit on one page", large, nil, []string{"call", "describe", "search"}},
+		{"Tools that fit on one page", small, nil, []string{"a", "b"}},
+		{"-search", small, new(true), []string{"call", "describe", "search"}},
+		{"-search=false", large, new(false), []string{"a", "b"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			endpoint, err := handler(test.document, test.search)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(endpoint)
+			defer server.Close()
+			session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer session.Close()
+			var tools []string
+			for tool, err := range session.Tools(t.Context(), nil) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				tools = append(tools, tool.Name)
+			}
+			if !reflect.DeepEqual(tools, test.tools) {
+				t.Fatalf("listed %v, want %v", tools, test.tools)
+			}
+		})
 	}
 }

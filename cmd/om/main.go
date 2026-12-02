@@ -21,8 +21,8 @@ import (
 )
 
 const usage = `Usage:
-  om serve <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
-  om serve [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...`
+  om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
+  om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...`
 
 func main() {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
@@ -45,6 +45,12 @@ func main() {
 	flags.Func("schema", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset", set(&schema))
 	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL API as a bearer token")
 	flags.Func("header", "send OM_<NAME> to the GraphQL API in this header", set(&header))
+	var search *bool
+	flags.BoolFunc("search", "list search, describe and call instead of every tool; when unset, only if the tools do not fit on one page of tools/list", func(given string) error {
+		on, err := strconv.ParseBool(given)
+		search = &on
+		return err
+	})
 	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		flags.Usage()
 		os.Exit(2)
@@ -57,7 +63,7 @@ func main() {
 		os.Exit(2)
 	}
 	if err == nil {
-		err = serve(compiled)
+		err = serve(compiled, search)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "om:", err)
@@ -108,7 +114,7 @@ func compile(ctx context.Context, args []string, schema string, bearer bool, hea
 	return om.Compile(ctx, source)
 }
 
-func serve(compiled om.Compiled) error {
+func serve(compiled om.Compiled, search *bool) error {
 	document := compiled.Document
 	for _, omission := range compiled.Omitted {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
@@ -118,7 +124,7 @@ func serve(compiled om.Compiled) error {
 			fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
 		}
 	}
-	handler, err := document.Handler(lookup, http.DefaultTransport)
+	endpoint, err := handler(document, search)
 	if err != nil {
 		return err
 	}
@@ -128,16 +134,38 @@ func serve(compiled om.Compiled) error {
 		return err
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", mcphttp.WithLegacyClients(handler, proxy.MaxMessageBytes, func(_ *http.Request, call proxy.Request) (json.RawMessage, error) {
+	mux.Handle("/mcp", endpoint)
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	fmt.Printf("MCP server listening at http://%s/mcp\n", net.JoinHostPort(host, port))
+	return http.Serve(listener, mux)
+}
+
+// handler serves document's tools, or search, describe and call in their place when search is set, or, when it is
+// unset, when the tools do not fit on one page of tools/list.
+func handler(document om.Document, search *bool) (http.Handler, error) {
+	served, err := document.Handler(lookup, http.DefaultTransport)
+	if err != nil {
+		return nil, err
+	}
+	if search == nil {
+		page, err := document.Tools("")
+		if err != nil {
+			return nil, err
+		}
+		if search = new(page.NextCursor != ""); *search {
+			fmt.Fprintln(os.Stderr, "The tools do not fit on one page, so clients see search, describe and call. Pass -search=false to list every tool.")
+		}
+	}
+	if *search {
+		served = mcphttp.WithSearch(served, proxy.MaxMessageBytes)
+	}
+	return mcphttp.WithLegacyClients(served, proxy.MaxMessageBytes, func(_ *http.Request, call proxy.Request) (json.RawMessage, error) {
 		tool, err := document.Tool(call.Name)
 		if err != nil || tool == nil {
 			return nil, err
 		}
 		return tool.InputSchema.(json.RawMessage), nil
-	}))
-	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-	fmt.Printf("MCP server listening at http://%s/mcp\n", net.JoinHostPort(host, port))
-	return http.Serve(listener, mux)
+	}), nil
 }
 
 func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {
