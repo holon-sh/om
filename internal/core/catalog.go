@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"sync"
 
@@ -19,24 +20,15 @@ import (
 
 // Catalog is a compiled API's tools as core serves them: its operations and the definitions their schemas share.
 // Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a decoded model
-// is checked again by [Catalog.Handler].
+// is checked again by [Catalog.Handler]. Neither changes once a tool has been listed, since every holder of the
+// catalog shares the listing it derives from them.
 type Catalog struct {
-	definitions map[string]json.RawMessage
-	operations  []Operation
-	// listing is the catalog's tools as tools/list shows them, made when first asked for.
-	listing func() *listing
-}
+	Definitions map[string]json.RawMessage
+	Operations  []Operation
 
-// NewCatalog is the catalog of operations, whose schemas share definitions. Neither may change afterwards.
-func NewCatalog(definitions map[string]json.RawMessage, operations []Operation) *Catalog {
-	c := &Catalog{definitions: definitions, operations: operations}
-	c.listing = sync.OnceValue(c.list)
-	return c
+	once    sync.Once
+	listing *listing
 }
-
-// Definitions and Operations are what the catalog was made of, for its model's JSON.
-func (c *Catalog) Definitions() map[string]json.RawMessage { return c.definitions }
-func (c *Catalog) Operations() []Operation                 { return c.operations }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
 const pageBytes = 256 << 10
@@ -50,13 +42,13 @@ func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 	if cursor != "" {
 		var err error
 		start, err = strconv.Atoi(cursor)
-		if err != nil || start <= 0 || start >= len(c.operations) {
+		if err != nil || start <= 0 || start >= len(c.Operations) {
 			return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("invalid cursor %q", cursor)}
 		}
 	}
 	result := &mcp.ListToolsResult{Tools: []*mcp.Tool{}, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}
 	size := 0
-	for i, operation := range c.operations[start:] {
+	for i, operation := range c.Operations[start:] {
 		tool, err := c.standalone(start + i)
 		if err != nil {
 			return nil, err
@@ -74,15 +66,15 @@ func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 // Tool is the MCP tool named name, standalone: its schemas carry the definitions they reach as local $defs. It is nil
 // when the catalog has no such tool.
 func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
-	index, found := c.listing().positions[name]
-	if !found {
+	index := slices.IndexFunc(c.Operations, func(o Operation) bool { return o.Listing().Name == name })
+	if index < 0 {
 		return nil, nil
 	}
 	tool, err := c.standalone(index)
 	if err != nil {
 		return nil, err
 	}
-	return listed(tool, c.operations[index].Annotations()), nil
+	return listed(tool, c.Operations[index].Annotations()), nil
 }
 
 func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
@@ -149,10 +141,10 @@ type tool struct {
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
 
 func (c *Catalog) tools() ([]tool, error) {
-	compiler := newCompiler(c.definitions)
+	compiler := c.compiler()
 	registered := map[string]bool{}
-	tools := make([]tool, len(c.operations))
-	for i, o := range c.operations {
+	tools := make([]tool, len(c.Operations))
+	for i, o := range c.Operations {
 		name := o.Listing().Name
 		if registered[name] {
 			return nil, fmt.Errorf("tool %q is defined more than once", name)

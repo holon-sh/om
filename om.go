@@ -120,11 +120,11 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	operations, err := json.Marshal(d.catalog.Operations())
+	operations, err := json.Marshal(d.catalog.Operations)
 	if err != nil {
 		return nil, err
 	}
-	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions(), operations})
+	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions, operations})
 	if err != nil {
 		return nil, err
 	}
@@ -143,29 +143,27 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
-	*d = Document{Title: model.Title, Version: model.Version, Description: model.Description, Server: model.Server, Inputs: model.Inputs}
-	// The format is set with the catalog, or not at all, so a Document that a method serves has its tools.
-	var named format
+	*d = Document{Title: model.Title, Version: model.Version, Description: model.Description, Server: model.Server, Inputs: model.Inputs,
+		catalog: &core.Catalog{}}
 	for _, p := range protocols {
-		version, found := keys[p.key]
-		if !found {
+		version, named := keys[p.key]
+		if !named {
 			continue
 		}
-		if named.key != "" {
-			return fmt.Errorf("the model names both %q and %q as its protocol", named.key, p.key)
+		if d.format.key != "" {
+			return fmt.Errorf("the model names both %q and %q as its protocol", d.format.key, p.key)
 		}
-		if err := json.Unmarshal(version, &named.version); err != nil {
+		if err := json.Unmarshal(version, &d.format.version); err != nil {
 			return fmt.Errorf("model format %q: %w", p.key, err)
 		}
-		named.key = p.key
+		d.format.key = p.key
 	}
-	d.format = named
 	p, err := d.served()
 	if err != nil {
 		return nil
 	}
-	operations, err := p.decode(model.Operations)
-	d.catalog = core.NewCatalog(model.Definitions, operations)
+	d.catalog.Definitions = model.Definitions
+	d.catalog.Operations, err = p.decode(model.Operations)
 	return err
 }
 

@@ -57,7 +57,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	if err := addInputs(inputs, draft.Inputs...); err != nil {
 		return nil, nil, nil, err
 	}
-	compiler := newCompiler(draft.Definitions)
+	compiler := (&Catalog{Definitions: draft.Definitions}).compiler()
 	kept := map[string]Candidate{}
 	omitted := slices.Clone(draft.Omitted)
 	for i, candidate := range draft.Candidates {
@@ -82,15 +82,14 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		}
 		return nil, nil, nil, err
 	}
-	needed := []Input{}
+	catalog, needed := &Catalog{}, []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		needed = append(needed, inputs[name].Input)
 	}
-	var operations []Operation
 	var roots []any
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
 		operation := kept[name].Operation
-		operations = append(operations, operation)
+		catalog.Operations = append(catalog.Operations, operation)
 		var input, output any
 		listing := operation.Listing()
 		json.Unmarshal(listing.InputSchema, &input)
@@ -99,11 +98,11 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	}
 	// compile has already reached every kept tool's definitions, so this cannot fail.
 	reached, _ := schema.Reach(func(name string) (any, error) { return compiler.input.definitions[name], nil }, roots...)
-	definitions := make(map[string]json.RawMessage, len(reached))
+	catalog.Definitions = make(map[string]json.RawMessage, len(reached))
 	for name := range reached {
-		definitions[name] = draft.Definitions[name]
+		catalog.Definitions[name] = draft.Definitions[name]
 	}
-	return NewCatalog(definitions, operations), needed, omitted, nil
+	return catalog, needed, omitted, nil
 }
 
 func addInputs(inputs map[string]Need, values ...Need) error {

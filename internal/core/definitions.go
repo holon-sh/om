@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/url"
 	"slices"
@@ -11,8 +10,8 @@ import (
 	"github.com/holon-sh/om/internal/schema"
 )
 
-func definition(stored map[string]json.RawMessage, name string) (any, error) {
-	definition, err := schema.Unmarshal(stored[name])
+func (c *Catalog) definition(name string) (any, error) {
+	definition, err := schema.Unmarshal(c.Definitions[name])
 	if err != nil {
 		return nil, fmt.Errorf("definition %q: %w", name, err)
 	}
@@ -21,46 +20,24 @@ func definition(stored map[string]json.RawMessage, name string) (any, error) {
 
 type definitions map[string]any
 
-// decode is every stored definition that decodes, by name.
-func decode(stored map[string]json.RawMessage) definitions {
+// decoded are the catalog's definitions, which the references of a schema being pruned resolve in. One that does not
+// decode is refused where a schema reaches it.
+func (c *Catalog) decoded() definitions {
 	decoded := definitions{}
-	for name := range stored {
-		if value, err := definition(stored, name); err == nil {
-			decoded[name] = value
-		}
+	for name := range c.Definitions {
+		decoded[name], _ = c.definition(name)
 	}
 	return decoded
 }
 
-// absent is the keyword of the properties a direction does not send: readOnly properties are not required of
-// arguments, writeOnly properties are not required of results.
-func absent(result bool) string {
-	if result {
-		return "writeOnly"
-	}
-	return "readOnly"
-}
-
-// member is the stored definition named name as a schema of its direction carries it in $defs, decoded anew so that d,
-// which resolves its references, stays as stored. The validator and tools/list both take a definition from here, so
-// a listed schema requires what its validator requires.
-func (d definitions) member(stored map[string]json.RawMessage, name string, result bool) (any, error) {
-	value, err := definition(stored, name)
-	if err != nil {
-		return nil, err
-	}
-	d.leaveOut(value, absent(result))
-	return value, nil
-}
-
 func (d definitions) prune(root any, result bool) {
 	if result {
-		d.leaveOut(root, absent(result))
+		d.leaveOut(root, "writeOnly")
 		return
 	}
 	fields, _ := root.(map[string]any)
 	for _, argument := range schema.Subschemas(fields) {
-		d.leaveOut(argument, absent(result))
+		d.leaveOut(argument, "readOnly")
 	}
 }
 
