@@ -73,7 +73,11 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		}
 		tool.Parameters = append(tool.Parameters, Parameter{Name: param.Name, Style: style})
 	}
-	if op.RequestBody != nil {
+	// A GET or HEAD request body has no defined meaning, so a client SHOULD NOT send one unless the origin server has
+	// said it has a purpose. An optional body is left out; a required one is that statement, and is sent.
+	// https://spec.openapis.org/oas/v3.2.0.html#operation-request-body
+	// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
+	if op.RequestBody != nil && (op.RequestBody.Value.Required || method != http.MethodGet && method != http.MethodHead) {
 		body := op.RequestBody.Value
 		in, content := JSON, body.Content[string(JSON)]
 		if content == nil {
@@ -83,8 +87,6 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		case content == nil:
 			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s and %s are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form)
 		case in == Form && fieldless(content.Schema):
-		case method == http.MethodGet || method == http.MethodHead:
-			return Operation{}, nil, fmt.Errorf("request bodies on %s are unsupported", method)
 		default:
 			shape, err := builder.convert(content.Schema)
 			if err != nil {
@@ -185,9 +187,7 @@ func compileStyle(p *openapi3.Parameter) (Style, error) {
 }
 
 // fieldless reports whether a form of schema admits no property. The only body it describes is empty, so its operation
-// is compiled as one without a body, even a GET or HEAD, where a [request body] has no defined meaning.
-//
-// [request body]: https://spec.openapis.org/oas/v3.2.0.html#operation-request-body
+// is compiled as one without a body.
 func fieldless(schema *openapi3.SchemaRef) bool {
 	if schema == nil {
 		return false

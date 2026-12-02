@@ -236,14 +236,14 @@ components:
 			"POST /first",
 		},
 		{
-			"form body on GET, unless no property can be in it",
+			"request body of a media type om does not send, unless a GET leaves it out",
 			`paths:
   /first:
     get:
-      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {q: {type: string}}, additionalProperties: false}}}}
+      requestBody: {required: true, content: {application/xml: {}}}
   /second:
     get:
-      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, additionalProperties: false}}}}
+      requestBody: {content: {application/xml: {}}}
 `,
 			"GET /first",
 		},
@@ -260,7 +260,7 @@ components:
 			"POST /first",
 		},
 		{
-			"form body property of a content type om does not send",
+			"form body property of a content type om does not send, unless no property can be in the form",
 			`paths:
   /first:
     post:
@@ -268,6 +268,8 @@ components:
   /second:
     post:
       requestBody: {content: {application/json: {}, application/x-www-form-urlencoded: {encoding: {icon: {contentType: image/png}}}}}
+    delete:
+      requestBody: {content: {application/x-www-form-urlencoded: {schema: {type: object, additionalProperties: false}, encoding: {icon: {contentType: image/png}}}}}
 `,
 			"POST /first",
 		},
