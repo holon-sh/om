@@ -25,8 +25,8 @@ import (
 // gqlparser parses schemas and executable documents, validates documents with the specification's rules, and prints
 // them. What it lacks, om carries here: one operation's own document, and the guards against what its printer drops.
 
-// Source is a GraphQL API and the trusted documents that choose its tools and event types, after om.GraphQL's
-// credential became the security every operation sends and the inputs that security reads.
+// Source is a GraphQL API and the trusted documents that choose its tools, after om.GraphQL's credential became the
+// security every operation sends and the inputs that security reads.
 type Source struct {
 	Endpoint   string
 	Schema     []byte
@@ -35,12 +35,12 @@ type Source struct {
 	Needs      []core.Need
 }
 
-// Draft compiles source: one candidate per named query or mutation, whose tool is named after the operation and
-// whose schemas are its variables' and its result's, and one event type per named subscription, whose payload schema
-// is the result's. It fails as a whole when the endpoint is not an API server om sends to, when the schema does not
-// load, or when an operations file does not parse: those are the author's mistakes, and no tool list is right until
-// they are fixed. An operation that parses but cannot be served is omitted with its reason, as operations decides;
-// core.Finish then omits one whose name is longer than an MCP tool name allows or is already taken.
+// Draft compiles source: one candidate per named operation, whose tool or event type is named after the operation and
+// whose schemas are its variables' and its result's. It fails as a whole when the endpoint is not an API server om
+// sends to, when the schema does not load, or when an operations file does not parse: those are the author's
+// mistakes, and no tool list is right until they are fixed. An operation that parses but cannot be served is omitted
+// with its reason, as operations decides; core.Finish then omits one whose name is longer than an MCP tool name
+// allows or is already taken.
 //
 // The draft's title is the endpoint's host, and its description the schema's. Its version is empty: a schema declares
 // none, and every host that needs one substitutes its own. Its server is the endpoint, so it has no inputs of its own.
@@ -163,9 +163,9 @@ type operation struct {
 	document string
 }
 
-// operations reads the trusted documents, files by name, and returns the operations om can serve, in file name order
-// and then source order, with the reasons for the others. It fails when a file does not parse, which includes a type
-// system definition in an operations file, or when two files define a fragment of one name.
+// operations reads the trusted documents, files by name, and returns the operations om can serve, in file name
+// order and then source order, with the reasons for the others. It fails when a file does not parse, which includes
+// a type system definition in an operations file, or when two files define a fragment of one name.
 //
 // Each file is parsed on its own, and fragments are shared across files by name, as GraphQL clients treat a project's
 // documents. An unused fragment is not an error: om validates each operation's own document.
@@ -176,8 +176,8 @@ type operation struct {
 //   - it, or a fragment it spreads, uses @defer or @stream, whose incremental responses are not one result;
 //   - a variable definition carries a directive, which gqlparser's printer drops (vektah/gqlparser#540), so the
 //     document om would send is not the one the author wrote;
-//   - its document fails the specification's validation against schema, by the rules of validation. @stream is not
-//     in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
+//   - its document fails the specification's validation against schema, by gqlparser's rules and intRange. @stream is
+//     not in gqlparser's prelude, so it would fail here as an unknown directive, were it not omitted first.
 func operations(schema *ast.Schema, files map[string][]byte) ([]operation, []core.Omission, error) {
 	var candidates ast.OperationList
 	fragments := map[string]*ast.FragmentDefinition{}
@@ -293,9 +293,8 @@ func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (
 	return slices.SortedFunc(maps.Values(spread), func(a, b *ast.FragmentDefinition) int { return strings.Compare(a.Name, b.Name) }), incremental
 }
 
-// validation is the specification's validation rules: gqlparser's, with singleRootField in place of its
-// SingleFieldSubscriptions, and intRange, the one part of Values of Correct Type it skips.
-// https://spec.graphql.org/September2025/#sec-Values-of-Correct-Type
+// validation is the specification's validation rules: gqlparser's, and intRange, the one part of Values of Correct
+// Type it skips. https://spec.graphql.org/September2025/#sec-Values-of-Correct-Type
 var validation = func() *rules.Rules {
 	all := rules.NewDefaultRules()
 	all.ReplaceRule(rules.SingleFieldSubscriptionsRule.Name, singleRootField)
@@ -303,11 +302,8 @@ var validation = func() *rules.Rules {
 	return all
 }()
 
-// singleRootField is the specification's Single Root Field rule: a subscription selects exactly one root field, which
-// is not an introspection field, and the request's variables cannot change which. gqlparser's SingleFieldSubscriptions
-// (v2.5.64) checks it only in part: it counts root fields by name where the rule counts response names, so two aliases
-// of one field pass, and it lets @skip or @include leave a root field out. Root fields are collected as the rule's
-// CollectSubscriptionFields collects them; a fragment whose type does not apply is left to the rules that refuse it.
+// singleRootField is the specification's Single Root Field rule, in place of gqlparser's SingleFieldSubscriptions
+// (v2.5.64), which counts root fields by name rather than response name and allows @skip and @include on them.
 // https://spec.graphql.org/September2025/#sec-Single-Root-Field
 func singleRootField(observers *rule.Events, addError rule.AddErrFunc) {
 	observers.OnOperation(func(walker *rule.Walker, operation *ast.OperationDefinition) {

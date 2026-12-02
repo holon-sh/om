@@ -23,9 +23,6 @@ import (
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
 // "graphql". Raising it strands stored GraphQL models only.
-//
-// Format 2 is the model that may store event types beside its operations, which an om that predates them would read
-// as nothing.
 const Format = 2
 
 // Operation is one named operation of a trusted document: the tool it is listed as and the document om sends for it.
@@ -47,8 +44,7 @@ type Operation struct {
 	Security core.Security `json:"security,omitempty"`
 }
 
-// Kind is an operation's type. A subscription is never an Operation: it answers with a stream, not one response, and
-// compiles to a [Subscription].
+// Kind is an operation's type.
 type Kind string
 
 const (
@@ -187,20 +183,19 @@ func read(response core.Response) (envelope, error) {
 	case parsed && answer.Data != nil && (mediaType != graphQLResponse || response.Status/100 == 2):
 		return answer, nil
 	case parsed && len(answer.Errors) != 0:
-		return envelope{}, core.Refusal(failed(fmt.Sprintf("The GraphQL API answered HTTP %d:", response.Status), answer.Errors))
+		return envelope{}, core.Refusal(failed(response.Status, answer.Errors))
 	default:
 		return envelope{}, response.Refusal()
 	}
 }
 
-// failed is the text of an error result: heading, which says what answered, and each GraphQL error with its code and
-// path.
+// failed is the text of an error result: the status and each GraphQL error with its code and path.
 //
 //	The GraphQL API answered HTTP 200:
 //	- Field "nmae" is not defined by type "Repository". (GRAPHQL_VALIDATION_FAILED)
 //	- Could not resolve to a Repository with the name 'octocat/nope'. (NOT_FOUND) at repository
-func failed(heading string, errors []fieldError) string {
-	text := heading
+func failed(status int, errors []fieldError) string {
+	text := fmt.Sprintf("The GraphQL API answered HTTP %d:", status)
 	for _, e := range errors {
 		text += "\n- " + e.Message
 		var code string

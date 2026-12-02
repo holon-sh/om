@@ -37,13 +37,10 @@ type OpenAPI struct {
 	Transport http.RoundTripper
 }
 
-// GraphQL is a GraphQL API and the trusted documents that choose its tools and event types: each named query or
-// mutation becomes one tool, named after the operation, whose input is its variables and whose result is its
-// response's data and errors. Each named subscription becomes an event type, named and with input in the same way,
-// whose payload is one execution result. om opens its stream at the endpoint over [GraphQL over SSE], which defines no
-// way to resume, so a client that reconnects starts from now; an API that does not speak it refuses each stream, in
-// its own words, as it opens. A GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL
-// carries both.
+// GraphQL is a GraphQL API and the trusted documents that choose its tools: each named query or mutation becomes one
+// tool, named after the operation, whose input is its variables and whose result is its response's data and errors.
+// Each named subscription becomes an event type, read over [GraphQL over SSE], whose payload is one such result. A
+// GraphQL schema names neither the API's endpoint nor how it authenticates, so GraphQL carries both.
 //
 // [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 type GraphQL struct {
@@ -53,7 +50,7 @@ type GraphQL struct {
 	// Schema is the API's schema: SDL, or the JSON of an introspection result, which [Introspect] fetches.
 	Schema []byte
 	// Operations are the trusted documents by file name: executable GraphQL documents whose named operations become
-	// tools and event types. A fragment defined in one may be spread in another.
+	// tools. A fragment defined in one may be spread in another.
 	Operations map[string][]byte
 	// Credential is what every operation sends to authenticate. It is nil for an API that needs none.
 	Credential Credential
