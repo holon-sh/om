@@ -38,6 +38,9 @@ func TestHandler(t *testing.T) {
 			http.Redirect(w, r, "/v1/widgets/elsewhere", http.StatusFound)
 		case strings.HasSuffix(r.URL.Path, "/huge"):
 			fmt.Fprint(w, "1e9000000")
+		case strings.HasPrefix(r.UserAgent(), "binary"):
+			w.Header()["Content-Type"] = strings.Fields(r.UserAgent())[1:]
+			w.Write([]byte{0x89, 'P', 'N', 'G', 0xff})
 		default:
 			fmt.Fprint(w, `"widget"`)
 		}
@@ -280,6 +283,18 @@ func TestHandler(t *testing.T) {
 		`form-data; name="purpose" text/plain; charset=utf-8 "é x"`,
 	}; !strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data; boundary=") || !slices.Equal(parts, want) {
 		t.Fatalf("multipart body went out as %s:\n%s", request.Header.Get("Content-Type"), strings.Join(parts, "\n"))
+	}
+	for mediaType, want := range map[string]string{
+		"image/png":       `{"type":"image","mimeType":"image/png","data":"iVBOR/8="}`,
+		"application/pdf": `{"type":"resource","resource":{"uri":"URL","mimeType":"application/pdf","blob":"iVBOR/8="}}`,
+		"":                `{"type":"resource","resource":{"uri":"URL","mimeType":"application/octet-stream","blob":"iVBOR/8="}}`,
+	} {
+		result := call("update-widget", map[string]any{"id": "a", "user-agent": "binary " + mediaType, "body": map[string]string{"name": "next"}})
+		<-upstreamCalls
+		want = strings.Replace(want, "URL", upstream.URL+"/v2/widgets/a", 1)
+		if content, err := json.Marshal(result.Content); result.IsError || err != nil || string(content) != "["+want+"]" {
+			t.Fatalf("a %q response went out as %s: %v", mediaType, content, err)
+		}
 	}
 	for body, want := range map[string]string{
 		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",

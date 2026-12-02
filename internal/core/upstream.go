@@ -14,11 +14,10 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // Upstream sends requests to the API at Server. It is the only place om reads an input's value and the only place an
-// upstream exchange is bounded, so every protocol gets the same limits: 30 seconds, no redirects, 1 MiB of UTF-8. A
+// upstream exchange is bounded, so every protocol gets the same limits: 30 seconds, no redirects, 1 MiB. A
 // host whose transport has a shorter timer, such as a response-header timeout, ends an exchange sooner.
 type Upstream struct {
 	// Server is the URL template every request's Path is appended to; Inputs with a Default fill its {name} variables.
@@ -154,11 +153,14 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 }
 
 func (u Upstream) read(response *http.Response) (Response, error) {
-	text, err := responseText(response, u.limit)
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+	switch {
+	case err != nil:
 		return Response{}, unanswered(err)
+	case len(data) > u.limit:
+		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
 	}
-	return Response{Status: response.StatusCode, Header: response.Header, Body: text}, nil
+	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
 }
 
 // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
@@ -202,22 +204,6 @@ func (u Upstream) serverURL(template string, lookup func(string) (string, bool))
 		}
 	}
 	return server, nil
-}
-
-func responseText(response *http.Response, limit int) (string, error) {
-	data, err := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
-	switch {
-	case err != nil:
-		return "", err
-	case len(data) > limit:
-		return "", Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", limit>>20))
-	case utf8.Valid(data):
-		return string(data), nil
-	case response.Header.Get("Content-Type") != "":
-		return "", Refusal(fmt.Sprintf("The upstream response (%s) is not UTF-8.", response.Header.Get("Content-Type")))
-	default:
-		return "", Refusal("The upstream response is not UTF-8.")
-	}
 }
 
 // Encode percent-encodes value for a URL path segment, query or cookie.

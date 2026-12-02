@@ -6,11 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/holon-sh/om/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -195,7 +198,10 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 		return failure(err)
 	}
 	result := &mcp.CallToolResult{}
-	if outcome.Text != "" {
+	switch {
+	case !utf8.ValidString(outcome.Text):
+		result.Content = []mcp.Content{binary([]byte(outcome.Text), response)}
+	case outcome.Text != "":
 		result.Content = []mcp.Content{&mcp.TextContent{Text: outcome.Text}}
 	}
 	if t.output != nil {
@@ -205,6 +211,31 @@ func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) 
 		result.StructuredContent = outcome.Structured
 	}
 	return result
+}
+
+// binary is data as a tool result's [image], [audio] or else [embedded resource] content, of the response's
+// Content-Type, which is [application/octet-stream] when it has none. The resource's URI leaves out the query, which
+// may carry a credential.
+//
+// [image]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#image-content
+// [audio]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#audio-content
+// [embedded resource]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools#embedded-resources
+// [application/octet-stream]: https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3-5
+func binary(data []byte, response Response) mcp.Content {
+	mediaType := response.Header.Get("Content-Type")
+	parsed, _, err := mime.ParseMediaType(mediaType)
+	if err != nil {
+		mediaType, parsed = "application/octet-stream", "application/octet-stream"
+	}
+	switch kind, _, _ := strings.Cut(parsed, "/"); kind {
+	case "image":
+		return &mcp.ImageContent{Data: data, MIMEType: mediaType}
+	case "audio":
+		return &mcp.AudioContent{Data: data, MIMEType: mediaType}
+	}
+	uri := *response.URL
+	uri.RawQuery = ""
+	return &mcp.EmbeddedResource{Resource: &mcp.ResourceContents{URI: uri.String(), MIMEType: mediaType, Blob: data}}
 }
 
 func arguments(input *jsonschema.Schema, raw json.RawMessage) (json.RawMessage, error) {
