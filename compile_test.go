@@ -63,12 +63,14 @@ components:
     Unused: {type: string, enum: [a], default: b, pattern: '(a)\1'}
 `
 	base := &url.URL{Scheme: "https", Host: "spec.example.test:8443", Path: "/api/specs/openapi.yaml"}
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + api), Location: base})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if compiled.Document.Server != "https://spec.example.test:8443/api/v2" {
-		t.Fatalf("server: %s", compiled.Document.Server)
+	for server, want := range map[string]string{
+		"'../v2'": "https://spec.example.test:8443/api/v2",
+		"'{base}/v2', variables: {base: {default: beta}}": "https://spec.example.test:8443/api/specs/{OM_BASE}/v2",
+	} {
+		compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte("openapi: '3.1.1'" + strings.Replace(api, "'../v2'", server, 1)), Location: base})
+		if err != nil || compiled.Document.Server != want {
+			t.Fatalf("server %s: %s, want %s: %v", server, compiled.Document.Server, want, err)
+		}
 	}
 	for _, test := range []struct{ name, doc string }{
 		{"Swagger", "swagger: '2.0'" + api},

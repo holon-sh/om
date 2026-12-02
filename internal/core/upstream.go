@@ -165,7 +165,7 @@ func unanswered(err error) error {
 }
 
 func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) {
-	server := u.Server
+	server, scheme := u.Server, ""
 	for _, input := range u.Inputs {
 		if input.Default == nil {
 			continue
@@ -177,10 +177,22 @@ func (u Upstream) serverURL(lookup func(string) (string, bool)) (string, error) 
 		if input.Choices != nil && !slices.Contains(input.Choices, value) || value == "." || value == ".." {
 			return "", Refusal(fmt.Sprintf("Environment variable %s is not a permitted server value.", input.Name))
 		}
-		server = strings.ReplaceAll(server, "{"+input.Name+"}", Encode(value))
+		variable := "{" + input.Name + "}"
+		if strings.HasPrefix(u.Server, variable) {
+			scheme = input.Name
+		} else {
+			value = Encode(value)
+		}
+		server = strings.ReplaceAll(server, variable, value)
 	}
-	if _, err := url.Parse(server); err != nil {
+	address, err := url.Parse(server)
+	if err != nil {
 		return "", Refusal("The server variables do not form a valid API server URL.")
+	}
+	if scheme != "" {
+		if err := CheckServer(address, address.Hostname()); err != nil {
+			return "", Refusal(fmt.Sprintf("The API server %v; set environment variable %s.", err, scheme))
+		}
 	}
 	return server, nil
 }
