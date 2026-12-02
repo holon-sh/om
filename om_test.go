@@ -120,7 +120,7 @@ func TestHandler(t *testing.T) {
 	file := func(keyword string) string { return `{"` + keyword + `":"file://` + named + `"}` }
 	for outputSchema, served := range map[string]bool{
 		file("$comment"): true, file("$schema"): false, file("$dynamicRef"): false,
-		strings.Repeat(`{"items":`, 200) + "{}" + strings.Repeat("}", 200): false,
+		`{"dependencies":{"a":` + strings.Repeat(`{"items":`, 200) + "{}" + strings.Repeat("}", 200) + "}}": false,
 	} {
 		var stored om.Document
 		err := json.Unmarshal(fmt.Appendf(nil, shaped, 1, `"path":"/","outputSchema":`+outputSchema), &stored)

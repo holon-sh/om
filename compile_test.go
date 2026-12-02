@@ -350,9 +350,11 @@ components:
 			"GET /first",
 		},
 		{
-			"a definition nested 200 levels",
+			"a definition nested 200 levels, beside an example nested 200 levels",
 			"paths:\n  /first:\n    post:\n      requestBody: {content: {application/json: {schema: {$ref: '#/components/schemas/Deep'}}}}\n" +
-				"  /second:\n    get: {}\ncomponents:\n  schemas:\n    Deep: " + strings.Repeat("{items: ", 200) + "{}" + strings.Repeat("}", 200) + "\n",
+				"  /second:\n    get:\n      responses: {'200': {description: ok, content: {application/json: {schema: {examples: [" +
+				strings.Repeat("{a: ", 200) + "{}" + strings.Repeat("}", 200) + "]}}}}}\n" +
+				"components:\n  schemas:\n    Deep: " + strings.Repeat("{items: ", 200) + "{}" + strings.Repeat("}", 200) + "\n",
 			"POST /first",
 		},
 	} {

@@ -123,10 +123,11 @@ type Compiled struct {
 type Omission = core.Omission
 
 // Compile turns source into a Document and the operations it left out. Every protocol ends in the same rules: an
-// operation is left out when its name is not an MCP tool name or is taken, when its schemas do not compile or nest
-// objects and arrays more than 128 levels deep, or when an input it needs takes the name of an input from elsewhere in
-// the source; operations and inputs are sorted by name; and only the definitions kept tools reach are stored. It fails
-// when no operation is left. [RFC 8259 §9] allows the limit on nesting.
+// operation is left out when its name is not an MCP tool name or is taken, when its schemas do not compile or their
+// subschemas nest more than 128 levels deep, or when an input it needs takes the name of an input from elsewhere in the
+// source; operations and inputs are sorted by name; and only the definitions kept tools reach are stored. It fails when
+// no operation is left. [RFC 8259 §9] allows the limit on nesting. Values that are not schemas, such as examples, do not
+// count.
 //
 // [RFC 8259 §9]: https://www.rfc-editor.org/rfc/rfc8259#section-9
 func Compile(ctx context.Context, source Source) (Compiled, error) {
