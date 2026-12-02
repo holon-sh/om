@@ -100,12 +100,20 @@ paths:
           description: Uploaded
   /upload:
     post:
+      operationId: upload-file
       requestBody:
         required: true
         content:
           multipart/form-data:
             schema:
               type: object
+              properties:
+                file: {type: string, format: binary, description: The file}
+                purpose: {type: string}
+                expand: {type: array, items: {type: string}}
+                meta: {type: object}
+            encoding:
+              expand: {style: deepObject, explode: true}
       responses:
         '200':
           description: Uploaded
