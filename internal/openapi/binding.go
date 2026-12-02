@@ -2,6 +2,7 @@ package openapi
 
 import (
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -73,7 +74,7 @@ type Style struct {
 //
 // Form is an argument whose properties are the pairs of the request body, and JSON and Text are a pair whose value is
 // of that content type. https://spec.openapis.org/oas/v3.2.0.html#encoding-the-x-www-form-urlencoded-media-type
-// As a parameter's location, a text media type, Text among them, is an argument that is the whole request body.
+// As a parameter's location, any other media type, Text among them, is an argument that is the whole request body.
 type Location string
 
 const (
@@ -94,13 +95,27 @@ func concrete(in Location) bool {
 	return err == nil && media == string(in) && len(parameters) == 0 && strings.Contains(media, "/") && !strings.Contains(media, "*")
 }
 
-// textual reports whether in is a [text] media type. A request body of one is its argument's text, sent with the
-// [charset] UTF-8.
+func textual(in Location) bool {
+	return strings.HasPrefix(string(in), "text/")
+}
+
+// payload is value as a body of media type in, and the Content-Type it is sent with: a [text] type's value is its text,
+// in the [charset] UTF-8, and any other type's value is the bytes it carries as [base64].
 //
 // [text]: https://www.rfc-editor.org/rfc/rfc6838.html#section-4.2.1
 // [charset]: https://www.rfc-editor.org/rfc/rfc2046.html#section-4.1.2
-func textual(in Location) bool {
-	return strings.HasPrefix(string(in), "text/")
+// [base64]: https://www.rfc-editor.org/rfc/rfc4648.html#section-4
+func (in Location) payload(value any) ([]byte, string, error) {
+	if textual(in) {
+		text, err := scalar(value)
+		return []byte(text), mime.FormatMediaType(string(in), map[string]string{"charset": "utf-8"}), err
+	}
+	encoded, _ := value.(string)
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, "", core.Refusal(fmt.Sprintf("The %s value is not base64.", in))
+	}
+	return data, string(in), nil
 }
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
@@ -126,7 +141,7 @@ func sendable(name, path string, parameters []Parameter) error {
 		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
 	}
 	for _, p := range parameters {
-		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !(concrete(p.In) && textual(p.In)) {
+		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !concrete(p.In) {
 			return fmt.Errorf("operation %s: parameter %q has unknown location %q", name, p.Name, p.In)
 		}
 		for field, style := range p.Fields {
@@ -153,7 +168,8 @@ func (o Operation) Annotations() *mcp.ToolAnnotations {
 var dotSegment = regexp.MustCompile(`(?i)^(?:\.|%2e){1,2}$`)
 
 // Request serializes each parameter in its location's style, substitutes the path, and sends the body argument's raw
-// bytes as the JSON body, its properties as the form body, or its text as a text body, so numbers keep their precision.
+// bytes as the JSON body, its properties as the form body, its text as a text body, or its decoded bytes as a binary
+// body, so numbers keep their precision.
 func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(arguments, &fields); err != nil {
@@ -192,10 +208,9 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 			r.Query, err = parameter.pairs(r.Query, parameter.Name, value, core.Encode)
 		default:
 			if value != nil {
-				var text string
-				text, err = scalar(value)
-				r.Header.Set("Content-Type", mime.FormatMediaType(string(parameter.In), map[string]string{"charset": "utf-8"}))
-				r.Body = []byte(text)
+				var contentType string
+				r.Body, contentType, err = parameter.In.payload(value)
+				r.Header.Set("Content-Type", contentType)
 			}
 		}
 		if err != nil {
