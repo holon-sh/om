@@ -9,7 +9,7 @@ bench/run.sh      # three runs of each server
 Each server serves [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/636b54c4a1a214229659b4244caff49a31d2cb4b/openapi/spec3.json) with Stripe's API replaced by a local HTTPS stub, which answers every request with one small customer over HTTP/2. `bench` then calls the tool that retrieves a customer:
 
 - 300 times from one caller, for the median time of a call, which the chart shows;
-- from 32 callers for five seconds, for the calls a second.
+- from 64 callers for five seconds, for the calls a second.
 
 A call the server refuses, or answers with a tool error, fails the run.
 
@@ -19,11 +19,11 @@ A call the server refuses, or answers with a tool error, fails the run.
 
 | Server | A call | Calls a second |
 | --- | --- | --- |
-| holon-sh/om, at [#56](https://github.com/holon-sh/om/pull/56) | 214 µs (204 to 218) | 17,615 (16,970 to 17,991) |
-| ivo-toby/mcp-openapi-server (`@ivotoby/openapi-mcp-server` 1.18.0) | 342 µs (330 to 351) | 8,790 (8,596 to 9,117) |
-| PrefectHQ/fastmcp (`fastmcp` 4.2.6) | 1.38 ms (1.36 to 1.46) | 690 (574 to 782) |
-| matthewhand/mcp-openapi-proxy (`mcp-openapi-proxy` 0.4.0) | 2.93 ms (2.67 to 3.39) | 364 (308 to 390) |
-| awslabs/mcp (`awslabs.openapi-mcp-server` 1.1.9) | 781 ms (775 to 783) | 7 |
+| holon-sh/om, at [#56](https://github.com/holon-sh/om/pull/56) | 169 µs (169 to 173) | 30,308 (29,981 to 30,376) |
+| ivo-toby/mcp-openapi-server (`@ivotoby/openapi-mcp-server` 1.18.0) | 247 µs (227 to 250) | 11,712 (10,953 to 11,863) |
+| PrefectHQ/fastmcp (`fastmcp` 4.2.6) | 1.07 ms (1.02 to 1.13) | 1,029 (806 to 1,031) |
+| matthewhand/mcp-openapi-proxy (`mcp-openapi-proxy` 0.4.0) | 2.16 ms (2.02 to 2.37) | 494 (350 to 497) |
+| awslabs/mcp (`awslabs.openapi-mcp-server` 1.1.9) | 538 ms (534 to 541) | 14 |
 
 ## What differs between the servers
 

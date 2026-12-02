@@ -1,28 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 236" width="760" height="236" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <line x1="232.0" y1="8" x2="232.0" y2="202" stroke="#3d444d"/>
 <text x="232.0" y="220" font-size="12" fill="#9198a1" text-anchor="middle">0</text>
-<line x1="370.7" y1="8" x2="370.7" y2="202" stroke="#3d444d"/>
-<text x="370.7" y="220" font-size="12" fill="#9198a1" text-anchor="middle">1 ms</text>
-<line x1="509.3" y1="8" x2="509.3" y2="202" stroke="#3d444d"/>
-<text x="509.3" y="220" font-size="12" fill="#9198a1" text-anchor="middle">2 ms</text>
+<line x1="315.2" y1="8" x2="315.2" y2="202" stroke="#3d444d"/>
+<text x="315.2" y="220" font-size="12" fill="#9198a1" text-anchor="middle">0.5 ms</text>
+<line x1="398.4" y1="8" x2="398.4" y2="202" stroke="#3d444d"/>
+<text x="398.4" y="220" font-size="12" fill="#9198a1" text-anchor="middle">1 ms</text>
+<line x1="481.6" y1="8" x2="481.6" y2="202" stroke="#3d444d"/>
+<text x="481.6" y="220" font-size="12" fill="#9198a1" text-anchor="middle">1.5 ms</text>
+<line x1="564.8" y1="8" x2="564.8" y2="202" stroke="#3d444d"/>
+<text x="564.8" y="220" font-size="12" fill="#9198a1" text-anchor="middle">2 ms</text>
 <line x1="648.0" y1="8" x2="648.0" y2="202" stroke="#3d444d"/>
-<text x="648.0" y="220" font-size="12" fill="#9198a1" text-anchor="middle">3 ms</text>
-<path d="M232 21h25.7a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-25.7z" fill="#3987e5"/>
+<text x="648.0" y="220" font-size="12" fill="#9198a1" text-anchor="middle">2.5 ms</text>
+<path d="M232 21h24.1a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-24.1z" fill="#3987e5"/>
 <text x="220" y="35.5" font-size="14" font-weight="600" fill="#f0f6fc" text-anchor="end">holon-sh/om</text>
-<text x="269.7" y="35.5" font-size="13" font-weight="600" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">214 µs</text>
-<path d="M232 59h43.4a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-43.4z" fill="#656c76"/>
+<text x="268.1" y="35.5" font-size="13" font-weight="600" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">169 µs</text>
+<path d="M232 59h37.1a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-37.1z" fill="#656c76"/>
 <text x="220" y="73.5" font-size="14" font-weight="400" fill="#f0f6fc" text-anchor="end">ivo-toby/mcp-openapi-server</text>
-<text x="287.4" y="73.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">342 µs</text>
-<path d="M232 97h186.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-186.9z" fill="#656c76"/>
+<text x="281.1" y="73.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">247 µs</text>
+<path d="M232 97h173.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-173.9z" fill="#656c76"/>
 <text x="220" y="111.5" font-size="14" font-weight="400" fill="#f0f6fc" text-anchor="end">PrefectHQ/fastmcp</text>
-<text x="430.9" y="111.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">1.38 ms</text>
-<path d="M232 135h402.3a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-402.3z" fill="#656c76"/>
+<text x="417.9" y="111.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">1.07 ms</text>
+<path d="M232 135h355.9a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-355.9z" fill="#656c76"/>
 <text x="220" y="149.5" font-size="14" font-weight="400" fill="#f0f6fc" text-anchor="end">matthewhand/mcp-openapi-proxy</text>
-<text x="646.3" y="149.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">2.93 ms</text>
+<text x="599.9" y="149.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">2.16 ms</text>
 <rect x="232" y="173" width="424" height="20" fill="#656c76"/>
 <path d="M657 193l4 -20" stroke="#656c76" stroke-width="1.5"/>
 <path d="M661 193l4 -20" stroke="#656c76" stroke-width="1.5"/>
 <path d="M666 173h8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-8z" fill="#656c76"/>
 <text x="220" y="187.5" font-size="14" font-weight="400" fill="#f0f6fc" text-anchor="end">awslabs/mcp</text>
-<text x="686.0" y="187.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">781 ms</text>
+<text x="686.0" y="187.5" font-size="13" font-weight="400" fill="#f0f6fc" stroke="#0d1117" stroke-width="4" paint-order="stroke">538 ms</text>
 </svg>
