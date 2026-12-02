@@ -49,7 +49,7 @@ func TestHandler(t *testing.T) {
       region:
         default: us
         enum: [us, eu]
-`), []byte("  - url: "+upstream.URL+"/{version}\n    variables:\n      version: {default: v1}\n"), 1)
+`), []byte("  - url: '{server}/{version}'\n    variables:\n      server: {default: 'http://localhost'}\n      version: {default: v1}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
@@ -67,7 +67,8 @@ func TestHandler(t *testing.T) {
 	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":1,`)) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 1: %v", err)
 	}
-	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
+	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
+	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
@@ -271,6 +272,11 @@ func TestHandler(t *testing.T) {
 	result, err := late.CallTool(t.Context(), &mcp.CallToolParams{Name: "update-widget", Arguments: map[string]any{"id": "a", "body": map[string]string{"name": "next"}}})
 	if err != nil || !result.IsError || result.Content[0].(*mcp.TextContent).Text != "The upstream API did not answer in time." {
 		t.Fatalf("a call that ran out of time: %+v, %v", result, err)
+	}
+
+	delete(inputs, "OM_SERVER")
+	if result := call("update-widget", map[string]any{"id": "a", "body": map[string]string{"name": "next"}}); !result.IsError || !strings.Contains(result.Content[0].(*mcp.TextContent).Text, "OM_SERVER") {
+		t.Fatalf("a call to a server variable's HTTP default: %+v", result.Content[0])
 	}
 }
 
