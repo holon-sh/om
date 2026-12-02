@@ -349,6 +349,12 @@ components:
 `,
 			"GET /first",
 		},
+		{
+			"a schema nested 200 levels",
+			"paths:\n  /first:\n    post:\n      requestBody: {content: {application/json: {schema: " +
+				strings.Repeat("{items: ", 200) + "{}" + strings.Repeat("}", 200) + "}}}\n  /second:\n    get: {}\n",
+			"POST /first",
+		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			document := fmt.Sprintf(`openapi: '3.1.1'

@@ -33,7 +33,7 @@ func (c Catalog) standalone(o Operation) (Tool, error) {
 
 // expand is root with the definitions it reaches, or nil for a result whose schema is larger than a page.
 func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, error) {
-	value, err := schema.Unmarshal(root)
+	value, err := schema.UnmarshalSchema(root)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (c Catalog) expand(root json.RawMessage, result bool) (json.RawMessage, err
 }
 
 func (c Catalog) definition(name string) (any, error) {
-	definition, err := schema.Unmarshal(c.Definitions[name])
+	definition, err := schema.UnmarshalSchema(c.Definitions[name])
 	if err != nil {
 		return nil, fmt.Errorf("definition %q: %w", name, err)
 	}

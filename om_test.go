@@ -117,14 +117,18 @@ func TestHandler(t *testing.T) {
 	if err := os.WriteFile(named, []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for keyword, served := range map[string]bool{"$comment": true, "$schema": false, "$dynamicRef": false} {
+	file := func(keyword string) string { return `{"` + keyword + `":"file://` + named + `"}` }
+	for outputSchema, served := range map[string]bool{
+		file("$comment"): true, file("$schema"): false, file("$dynamicRef"): false,
+		strings.Repeat(`{"items":`, 200) + "{}" + strings.Repeat("}", 200): false,
+	} {
 		var stored om.Document
-		err := json.Unmarshal(fmt.Appendf(nil, shaped, 1, `"path":"/","outputSchema":{"`+keyword+`":"file://`+named+`"}`), &stored)
+		err := json.Unmarshal(fmt.Appendf(nil, shaped, 1, `"path":"/","outputSchema":`+outputSchema), &stored)
 		if err == nil {
 			_, err = stored.Handler(lookup, upstream.Client().Transport)
 		}
 		if (err == nil) != served {
-			t.Fatalf("a model whose %s names a file was served: %t, %v", keyword, err == nil, err)
+			t.Fatalf("a model whose output schema is %.80s was served: %t, %v", outputSchema, err == nil, err)
 		}
 	}
 	session, endpoint := connect(t, document, lookup, upstream.Client().Transport)

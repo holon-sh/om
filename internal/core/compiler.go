@@ -58,7 +58,7 @@ type direction struct {
 }
 
 func (d direction) compile(root json.RawMessage, id string) (*jsonschema.Schema, error) {
-	value, err := schema.Unmarshal(root)
+	value, err := schema.UnmarshalSchema(root)
 	if err != nil {
 		return nil, err
 	}
