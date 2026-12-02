@@ -161,7 +161,7 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 5 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 6 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
@@ -253,6 +253,33 @@ func TestHandler(t *testing.T) {
 	}
 	if result := call("upload-image", map[string]any{"body": "not base64"}); !result.IsError || len(upstreamCalls) != 0 {
 		t.Fatalf("a body argument that is not base64 reached the upstream: %+v", result.Content[0])
+	}
+	if tool, err := document.Tool("upload-file"); err != nil || !strings.Contains(fmt.Sprint(tool.InputSchema), `"file":{"contentEncoding":"base64","contentMediaType":"application/octet-stream","description":"The file","type":"string"}`) {
+		t.Fatalf("a binary part's schema: %v, %v", tool.InputSchema, err)
+	}
+	if result := call("upload-file", map[string]any{"body": map[string]any{"file": "iVBOR/8=", "purpose": "é x", "expand": []string{"a", "b"}, "meta": map[string]int{"n": 1}}}); result.IsError {
+		t.Fatalf("multipart body rejected: %+v", result.Content[0])
+	}
+	request := <-upstreamCalls
+	reader, err := request.MultipartReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	for {
+		part, err := reader.NextPart()
+		if err != nil {
+			break
+		}
+		content, _ := io.ReadAll(part)
+		parts = append(parts, fmt.Sprintf("%s %s %q", part.Header.Get("Content-Disposition"), part.Header.Get("Content-Type"), content))
+	}
+	if want := []string{
+		`form-data; name="expand[0]" text/plain; charset=utf-8 "a"`, `form-data; name="expand[1]" text/plain; charset=utf-8 "b"`,
+		`form-data; name="file" application/octet-stream "\x89PNG\xff"`, `form-data; name="meta" application/json "{\"n\":1}"`,
+		`form-data; name="purpose" text/plain; charset=utf-8 "é x"`,
+	}; !strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data; boundary=") || !slices.Equal(parts, want) {
+		t.Fatalf("multipart body went out as %s:\n%s", request.Header.Get("Content-Type"), strings.Join(parts, "\n"))
 	}
 	for body, want := range map[string]string{
 		`{"name": "a b&c=+\u00e9", "id": 9007199254740993, "price": 1.0, "none": null}`:             "id=9007199254740993&name=a+b%26c%3D%2B%C3%A9&price=1",
