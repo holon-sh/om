@@ -182,6 +182,9 @@ func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, err
 // descriptions and schemas, and at least one. Its cacheScope is public, since a model's tools do not depend on who
 // asks. A cursor Tools did not issue is [invalid params].
 //
+// A tool whose output schema is larger than 256 KiB, with the definitions it references, is listed without it: clients
+// cannot take a megabyte per tool. Its results are still structured and checked against that schema.
+//
 // [invalid params]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling
 func (d Document) Tools(cursor string) (*mcp.ListToolsResult, error) {
 	if _, err := d.served(); err != nil {
