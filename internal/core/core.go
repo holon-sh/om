@@ -51,8 +51,6 @@ type Operation interface {
 
 // Request is what an operation sends, before core fills in the server and the credentials.
 type Request struct {
-	// Server is the URL template the operation is sent to instead of the [Upstream]'s, when it is not empty. Its {name}
-	// variables are among the Upstream's Inputs, each with a Default.
 	Server string
 	Method string
 	// Path is appended to the server URL. It is empty or begins with "/", and it is already percent-encoded.

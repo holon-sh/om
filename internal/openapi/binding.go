@@ -17,22 +17,31 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Format is the version of the OpenAPI model this package writes. Raise it when an om that serves the current format
-// would serve a new model wrongly, as one serving format 2 would send an operation with its own server to the
-// document's. Raise Oldest to it as well when a stored model can no longer be served the way this package would serve
-// it, including when core's shared encoding of tools, inputs, credentials or definitions changes; those models then
-// need compiling again, and no other protocol's model is affected.
+// Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
+// including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
+// model then needs compiling again, and no other protocol's model is affected.
 const Format = 3
 
-// Oldest is the earliest format this package serves. A format 2 model names no operation's server, so every operation
-// is sent to the document's, as format 3 sends one without a server.
 const Oldest = 2
+
+func Servers(catalog *core.Catalog) []string {
+	var servers []string
+	for _, o := range catalog.Operations {
+		if o := o.(Operation); o.Server != "" {
+			servers = append(servers, o.Server)
+		}
+	}
+	for _, s := range catalog.Events {
+		if s := s.(Subscription); s.Server != "" {
+			servers = append(servers, s.Server)
+		}
+	}
+	return slices.Compact(slices.Sorted(slices.Values(servers)))
+}
 
 // Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
 type Operation struct {
 	core.Tool
-	// Server is the URL template the operation is sent to when its path or operation names servers of its own, and
-	// empty when it is sent to the document's.
 	Server     string        `json:"server,omitempty"`
 	Method     string        `json:"method"`
 	Path       string        `json:"path"`

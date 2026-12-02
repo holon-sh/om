@@ -72,6 +72,9 @@ func TestHandler(t *testing.T) {
 	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":3,`)) {
 		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 3: %v", err)
 	}
+	if servers, err := document.Servers(); err != nil || !slices.Equal(servers, []string{"{OM_SERVER}/{OM_VERSION}", "{OM_SERVER}/v2"}) {
+		t.Fatalf("servers: %q, %v", servers, err)
+	}
 	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
 	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
@@ -347,8 +350,8 @@ paths:
 	if err == nil {
 		err = json.Unmarshal(model, &document)
 	}
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
+		t.Fatalf("a model whose operations name no server of their own was not written in OpenAPI format 2: %v", err)
 	}
 	document.Server = upstream.URL
 	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)

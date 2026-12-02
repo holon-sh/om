@@ -17,9 +17,8 @@ type Source interface {
 	draft(ctx context.Context) (core.Draft, protocol, error)
 }
 
-// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, the first server of a
-// path or an operation that names servers is that operation's, and its security schemes are the credentials each
-// operation sends.
+// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
+// are the credentials each operation sends.
 //
 // A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
 // [describes a server-sent event].
@@ -147,9 +146,13 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 	if err != nil {
 		return Compiled{}, err
 	}
+	version := p.version
+	if len(p.servers(catalog)) == 0 {
+		version = p.oldest
+	}
 	return Compiled{Document: Document{
 		Title: draft.Title, Version: draft.Version, Description: draft.Description, Server: draft.Server, Inputs: inputs,
-		format: format{p.key, p.version}, catalog: catalog,
+		format: format{p.key, version}, catalog: catalog,
 	}, Omitted: omitted}, nil
 }
 

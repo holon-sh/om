@@ -30,10 +30,8 @@ type Document struct {
 	Title       string
 	Version     string
 	Description string
-	// Server is the URL every operation is sent to, except one whose source names a server of its own, such as an
-	// OpenAPI path or operation with servers; that operation keeps its server when a host replaces this one. Its
-	// {name} variables, and those of any operation's server, are filled from the Inputs that have a Default. A host
-	// may replace it with another URL template of the same API; holon replaces it with the app's URL.
+	// Server is the URL every operation is sent to. Its {name} variables are filled from the Inputs that have a
+	// Default. A host may replace it with another URL template of the same API; holon replaces it with the app's URL.
 	Server string
 	Inputs []Input
 
@@ -65,17 +63,19 @@ type protocol struct {
 	// key is the JSON key that holds a model's format, and it names the protocol, such as "openapi". Each
 	// protocol's versions are its own. A model from an om that predates these keys stores its format under "om"; it
 	// names no protocol here and is refused, and that om refuses these models as format 0.
-	key  string
-	name string
-	// version is the format the protocol writes, and oldest the earliest it serves.
+	key             string
+	name            string
 	version, oldest int
 	decode          func(json.RawMessage) ([]core.Operation, error)
 	decodeEvents    func(json.RawMessage) ([]core.Subscription, error)
+	servers         func(*core.Catalog) []string
 }
 
 var (
-	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, oldest: openapi.Oldest, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents}
-	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents}
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, oldest: openapi.Oldest, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents,
+		servers: openapi.Servers}
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
+		servers: func(*core.Catalog) []string { return nil }}
 )
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only
@@ -127,8 +127,7 @@ type stored struct {
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
-// in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest; one
-// decoded from an older format this version serves keeps that format.
+// in the protocol's own shape. The same Document always encodes to the same bytes, so a host may store it by digest.
 func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
@@ -201,6 +200,19 @@ func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, err
 	}
 	return &mcp.Implementation{Name: d.Title, Title: d.Title, Version: d.Version},
 		&mcp.ServerOptions{Capabilities: capabilities, SupportedProtocolVersions: []string{"2026-07-28"}}, nil
+}
+
+// Servers is every server the document's operations are sent to: Server, then those an OpenAPI [Path Item Object] or
+// [Operation Object] names in its place.
+//
+// [Path Item Object]: https://spec.openapis.org/oas/v3.1.0.html#path-item-object
+// [Operation Object]: https://spec.openapis.org/oas/v3.1.0.html#operation-object
+func (d Document) Servers() ([]string, error) {
+	p, err := d.served()
+	if err != nil {
+		return nil, err
+	}
+	return append([]string{d.Server}, p.servers(d.catalog)...), nil
 }
 
 // Tools is the page of tools a tools/list cursor names: as many standalone tools as fit in 256 KiB of names,

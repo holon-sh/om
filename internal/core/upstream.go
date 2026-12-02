@@ -21,8 +21,7 @@ import (
 // upstream exchange is bounded, so every protocol gets the same limits: 30 seconds, no redirects, 1 MiB of UTF-8. A
 // host whose transport has a shorter timer, such as a response-header timeout, ends an exchange sooner.
 type Upstream struct {
-	// Server is the URL template a request's Path is appended to unless the request names its own; Inputs with a
-	// Default fill the {name} variables of either.
+	// Server is the URL template every request's Path is appended to; Inputs with a Default fill its {name} variables.
 	Server string
 	Inputs []Input
 	lookup Lookup
