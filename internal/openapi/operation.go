@@ -30,16 +30,18 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	default:
 		return Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
 	}
-	if len(item.Servers) != 0 || op.Servers != nil && len(*op.Servers) != 0 {
-		return Operation{}, nil, errors.New("path- and operation-level servers are unsupported")
+	server, variables, err := operationServer(item, op, builder.location, builder.server)
+	if err != nil {
+		return Operation{}, nil, err
 	}
 	auth, inputs, err := compileSecurity(builder.doc, op)
 	if err != nil {
 		return Operation{}, nil, err
 	}
+	inputs = append(inputs, variables...)
 	tool := Operation{
 		Tool:   core.Tool{Name: toolName(op, method, path), Title: op.Summary, Description: op.Description},
-		Method: method, Path: path, Security: auth,
+		Server: server, Method: method, Path: path, Security: auth,
 	}
 	properties := map[string]any{}
 	var required []string

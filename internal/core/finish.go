@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 
@@ -135,6 +136,8 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 		}
 		if exists && previous.Source != value.Source {
 			return fmt.Errorf("%s and %s both map to environment variable %s", previous.Source, value.Source, value.Name)
+		} else if exists && (!reflect.DeepEqual(previous.Default, value.Default) || !slices.Equal(previous.Choices, value.Choices)) {
+			return fmt.Errorf("%s has another default or choices than elsewhere, for environment variable %s", value.Source, value.Name)
 		}
 		if value.Authorization != nil {
 			var held []string

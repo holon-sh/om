@@ -211,6 +211,30 @@ components:
 			"GET /first",
 		},
 		{
+			"path server over HTTP",
+			`paths:
+  /first:
+    servers: [{url: 'http://files.example.test'}]
+    get: {}
+  /second:
+    get:
+      servers: [{url: 'https://files.example.test'}]
+`,
+			"GET /first",
+		},
+		{
+			"operation server that gives a server variable another default",
+			`paths:
+  /first:
+    get:
+      servers: [{url: 'https://{api-key}.files.example.test', variables: {api-key: {default: us}}}]
+  /second:
+    get:
+      servers: [{url: 'https://{api-key}.files.example.test', variables: {api-key: {default: eu}}}]
+`,
+			"GET /first",
+		},
+		{
 			"parameters share a name across locations",
 			`paths:
   /first/{id}:

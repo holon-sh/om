@@ -68,3 +68,24 @@ func resolveServer(servers openapi3.Servers, location *url.URL) (string, []core.
 	}
 	return named.Replace(address.String()), inputs, nil
 }
+
+// operationServer is the URL template an operation is sent to, and its variables, when its [Path Item Object] or its
+// [Operation Object] names servers, which override the document's, the operation's overriding the path's. It is empty
+// when that is document, the document's own, with or without a trailing slash, which a request's path replaces.
+//
+// [Path Item Object]: https://spec.openapis.org/oas/v3.1.0.html#path-item-object
+// [Operation Object]: https://spec.openapis.org/oas/v3.1.0.html#operation-object
+func operationServer(item *openapi3.PathItem, op *openapi3.Operation, location *url.URL, document string) (string, []core.Need, error) {
+	servers := item.Servers
+	if op.Servers != nil && len(*op.Servers) != 0 {
+		servers = *op.Servers
+	}
+	if len(servers) == 0 {
+		return "", nil, nil
+	}
+	server, inputs, err := resolveServer(servers, location)
+	if strings.TrimSuffix(server, "/") == strings.TrimSuffix(document, "/") {
+		server = ""
+	}
+	return server, inputs, err
+}

@@ -22,6 +22,7 @@ import (
 // [server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type Subscription struct {
 	core.EventType
+	Server     string        `json:"server,omitempty"`
 	Path       string        `json:"path"`
 	Parameters []Parameter   `json:"parameters,omitempty"`
 	Security   core.Security `json:"security,omitempty"`
@@ -43,7 +44,7 @@ func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
 }
 
 func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {
-	return Operation{Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
+	return Operation{Server: s.Server, Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
 }
 
 func (s Subscription) Replays() bool { return true }
@@ -103,7 +104,7 @@ func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Op
 	payloadSchema, err := json.Marshal(payload)
 	return &Subscription{
 		EventType: core.EventType{Name: sent.Name, Description: cmp.Or(sent.Description, sent.Title), InputSchema: sent.InputSchema, PayloadSchema: payloadSchema},
-		Path:      path, Parameters: sent.Parameters, Security: sent.Security,
+		Server:    sent.Server, Path: path, Parameters: sent.Parameters, Security: sent.Security,
 	}, isTool, err
 }
 

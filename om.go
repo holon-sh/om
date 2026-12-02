@@ -30,8 +30,10 @@ type Document struct {
 	Title       string
 	Version     string
 	Description string
-	// Server is the URL every operation is sent to. Its {name} variables are filled from the Inputs that have a
-	// Default. A host may replace it with another URL template of the same API; holon replaces it with the app's URL.
+	// Server is the URL every operation is sent to, except one whose source names a server of its own, such as an
+	// OpenAPI path or operation with servers; that operation keeps its server when a host replaces this one. Its
+	// {name} variables, and those of any operation's server, are filled from the Inputs that have a Default. A host
+	// may replace it with another URL template of the same API; holon replaces it with the app's URL.
 	Server string
 	Inputs []Input
 

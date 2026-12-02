@@ -17,8 +17,9 @@ type Source interface {
 	draft(ctx context.Context) (core.Draft, protocol, error)
 }
 
-// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
-// are the credentials each operation sends.
+// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, the first server of a
+// path or an operation that names servers is that operation's, and its security schemes are the credentials each
+// operation sends.
 //
 // A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
 // [describes a server-sent event].
