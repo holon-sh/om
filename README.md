@@ -67,7 +67,7 @@ om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
 
 ### Large APIs
 
-An API too large for one page of `tools/list` is served as three tools, `search`, `describe` and `call`, so an agent loads only the tools it needs. Finding tools on demand, rather than reading every definition up front, is what [RAG-MCP](https://arxiv.org/abs/2505.03275) and [MCP-Zero](https://arxiv.org/abs/2506.01056) show improves tool selection and shrinks prompts, and what Claude's [tool search tool](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) does.
+An API too large for one page of `tools/list` is served as three tools, `search`, `describe` and `call`, so an agent loads only the tools it needs. This is inspired by [RAG-MCP](https://arxiv.org/abs/2505.03275), [MCP-Zero](https://arxiv.org/abs/2506.01056), and [Claude tool search](https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool) to minimize context bloat.
 
 ## Go library
 
