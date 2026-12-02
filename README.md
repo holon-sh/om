@@ -18,6 +18,15 @@
   <img src=".github/flow-light.gif" alt="Claude calls Wikipedia's page summary tool over MCP on om, which serves Wikipedia's own OpenAPI document; om sends GET /api/rest_v1/page/summary/Earth to en.wikipedia.org, gets 200 with the summary, and Claude answers that Earth is the third planet from the Sun.">
 </picture>
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-dark.svg">
+  <img src=".github/benchmark-light.svg" alt="A bar chart of the median time of a tool call: holon-sh/om 214 µs, ivo-toby/mcp-openapi-server 342 µs, PrefectHQ/fastmcp 1.38 ms, matthewhand/mcp-openapi-proxy 2.93 ms, awslabs/mcp 781 ms.">
+</picture>
+</p>
+
+<p align="center"><i>The median time of a tool call on Stripe's API, with the API answering locally. <a href="bench">How it is measured.</a></i></p>
+
 ## Install
 
 On macOS or Linux:

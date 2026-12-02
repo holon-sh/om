@@ -23,6 +23,9 @@ import (
 // A Document is servable when [Compile] made it, or when it decoded from a model of a protocol and format this version
 // of om serves. Any other Document, including the zero one, decodes without error and is refused by every method, so a
 // host reports one refusal, from [Document.Implementation], wherever it asks.
+//
+// Copies of a Document share its tools, and what [Document.Tools], [Document.Tool] and tools/list derive from them the
+// first time one is asked, so a host decodes a model once and keeps the Document.
 type Document struct {
 	Title       string
 	Version     string
@@ -32,10 +35,8 @@ type Document struct {
 	Server string
 	Inputs []Input
 
-	format      format
-	definitions map[string]json.RawMessage
-	operations  []core.Operation
-	events      []core.Subscription
+	format  format
+	catalog *core.Catalog
 }
 
 // Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.
@@ -102,10 +103,6 @@ func known() string {
 	return strings.Join(names, ", ")
 }
 
-func (d Document) catalog() core.Catalog {
-	return core.Catalog{Server: d.Server, Inputs: d.Inputs, Definitions: d.definitions, Operations: d.operations, Events: d.events}
-}
-
 // stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
 // protocol's own shape.
 type stored struct {
@@ -125,17 +122,17 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	operations, err := json.Marshal(d.operations)
+	operations, err := json.Marshal(d.catalog.Operations)
 	if err != nil {
 		return nil, err
 	}
 	var events json.RawMessage
-	if len(d.events) != 0 {
-		if events, err = json.Marshal(d.events); err != nil {
+	if len(d.catalog.Events) != 0 {
+		if events, err = json.Marshal(d.catalog.Events); err != nil {
 			return nil, err
 		}
 	}
-	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.definitions, operations, events})
+	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions, operations, events})
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +151,8 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &keys); err != nil {
 		return err
 	}
-	*d = Document{Title: model.Title, Version: model.Version, Description: model.Description, Server: model.Server, Inputs: model.Inputs}
+	*d = Document{Title: model.Title, Version: model.Version, Description: model.Description, Server: model.Server, Inputs: model.Inputs,
+		catalog: &core.Catalog{}}
 	for _, p := range protocols {
 		version, named := keys[p.key]
 		if !named {
@@ -172,11 +170,11 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return nil
 	}
-	d.definitions = model.Definitions
-	if d.operations, err = p.decode(model.Operations); err != nil || model.Events == nil {
+	d.catalog.Definitions = model.Definitions
+	if d.catalog.Operations, err = p.decode(model.Operations); err != nil || model.Events == nil {
 		return err
 	}
-	d.events, err = p.decodeEvents(model.Events)
+	d.catalog.Events, err = p.decodeEvents(model.Events)
 	return err
 }
 
@@ -187,7 +185,7 @@ func (d Document) Implementation() (*mcp.Implementation, *mcp.ServerOptions, err
 		return nil, nil, err
 	}
 	capabilities := &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}}
-	if len(d.events) != 0 {
+	if len(d.catalog.Events) != 0 {
 		capabilities.AddExtension(core.EventsExtension, nil)
 	}
 	return &mcp.Implementation{Name: d.Title, Title: d.Title, Version: d.Version},
@@ -206,7 +204,7 @@ func (d Document) Tools(cursor string) (*mcp.ListToolsResult, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	return d.catalog().Page(cursor)
+	return d.catalog.Page(cursor)
 }
 
 // Tool is the tool named name, standalone, as tools/list shows it, with its schemas as json.RawMessage. It is nil when
@@ -215,7 +213,7 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	return d.catalog().Tool(name)
+	return d.catalog.Tool(name)
 }
 
 // Handler serves the document's operations as [MCP 2026-07-28] tools over Streamable HTTP, statelessly. lookup supplies
@@ -233,5 +231,5 @@ func (d Document) Handler(lookup func(ctx context.Context, name string) (string,
 	if err != nil {
 		return nil, err
 	}
-	return d.catalog().Handler(implementation, options, lookup, transport)
+	return d.catalog.Handler(implementation, options, core.NewUpstream(d.Server, d.Inputs, lookup, transport))
 }

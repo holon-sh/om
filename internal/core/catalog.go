@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"sync"
 
 	"github.com/holon-sh/om/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -17,15 +18,17 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// Catalog is a compiled API as core serves it: its operations, the definitions their schemas share, and the upstream
-// they reach. Operations are sorted by name, and names are unique MCP tool names, when [Finish] built the catalog; a
-// decoded model is checked again by [Catalog.Handler].
+// Catalog is a compiled API's tools and event types as core serves them: its operations, its subscriptions and the
+// definitions their schemas share. Operations are sorted by name, and names are unique MCP tool names, when [Finish]
+// built the catalog; a decoded model is checked again by [Catalog.Handler]. None changes once a tool or event type has
+// been listed, since every holder of the catalog shares the listing it derives from them.
 type Catalog struct {
-	Server      string
-	Inputs      []Input
 	Definitions map[string]json.RawMessage
 	Operations  []Operation
 	Events      []Subscription
+
+	once    sync.Once
+	listing *listing
 }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
@@ -35,9 +38,9 @@ const pageBytes = 256 << 10
 // so it is valid across replicas holding the same model. A cursor Page did not issue is [invalid params].
 //
 // [invalid params]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling
-func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
-	tools, next, err := paged(c.Operations, cursor, func(o Operation) (*mcp.Tool, int, error) {
-		tool, err := c.standalone(o)
+func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
+	tools, next, err := paged(c.Operations, cursor, func(i int, o Operation) (*mcp.Tool, int, error) {
+		tool, err := c.standalone(i)
 		return listed(tool, o.Annotations()), len(tool.Name) + len(tool.Title) + len(tool.Description) + len(tool.InputSchema) + len(tool.OutputSchema), err
 	})
 	if err != nil {
@@ -46,7 +49,7 @@ func (c Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
 	return &mcp.ListToolsResult{Tools: tools, NextCursor: next, Cacheable: mcp.Cacheable{CacheScope: "public", TTLMs: 60_000}}, nil
 }
 
-func paged[T, L any](items []T, cursor string, list func(T) (L, int, error)) ([]L, string, error) {
+func paged[T, L any](items []T, cursor string, list func(int, T) (L, int, error)) ([]L, string, error) {
 	start := 0
 	if cursor != "" {
 		var err error
@@ -57,7 +60,7 @@ func paged[T, L any](items []T, cursor string, list func(T) (L, int, error)) ([]
 	}
 	page, size := []L{}, 0
 	for i, item := range items[start:] {
-		listed, bytes, err := list(item)
+		listed, bytes, err := list(start+i, item)
 		if err != nil {
 			return nil, "", err
 		}
@@ -71,12 +74,12 @@ func paged[T, L any](items []T, cursor string, list func(T) (L, int, error)) ([]
 
 // Tool is the MCP tool named name, standalone: its schemas carry the definitions they reach as local $defs. It is nil
 // when the catalog has no such tool.
-func (c Catalog) Tool(name string) (*mcp.Tool, error) {
+func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
 	index := slices.IndexFunc(c.Operations, func(o Operation) bool { return o.Listing().Name == name })
 	if index < 0 {
 		return nil, nil
 	}
-	tool, err := c.standalone(c.Operations[index])
+	tool, err := c.standalone(index)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +102,7 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 // resultType that [MCP 2026-07-28] clients require.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
-func (c Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, lookup Lookup, transport http.RoundTripper) (http.Handler, error) {
-	upstream := NewUpstream(c.Server, c.Inputs, lookup, transport)
+func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
 	compiler := c.compiler()
 	tools, err := compileEach(c.Operations, "tool", func(o Operation) string { return o.Listing().Name }, compiler.compile)
 	if err != nil {

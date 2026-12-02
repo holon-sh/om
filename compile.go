@@ -142,13 +142,13 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 	if err != nil {
 		return Compiled{}, err
 	}
-	catalog, omitted, err := core.Finish(draft)
+	catalog, inputs, omitted, err := core.Finish(draft)
 	if err != nil {
 		return Compiled{}, err
 	}
 	return Compiled{Document: Document{
-		Title: draft.Title, Version: draft.Version, Description: draft.Description, Server: catalog.Server, Inputs: catalog.Inputs,
-		format: format{p.key, p.version}, definitions: catalog.Definitions, operations: catalog.Operations, events: catalog.Events,
+		Title: draft.Title, Version: draft.Version, Description: draft.Description, Server: draft.Server, Inputs: inputs,
+		format: format{p.key, p.version}, catalog: catalog,
 	}, Omitted: omitted}, nil
 }
 

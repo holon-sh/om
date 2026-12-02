@@ -1,0 +1,22 @@
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"net/http"
+	"os"
+)
+
+// bench/run.sh builds this into om so that it trusts the benchmark's API, which the other servers do through
+// SSL_CERT_FILE. Go reads that variable on no Apple platform.
+func init() {
+	certificate, err := os.ReadFile(os.Getenv("SSL_CERT_FILE"))
+	if err != nil {
+		panic(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(certificate)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: roots}
+	http.DefaultTransport = transport
+}

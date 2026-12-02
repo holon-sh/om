@@ -39,6 +39,17 @@ func Definition(reference string) string {
 	return name
 }
 
+// References are the names of the definitions the schemas reference themselves, in the order Reach meets them.
+func References(schemas ...any) []string {
+	var names []string
+	// Reach does not walk a definition it is given nothing for.
+	_, _ = Reach(func(name string) (any, error) {
+		names = append(names, name)
+		return nil, nil
+	}, schemas...)
+	return names
+}
+
 func Reach(definition func(name string) (any, error), schemas ...any) (map[string]any, error) {
 	reached := map[string]any{}
 	var visit func(any) error

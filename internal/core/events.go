@@ -63,14 +63,10 @@ type listedEvent struct {
 	Delivery []string `json:"delivery"`
 }
 
-func (c Catalog) eventPage(cursor string) (*listEventsResult, error) {
-	events, next, err := paged(c.Events, cursor, func(s Subscription) (listedEvent, int, error) {
+func (c *Catalog) eventPage(cursor string) (*listEventsResult, error) {
+	events, next, err := paged(c.Events, cursor, func(i int, s Subscription) (listedEvent, int, error) {
 		e := s.Listing()
-		input, err := c.expand(e.InputSchema, false)
-		if err != nil {
-			return listedEvent{}, 0, err
-		}
-		payload, err := c.expand(e.PayloadSchema, true)
+		input, payload, err := c.schemas(len(c.Operations) + i)
 		if err != nil {
 			return listedEvent{}, 0, err
 		}
@@ -111,7 +107,7 @@ func eventsError(code int64, message string, data any) *jsonrpc.Error {
 
 type admitted struct{ mcp.ResultBase }
 
-func (c Catalog) offerEvents(server *mcp.Server) error {
+func (c *Catalog) offerEvents(server *mcp.Server) error {
 	refuse := func(method string, refusal *jsonrpc.Error) error {
 		return mcp.AddReceivingCustomMethod(server, method, func(context.Context, *mcp.ServerSession, *streamParams) (*admitted, error) {
 			return nil, refusal

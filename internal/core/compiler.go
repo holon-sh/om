@@ -16,12 +16,8 @@ type compiler struct {
 	input, output direction
 }
 
-func (c Catalog) compiler() compiler {
-	decoded := definitions{}
-	for name := range c.Definitions {
-		// load refuses one that does not decode.
-		decoded[name], _ = c.definition(name)
-	}
+func (c *Catalog) compiler() compiler {
+	decoded := c.decoded()
 	direction := func(base string, result bool) direction {
 		return direction{base, result, c, decoded, map[string]bool{}, schema.NewCompiler()}
 	}
@@ -64,7 +60,7 @@ func (c compiler) schemas(name, id string, input json.RawMessage, result string,
 type direction struct {
 	base        string
 	result      bool
-	catalog     Catalog
+	catalog     *Catalog
 	definitions definitions
 	// sound are the definitions known to be schemas, as are all those they reach.
 	sound    map[string]bool

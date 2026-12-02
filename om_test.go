@@ -825,6 +825,10 @@ paths:
     get:
       operationId: changes
       responses: {'200': {description: ok, content: {text/event-stream: {itemSchema: {$ref: '#/components/schemas/Large'}}}}}
+  /inline:
+    get:
+      operationId: inline
+      responses: {'200': {description: ok, content: {application/json: {schema: {type: object, description: %[1]s}}}}}
   /small:
     get:
       operationId: small
@@ -834,8 +838,8 @@ paths:
           content: {application/json: {schema: {$ref: '#/components/schemas/Small'}}, text/event-stream: {itemSchema: {$ref: '#/components/schemas/Small'}}}
 components:
   schemas:
-    Large: {type: object, properties: {id: {type: string}}, description: %s}
-    Small: {type: object, properties: {id: {type: string}}, description: %s}
+    Large: {type: object, properties: {id: {type: string}}, description: %[1]s}
+    Small: {type: object, properties: {id: {type: string}}, description: %[2]s}
 `
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, api, strings.Repeat("w", 256<<10), strings.Repeat("w", 255<<10))})
 	if err != nil {
@@ -857,7 +861,7 @@ components:
 		}
 		listed[tool.Name] = tool.OutputSchema != nil
 	}
-	if want := map[string]bool{"large": false, "small": true}; !reflect.DeepEqual(listed, want) {
+	if want := map[string]bool{"inline": false, "large": false, "small": true}; !reflect.DeepEqual(listed, want) {
 		t.Fatalf("listed with an output schema: %v, want %v", listed, want)
 	}
 	var events struct {
