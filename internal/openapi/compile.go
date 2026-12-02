@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"slices"
 
@@ -17,10 +18,11 @@ import (
 	"github.com/holon-sh/om/internal/core"
 )
 
-// Draft compiles one OpenAPI 3.0–3.2 document. location resolves a relative server URL. An operation the document
-// describes in a way om cannot send is omitted with its reason; core.Finish decides the rest.
-func Draft(ctx context.Context, data []byte, location *url.URL) (core.Draft, error) {
-	doc, err := load(ctx, data)
+// Draft compiles one OpenAPI 3.0–3.2 document. location resolves a relative server URL and the document's relative
+// references, and transport fetches the documents it references by HTTPS URL. An operation the document describes in
+// a way om cannot send is omitted with its reason; core.Finish decides the rest.
+func Draft(ctx context.Context, data []byte, location *url.URL, transport http.RoundTripper) (core.Draft, error) {
+	doc, err := load(ctx, data, location, transport)
 	if err != nil {
 		return core.Draft{}, fmt.Errorf("load OpenAPI document: %w", err)
 	}
@@ -63,15 +65,40 @@ func Draft(ctx context.Context, data []byte, location *url.URL) (core.Draft, err
 	return draft, nil
 }
 
-func load(ctx context.Context, data []byte) (*openapi3.T, error) {
+// load reads the document and every document it references, within core.DocumentTimeout. It moves what other
+// documents hold into the document's components, where a schema reference may point.
+//
+// JSON decodes far faster as JSON than through kin-openapi's decoder, which tries YAML first, so a JSON document that
+// references no other is decoded as JSON. One that does is left to kin-openapi, which then knows where it came from.
+func load(ctx context.Context, data []byte, location *url.URL, transport http.RoundTripper) (*openapi3.T, error) {
+	if json.Valid(data) {
+		doc := &openapi3.T{}
+		if err := json.Unmarshal(data, doc); err != nil {
+			return nil, err
+		}
+		err := openapi3.NewLoader().ResolveRefsIn(doc, nil)
+		if external := (*openapi3.DisallowedExternalRefError)(nil); !errors.As(err, &external) {
+			return doc, err
+		}
+	}
+	if location == nil {
+		location = &url.URL{} // the empty base, against which a relative reference stays relative
+	}
+	ctx, cancel := context.WithTimeout(ctx, core.DocumentTimeout)
+	defer cancel()
+	refs := &references{
+		location: location, transport: transport, left: core.DocumentLimit - len(data), read: map[string][]byte{location.String(): data},
+	}
 	loader := openapi3.NewLoader()
 	loader.Context = ctx
-	if !json.Valid(data) {
-		return loader.LoadFromData(data)
-	}
-	doc := &openapi3.T{}
-	if err := json.Unmarshal(data, doc); err != nil {
+	loader.ReadFromURIFunc = refs.readURI
+	loader.JoinFunc = (*url.URL).ResolveReference
+	doc, err := loader.LoadFromDataWithPath(data, location)
+	if err != nil {
 		return nil, err
 	}
-	return doc, loader.ResolveRefsIn(doc, nil)
+	if len(refs.read) > 1 {
+		doc.InternalizeRefs(ctx, nil)
+	}
+	return doc, nil
 }

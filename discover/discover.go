@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"time"
 
 	"github.com/holon-sh/om/internal/core"
 )
@@ -73,7 +72,7 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, read
 	core.SetUserAgent(req.Header)
 	client := http.Client{
 		Transport: transport,
-		Timeout:   30 * time.Second,
+		Timeout:   core.DocumentTimeout,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 || !httpsURL(req.URL) {
 				return errors.New("invalid document redirect")

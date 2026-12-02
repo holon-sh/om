@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -76,6 +77,31 @@ func TestCompileURL(t *testing.T) {
 				t.Fatalf("did not compile %s: %v", test.tool, err)
 			}
 		})
+	}
+}
+
+// TestCompileFile compiles a description whose document references files next to it, one of which references it back.
+func TestCompileFile(t *testing.T) {
+	directory := t.TempDir()
+	for name, text := range map[string]string{
+		"openapi.json": `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"}, "servers": [{"url": "https://api.test"}],
+			"paths": {"/pets": {"get": {"operationId": "listPets", "responses": {"200": {"$ref": "responses.yaml#/Pets"}}}}},
+			"components": {"schemas": {"Pet": {"$ref": "pet.yaml"}}}}`,
+		"responses.yaml": "Pets: {description: ok, content: {application/json: {schema: {type: array, items: {$ref: 'openapi.json#/components/schemas/Pet'}}}}}",
+		"pet.yaml":       "{type: object, properties: {name: {type: string, pattern: '^pet'}}}",
+	} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Chdir(directory)
+	compiled, err := compile(t.Context(), []string{"openapi.json"}, "", false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := compiled.Document.Tool("listPets")
+	if err != nil || tool == nil || !strings.Contains(string(tool.OutputSchema.(json.RawMessage)), "^pet") {
+		t.Fatalf("listPets: %+v, %v", tool, err)
 	}
 }
 

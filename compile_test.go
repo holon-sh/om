@@ -84,6 +84,92 @@ components:
 	}
 }
 
+// TestReferences compiles a description split over documents that reference one another by relative URL, by absolute
+// path, and back into the first, and refuses references om may not read.
+func TestReferences(t *testing.T) {
+	const api = `openapi: 3.0.3
+info: {title: Pets, version: '1'}
+servers: [{url: /v1}]
+paths:
+  /pets/{id}:
+    parameters: [{$ref: 'common/parameters.yaml#/id'}]
+    get:
+      operationId: getPet
+      responses:
+        '200':
+          description: ok
+          content: {application/json: {schema: {$ref: schemas/pet.json}}}
+components:
+  schemas:
+    Name: {type: string}
+`
+	site := map[string]string{
+		"/api/common/parameters.yaml": "id: {name: id, in: path, required: true, schema: {$ref: '/api/schemas/pet.json#/properties/id'}}",
+		"/api/schemas/pet.json":       `{"type": "object", "properties": {"id": {"type": "integer"}, "name": {"$ref": "../openapi.yaml?v=1#/components/schemas/Name"}}}`,
+	}
+	requested := map[string]int{}
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requested[r.URL.Path]++
+		if !strings.HasPrefix(r.Header.Get("User-Agent"), "om") {
+			t.Errorf("User-Agent %q", r.Header.Get("User-Agent"))
+		}
+		body, found := site[r.URL.Path]
+		if !found {
+			w.WriteHeader(http.StatusNotFound)
+		}
+		fmt.Fprint(w, body)
+	}))
+	defer server.Close()
+	location, err := url.Parse(server.URL + "/api/openapi.yaml?v=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := server.Client().Transport
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := compiled.Document.Tool("getPet")
+	if err != nil || tool == nil || !strings.Contains(string(tool.InputSchema.(json.RawMessage)), "integer") {
+		t.Fatalf("getPet: %+v, %v", tool, err)
+	}
+	if !reflect.DeepEqual(requested, map[string]int{"/api/common/parameters.yaml": 1, "/api/schemas/pet.json": 1}) {
+		t.Fatalf("requested %v", requested)
+	}
+	unlocated := strings.NewReplacer("/v1", "https://api.example.test", "{$ref: schemas/pet.json}", "{$ref: '#/components/schemas/Pet'}",
+		"{$ref: 'common/parameters.yaml#/id'}", "{name: id, in: path, required: true, schema: {type: integer}}",
+		"Name: {type: string}", "Pet: {$ref: '"+server.URL+"/api/schemas/pet.json#/properties/id'}").Replace(api)
+	if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(unlocated), Transport: transport}); err != nil {
+		t.Fatalf("a document of unknown location with absolute references: %v", err)
+	}
+	for _, test := range []struct {
+		name      string
+		ref       string // replaces the parameters reference
+		location  *url.URL
+		transport http.RoundTripper
+		says      []string
+	}{
+		{"No location", "common/parameters.yaml#/id", nil, transport, []string{`"common/parameters.yaml#/id"`, "location"}},
+		{"No transport", "common/parameters.yaml#/id", location, nil, []string{server.URL + "/api/common/parameters.yaml", "transport"}},
+		{"A file from a URL", "file:///etc/hosts#/id", location, transport, []string{"file:///etc/hosts", "HTTPS"}},
+		{"HTTP", "http://example.test/parameters.yaml#/id", location, transport, []string{"http://example.test/parameters.yaml", "HTTPS"}},
+		{"Missing", "missing.yaml#/id", location, transport, []string{server.URL + "/api/missing.yaml", "404"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			doc := strings.Replace(api, "common/parameters.yaml#/id", test.ref, 1)
+			_, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(doc), Location: test.location, Transport: test.transport})
+			if err == nil {
+				t.Fatal("compiled a reference om may not read")
+			}
+			for _, says := range test.says {
+				if !strings.Contains(err.Error(), says) {
+					t.Errorf("the error does not say %q: %v", says, err)
+				}
+			}
+		})
+	}
+}
+
 func TestOmissions(t *testing.T) {
 	for _, test := range []struct {
 		name    string
