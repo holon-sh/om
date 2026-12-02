@@ -39,6 +39,9 @@ func NewUpstream(server string, inputs []Input, lookup Lookup, transport http.Ro
 // 1 MiB.
 const DocumentLimit = 32 << 20
 
+// DocumentTimeout is how long om takes at most to read a document, including any it references.
+const DocumentTimeout = 30 * time.Second
+
 // ForDocument is u for an exchange that reads a document rather than a tool's result, within DocumentLimit.
 func (u Upstream) ForDocument() Upstream {
 	u.limit = DocumentLimit

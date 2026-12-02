@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -170,7 +171,11 @@ func handler(document om.Document, search *bool) (http.Handler, error) {
 
 func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {
 	if !strings.Contains(source, "://") {
-		file, err := os.Open(source)
+		path, err := filepath.Abs(source)
+		if err != nil {
+			return om.Compiled{}, err
+		}
+		file, err := os.Open(path)
 		if err != nil {
 			return om.Compiled{}, err
 		}
@@ -179,7 +184,8 @@ func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {
 		if err != nil {
 			return om.Compiled{}, err
 		}
-		return om.Compile(ctx, om.OpenAPI{Data: data})
+		location := &url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+		return om.Compile(ctx, om.OpenAPI{Data: data, Location: location, Transport: http.DefaultTransport})
 	}
 	target, err := discover.ParseTarget(source)
 	if err != nil {
@@ -197,7 +203,7 @@ func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {
 	if err != nil {
 		return om.Compiled{}, err
 	}
-	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL()})
+	compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: at.URL(), Transport: http.DefaultTransport})
 	if err != nil && len(offers) == 0 {
 		err = fmt.Errorf("no OpenAPI document om can serve was found at %s or advertised by it; pass the URL of the API's OpenAPI document (this URL itself: %w)", target, err)
 	}

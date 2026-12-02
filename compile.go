@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"time"
 
 	"github.com/holon-sh/om/internal/core"
 	"github.com/holon-sh/om/internal/graphql"
@@ -23,8 +22,14 @@ type Source interface {
 type OpenAPI struct {
 	// Data is the document, as JSON or YAML.
 	Data []byte
-	// Location is where Data came from, which resolves a relative server URL. It is nil when unknown.
+	// Location is where Data came from: an HTTPS URL, a file URL, or nil when unknown. It resolves a relative server
+	// URL and the relative references of Data, and only a document at a file URL may reference a file.
 	Location *url.URL
+	// Transport fetches the documents Data references by HTTPS URL, as [discover.Get] fetches a document. It is nil to
+	// fetch none. The documents of one description are read within 32 MiB and 30 seconds in all.
+	//
+	// [discover.Get]: https://pkg.go.dev/github.com/holon-sh/om/discover#Get
+	Transport http.RoundTripper
 }
 
 // GraphQL is a GraphQL API and the trusted documents that choose its tools: each named query or mutation becomes one
@@ -89,7 +94,7 @@ func securityOf(credential Credential) (core.Security, []core.Need, error) {
 }
 
 func (o OpenAPI) draft(ctx context.Context) (core.Draft, protocol, error) {
-	draft, err := openapi.Draft(ctx, o.Data, o.Location)
+	draft, err := openapi.Draft(ctx, o.Data, o.Location, o.Transport)
 	return draft, openAPI, err
 }
 
@@ -155,7 +160,7 @@ func Introspect(ctx context.Context, endpoint string, credential Credential, loo
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, core.DocumentTimeout)
 	defer cancel()
 	return graphql.Introspect(ctx, core.NewUpstream(server.String(), nil, lookup, transport), security)
 }
