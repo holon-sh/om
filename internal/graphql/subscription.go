@@ -43,24 +43,19 @@ func (s Subscription) operation() Operation {
 	return Operation{Tool: core.Tool{Name: s.Name}, Document: s.Document, Security: s.Security}
 }
 
-func (s Subscription) Request(arguments json.RawMessage, _ string) (core.Request, error) {
-	request, err := s.operation().Request(arguments)
-	if err != nil {
-		return core.Request{}, err
-	}
-	request.Header.Set("Accept", core.EventStream)
-	return request, nil
+func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {
+	return s.operation().Request(arguments)
 }
 
 func (s Subscription) Replays() bool { return false }
 
-func (s Subscription) Occurrence(item core.Item) (core.Occurrence, error) {
+func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
 	switch item.Type {
 	case "next":
 		result, err := s.operation().Result(core.Response{Status: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Body: item.Data})
-		return core.Occurrence{Data: result.Structured}, err
+		return result.Structured, err
 	case "complete":
-		return core.Occurrence{}, io.EOF
+		return nil, io.EOF
 	}
-	return core.Occurrence{}, nil
+	return nil, nil
 }

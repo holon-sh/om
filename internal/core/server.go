@@ -13,15 +13,15 @@ var dnsLabel = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
 // CheckServer refuses an API server om will not send requests to: anything but an https URL with a host and without
 // credentials, a query or a fragment, whose port is between 1 and 65535 and whose hostname is an IP address or DNS
-// labels. hostname is the address's hostname with its server variables filled with their defaults. The error reads
+// labels. hostname and port are the address's with its server variables filled with their defaults. The error reads
 // after the server's name in its source, such as "OpenAPI server".
-func CheckServer(address *url.URL, hostname string) error {
+func CheckServer(address *url.URL, hostname, port string) error {
 	if address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
 		address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
 		return errors.New("must be an HTTPS URL without credentials, query or fragment")
 	}
-	if port := address.Port(); port != "" {
-		if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+	if port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
 			return errors.New("port must be between 1 and 65535")
 		}
 	}
