@@ -2,7 +2,7 @@
 // milliseconds a call, for light and dark pages. It prints the medians and ranges of every measure.
 //
 // The chart draws as om.holon.tools draws it: each bar grows at a second a millisecond to a cut at 5 ms, a bar past
-// the cut breaks there and its stub draws the rest at twice that pace, and each figure counts what its bar has drawn.
+// the cut breaks there and its stub draws the rest by 30 seconds, and each figure counts what its bar has drawn.
 // Without animation, as when a reader prefers reduced motion
 // (https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion), the chart is whole.
 package main
@@ -31,6 +31,7 @@ const (
 
 	cut   = 5.0  // milliseconds drawn to scale
 	pause = 0.2  // seconds the break takes to appear
+	whole = 30.0 // seconds by which a bar past the cut is drawn
 	fps   = 30.0 // the most often a figure changes
 )
 
@@ -93,8 +94,8 @@ func main() {
 			end := drawn
 			if value > cut {
 				// Cut short: the bar runs past the cut, with a hatched break in it, and a stub for the rest.
-				rest := (value - cut) / 2
-				end = cut + pause + rest
+				end = whole
+				rest := end - cut - pause
 				length = plot + 30
 				moves = []move{{0, -length}, {cut, -22}, {cut + pause, -12}, {end, 0}}
 				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s" style="animation:grow %ss linear"/>`+"\n", left, y, plot+8, bar, fill, seconds(cut))
@@ -118,7 +119,7 @@ func main() {
 			// The page's colour around the figure keeps the bar's break from running through it.
 			fmt.Fprintf(&svg, `<g transform="translate(%.1f %.1f)" font-size="13" font-weight="%d" fill="%s" stroke="%s" stroke-width="4" paint-order="stroke"><g style="animation:m%d %ss linear">`+"\n",
 				left+length+8, y+bar/2+4.5, weight, t.ink, t.page, i, seconds(end))
-			counts := figures(drawn, value)
+			counts := figures(drawn, value, end)
 			for n, c := range counts {
 				next := end
 				if n+1 < len(counts) {
@@ -145,14 +146,14 @@ type figure struct {
 }
 
 // figures are what a bar has drawn of value as it grows, to a hundredth of a millisecond: drawn at a second a
-// millisecond, then the rest at twice that after the break. A figure that would show for less than a frame is skipped.
-func figures(drawn, value float64) []figure {
+// millisecond, then the rest after the break by end. A figure that would show for less than a frame is skipped.
+func figures(drawn, value, end float64) []figure {
 	var all []figure
 	for hundredths := 0.0; hundredths < value*100; hundredths++ {
 		ms := hundredths / 100
 		at := ms
 		if ms > drawn {
-			at = drawn + pause + (ms-drawn)/2
+			at = drawn + pause + (ms-drawn)/(value-drawn)*(end-drawn-pause)
 		}
 		text := written(ms)
 		if len(all) > 0 && (all[len(all)-1].text == text || at-all[len(all)-1].at < 1/fps) {
