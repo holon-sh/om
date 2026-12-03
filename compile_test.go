@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -337,14 +338,19 @@ components:
 			`paths:
   /first:
     get:
-      security: [{none: []}, {relative: []}, {elsewhere: []}]
+      security: [{none: []}, {relative: []}, {elsewhere: []}, {wrong: []}, {disagree: []}, {http: []}, {templated: []}, {bad-metadata: []}]
   /second:
     get: {}
 components:
   securitySchemes:
-    none: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://as.example.test/authorize', scopes: {}}}}
+    none: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://none.example.test/authorize', scopes: {}}}}
     relative: {type: openIdConnect, openIdConnectUrl: '/.well-known/openid-configuration'}
     elsewhere: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/openid-configuration'}
+    wrong: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/other', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}
+    disagree: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://auth.example.test/other', scopes: {}}, authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}
+    http: {type: oauth2, flows: {clientCredentials: {tokenUrl: 'http://eu.example.test/oauth/token', scopes: {}}}}
+    templated: {type: oauth2, flows: {clientCredentials: {tokenUrl: '/oauth/token', scopes: {}}}}
+    bad-metadata: {type: oauth2, oauth2MetadataUrl: 'https://as.example.test/not-well-known', flows: {clientCredentials: {tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}
 `,
 			"GET /first",
 		},
@@ -427,7 +433,7 @@ servers:
     variables:
       api-key: {default: eu}
 %s`, test.doc)
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document)})
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document), Transport: oauthMetadata})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -469,13 +475,17 @@ components:
 	}{
 		{"OAuth 2.0", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
 			oauth("https://as.example.test/tenant"), accessToken, "Bearer access-token"},
+		{"OAuth 2.0, discovered", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}`,
+			oauth("https://as.example.test"), accessToken, "Bearer access-token"},
+		{"OAuth 2.0, discovered at parent path", `{type: oauth2, flows: {implicit: {authorizationUrl: '/login/oauth/authorize', scopes: {}}, authorizationCode: {authorizationUrl: 'https://api.example.test/login/oauth/authorize', tokenUrl: '/login/oauth/token', scopes: {}}}}`,
+			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
 		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
 		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme))})
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -512,6 +522,23 @@ components:
 			}
 		})
 	}
+}
+
+// oauthMetadata serves canned authorization server metadata JSON by URL and 404 for any other.
+var oauthMetadata = metadata{
+	"https://as.example.test/.well-known/oauth-authorization-server":        `{"issuer": "https://as.example.test", "authorization_endpoint": "https://auth.example.test/authorize", "token_endpoint": "https://as.example.test/oauth/token"}`,
+	"https://api.example.test/login/oauth/.well-known/openid-configuration": `{"issuer": "https://api.example.test/login/oauth/", "authorization_endpoint": "https://api.example.test/login/oauth/authorize", "token_endpoint": "https://api.example.test/login/oauth/token"}`,
+	"https://eu.example.test/.well-known/oauth-authorization-server":        `{"issuer": "https://eu.example.test", "token_endpoint": "https://eu.example.test/oauth/token"}`,
+}
+
+type metadata map[string]string
+
+func (m metadata) RoundTrip(r *http.Request) (*http.Response, error) {
+	status, body := http.StatusOK, m[r.URL.String()]
+	if body == "" {
+		status = http.StatusNotFound
+	}
+	return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 }
 
 func TestResponses(t *testing.T) {
