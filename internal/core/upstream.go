@@ -79,6 +79,7 @@ const Oversized Refusal = "An upstream event exceeds 1 MiB."
 // [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
 // [processing model]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
 func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID string) (iter.Seq2[dispatched, error], error) {
+	request.Header, request.Query, request.Cookies = request.Header.Clone(), slices.Clone(request.Query), slices.Clone(request.Cookies)
 	sent, err := u.prepare(ctx, request)
 	if err != nil {
 		return nil, err
@@ -120,7 +121,6 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 		return nil, err
 	}
 	r := request
-	r.Header, r.Query, r.Cookies = request.Header.Clone(), slices.Clone(request.Query), slices.Clone(request.Cookies)
 	if r.Header == nil {
 		r.Header = http.Header{}
 	}
@@ -174,6 +174,9 @@ func unanswered(err error) error {
 }
 
 func (u Upstream) serverURL(template string, lookup func(string) (string, bool)) (string, error) {
+	if !strings.Contains(template, "{") {
+		return template, nil
+	}
 	server, scheme := template, ""
 	for _, input := range u.Inputs {
 		variable := "{" + input.Name + "}"
