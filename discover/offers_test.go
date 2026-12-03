@@ -166,6 +166,9 @@ func TestOffers(t *testing.T) {
 		{"A Swagger 2.0 document", a + "/swagger.yaml", map[string]reply{
 			a + "/swagger.yaml": {body: "swagger: '2.0'\ninfo: {title: Widgets, version: '1'}\n"},
 		}, []string{a + "/swagger.yaml"}},
+		{"An OpenCollection", a + "/collection.json", map[string]reply{
+			a + "/collection.json": {body: `{"info": {"name": "Widgets"}, "opencollection": "1.0.0"}`},
+		}, []string{a + "/collection.json"}},
 		{"Other versions and nested version fields", a + "/v2", map[string]reply{
 			a + "/v2":              {body: `{"info": {"openapi": "3.1.0", "swagger": "2.0"}, "swagger": "1.2"}`},
 			a + "/v2/openapi.json": {body: `{"openapi": "4.0.0"}`},
