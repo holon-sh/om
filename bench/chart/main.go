@@ -40,6 +40,7 @@ type chartSpec struct {
 	cut     float64 // 0 means scale to the longest bar
 	pace    float64 // seconds per unit; 0 means 2.5s for the full scale
 	stacked bool    // place each server name above its bar for half-width two-column charts
+	static  bool    // draw bars and figures whole without animation
 	format  func(float64) string
 }
 
@@ -109,11 +110,12 @@ func main() {
 		{file: "benchmark", rows: makeRows(0, false), cut: 5.0, pace: 1.0, format: formatTime},
 		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, format: formatRate},
 		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, format: formatCPU},
-		{file: "benchmark-memory", rows: makeRows(3, false), cut: 500.0, stacked: true, format: formatMemory},
+		{file: "benchmark-memory", rows: makeRows(3, false), cut: 1024.0, stacked: true, static: true, format: formatMemory},
 		{
 			file:    "benchmark-context",
 			cut:     1e6,
 			stacked: true,
+			static:  true,
 			rows: []entry{
 				{"holon-sh/om", 291},
 				{"matthewhand/mcp-openapi-proxy", 90_942},
@@ -171,8 +173,10 @@ func writeChart(c chartSpec) {
 		height := top + rowH*len(c.rows) + 8
 		fmt.Fprintf(&svg, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">`+"\n",
 			width, height, width, height)
-		svg.WriteString(`<style>.f{opacity:0}@keyframes on{from,to{opacity:1}}@keyframes off{from,to{opacity:0}}` +
-			`@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>` + "\n")
+		if !c.static {
+			svg.WriteString(`<style>.f{opacity:0}@keyframes on{from,to{opacity:1}}@keyframes off{from,to{opacity:0}}` +
+				`@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>` + "\n")
+		}
 		if !c.stacked {
 			fmt.Fprintf(&svg, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s"/>`+"\n", left, top-4, left, top+rowH*len(c.rows)+4, t.grid)
 		}
@@ -198,6 +202,24 @@ func writeChart(c chartSpec) {
 			drawnDur := drawn * pace
 			length := max(drawn/scale*float64(plot), 2)
 			radius := min(4, length/2)
+			if c.static {
+				if value > scale {
+					length = float64(plot) + 30
+					fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s"/>`+"\n", left, y, plot+8, barH, fill)
+					for _, x := range []int{left + plot + 9, left + plot + 13} {
+						fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5"/>`+"\n", x, y+float64(barH), barH, fill)
+					}
+					fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s"/>`+"\n",
+						left+plot+18, y, length-float64(plot)-22, barH-8, length-float64(plot)-22, fill)
+				} else {
+					fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s"/>`+"\n",
+						left, y, length-radius, radius, radius, radius, radius, float64(barH)-2*radius, radius, radius, radius, radius, length-radius, fill)
+				}
+				fmt.Fprintf(&svg, `<text x="%.1f" y="%.1f" font-size="13" font-weight="%d" fill="%s">%s</text>`+"\n",
+					float64(left)+length+8, y+float64(barH)/2+4.5, weight, t.ink, c.format(value))
+				continue
+			}
+
 			moves := []move{{0, -length}, {drawnDur, 0}}
 			end := drawnDur
 			if value > scale {
