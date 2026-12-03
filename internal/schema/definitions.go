@@ -25,8 +25,8 @@ func Subschemas(fields map[string]any, skip ...string) []any {
 		"additionalProperties", "propertyNames", "items", "contains", "not",
 		"if", "then", "else", "unevaluatedItems", "unevaluatedProperties", "contentSchema",
 	} {
-		if !slices.Contains(skip, keyword) {
-			found = append(found, fields[keyword])
+		if value := fields[keyword]; value != nil && !slices.Contains(skip, keyword) {
+			found = append(found, value)
 		}
 	}
 	return found

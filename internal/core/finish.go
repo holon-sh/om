@@ -61,7 +61,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 	}
 	compiler := (&Catalog{Definitions: draft.Definitions}).compiler()
 	omitted := slices.Clone(draft.Omitted)
-	kept := keep(draft.Candidates, "tool", inputs, &omitted, operationName, compiler.compile)
+	kept := keep(draft.Candidates, "tool", inputs, &omitted, operationName, compiler.checkOperation)
 	events := keep(draft.Events, "event type", inputs, &omitted, subscriptionName, compiler.subscription)
 	definitions := compiler.input.definitions
 	if len(kept) == 0 && len(events) == 0 {
@@ -71,13 +71,13 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		}
 		return nil, nil, nil, err
 	}
-	catalog, needed := &Catalog{Operations: []Operation{}, tools: kept, events: events}, []Input{}
+	catalog, needed := &Catalog{Operations: []Operation{}, checked: true, events: events}, []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		needed = append(needed, inputs[name].Input)
 	}
 	var roots []any
 	for _, name := range slices.Sorted(maps.Keys(kept)) {
-		operation := kept[name].Operation
+		operation := kept[name]
 		catalog.Operations = append(catalog.Operations, operation)
 		var input, output any
 		listing := operation.Listing()
