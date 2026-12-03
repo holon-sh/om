@@ -24,8 +24,9 @@ import (
 )
 
 // Draft compiles one OpenAPI 3.0–3.2 or Swagger 2.0 document. location resolves a relative server URL and the
-// document's relative references, and transport fetches the documents it references by HTTPS URL. An operation the
-// document describes in a way om cannot send is omitted with its reason; core.Finish decides the rest.
+// document's relative references, and transport fetches the documents it references by HTTPS URL and the metadata of
+// the authorization servers its OAuth 2.0 schemes do not name. An operation the document describes in a way om cannot
+// send is omitted with its reason; core.Finish decides the rest.
 func Draft(ctx context.Context, data []byte, location *url.URL, transport http.RoundTripper) (core.Draft, error) {
 	doc, err := load(ctx, data, location, transport)
 	if err != nil {
@@ -46,6 +47,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 	draft := core.Draft{
 		Title: doc.Info.Title, Version: doc.Info.Version, Description: doc.Info.Description, Server: server, Inputs: inputs,
 	}
+	discoverIssuers(ctx, doc, server, transport)
 	builder := schemaBuilder{doc: doc, location: location, server: server, definitions: map[string]any{}, added: &[]string{}}
 	paths := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(paths)) {

@@ -365,7 +365,8 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 		}
 	}
 	return nil, nil, errors.New("no security requirement uses only API key, HTTP bearer or HTTP basic schemes, or OAuth 2.0 or OpenID Connect schemes " +
-		"whose oauth2MetadataUrl or openIdConnectUrl is the well-known https URL of the authorization server's metadata")
+		"whose authorization server's metadata is at the well-known https URL oauth2MetadataUrl or openIdConnectUrl names, " +
+		"or, given a transport, states the flows' endpoints and an issuer at their origin or a parent path")
 }
 
 // compileScheme returns the credential an operation sends for a scheme and the inputs that supply it. An [OAuth 2.0]

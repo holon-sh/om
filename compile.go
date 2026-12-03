@@ -33,7 +33,9 @@ type OpenAPI struct {
 	// URL and the relative references of Data, and only a document at a file URL may reference a file.
 	Location *url.URL
 	// Transport fetches the documents Data references by HTTPS URL, as [discover.Get] fetches a document. It is nil to
-	// fetch none. The documents of one description are read within 32 MiB and 30 seconds in all.
+	// fetch none. The documents of one description are read within 32 MiB and 30 seconds in all. It also fetches,
+	// within another 30 seconds, the metadata that finds the authorization server of an OAuth 2.0 scheme that names
+	// none.
 	//
 	// [discover.Get]: https://pkg.go.dev/github.com/holon-sh/om/discover#Get
 	Transport http.RoundTripper
