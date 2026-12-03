@@ -75,7 +75,7 @@ components:
 		}
 	}
 	for _, test := range []struct{ name, doc string }{
-		{"Swagger", "swagger: '2.0'" + api},
+		{"No version", api},
 		{"No info", "openapi: '3.1.1'" + strings.Replace(api, "info:", "x-info:", 1)},
 		{"HTTP server", "openapi: '3.1.1'" + strings.Replace(api, "../v2", "http://example.test", 1)},
 		{"Port default out of range", "openapi: '3.1.1'" + strings.Replace(api, "'../v2'", "'https://example.test:{port}', variables: {port: {default: '65536'}}", 1)},
@@ -84,6 +84,28 @@ components:
 		t.Run(test.name, func(t *testing.T) {
 			if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(test.doc), Location: base}); err == nil {
 				t.Fatal("compiled a document outside the boundary")
+			}
+		})
+	}
+}
+
+// TestSwagger compiles a Swagger 2.0 document, read as JSON and as YAML: its host and basePath are the server, and a
+// body parameter's schema is the tool's input.
+func TestSwagger(t *testing.T) {
+	const doc = `{"swagger": "2.0", "info": {"title": "Widgets", "version": "1"}, "host": "api.example.test",
+		"basePath": "/v1", "consumes": ["application/json"],
+		"paths": {"/widgets": {"post": {"operationId": "createWidget", "responses": {"200": {"description": "ok"}},
+			"parameters": [{"in": "body", "name": "widget", "required": true, "schema": {"$ref": "#/definitions/Widget"}}]}}},
+		"definitions": {"Widget": {"type": "object", "properties": {"name": {"type": "string", "pattern": "^w"}}}}}`
+	for name, data := range map[string]string{"JSON": doc, "YAML": "# Widgets\n" + doc} {
+		t.Run(name, func(t *testing.T) {
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(data)})
+			if err != nil || compiled.Document.Server != "https://api.example.test/v1" {
+				t.Fatalf("server %q: %v", compiled.Document.Server, err)
+			}
+			tool, err := compiled.Document.Tool("createWidget")
+			if err != nil || tool == nil || !strings.Contains(string(tool.InputSchema.(json.RawMessage)), "^w") {
+				t.Fatalf("createWidget: %+v, %v", tool, err)
 			}
 		})
 	}

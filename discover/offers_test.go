@@ -163,8 +163,11 @@ func TestOffers(t *testing.T) {
 		{"An OpenAPI media type in any case", a + "/spec", map[string]reply{
 			a + "/spec": {contentType: "Application/OpenAPI+YAML; charset=utf-8", body: "title: Widgets"},
 		}, []string{a + "/spec"}},
-		{"Swagger 2, other versions and nested openapi fields", a + "/v2", map[string]reply{
-			a + "/v2":              {body: `{"info": {"openapi": "3.1.0"}, "swagger": "2.0"}`},
+		{"A Swagger 2.0 document", a + "/swagger.yaml", map[string]reply{
+			a + "/swagger.yaml": {body: "swagger: '2.0'\ninfo: {title: Widgets, version: '1'}\n"},
+		}, []string{a + "/swagger.yaml"}},
+		{"Other versions and nested version fields", a + "/v2", map[string]reply{
+			a + "/v2":              {body: `{"info": {"openapi": "3.1.0", "swagger": "2.0"}, "swagger": "1.2"}`},
 			a + "/v2/openapi.json": {body: `{"openapi": "4.0.0"}`},
 			a + "/v2/openapi.yaml": {body: "info:\n  openapi: 3.0.0\nopenapi: 2.0.0\n"},
 		}, nil},
