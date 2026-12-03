@@ -3,6 +3,7 @@ module github.com/holon-sh/om
 go 1.27.0
 
 require (
+	github.com/dlclark/regexp2 v1.12.0
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-openapi/jsonpointer v0.22.5
 	github.com/holon-sh/mcp-bridge v0.0.19

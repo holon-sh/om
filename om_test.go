@@ -1103,3 +1103,58 @@ func TestRequestlessTransportResponse(t *testing.T) {
 		t.Fatalf("CallTool(ping) = %+v, %v", result, err)
 	}
 }
+
+func TestECMA262PatternValidation(t *testing.T) {
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
+		"openapi": "3.1.0",
+		"info": {"title": "Search", "version": "1"},
+		"servers": [{"url": "https://api.example.com"}],
+		"paths": {
+			"/search": {
+				"post": {
+					"operationId": "search",
+					"requestBody": {
+						"required": true,
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"patternProperties": {"^utm_(?!medium|tt_session$).+$": {"type": "string"}},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"responses": {"200": {"description": "ok"}}
+				}
+			}
+		}
+	}`)})
+	if err != nil || len(compiled.Omitted) != 0 {
+		t.Fatalf("Compile() = omitted %v, err %v", compiled.Omitted, err)
+	}
+	handler, err := compiled.Document.Handler(nil, requestlessTransport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "search",
+		Arguments: map[string]any{"body": map[string]any{"utm_source": "web"}},
+	}); err != nil || result.IsError {
+		t.Fatalf("valid ECMA-262 property rejected: %+v, %v", result, err)
+	}
+	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "search",
+		Arguments: map[string]any{"body": map[string]any{"utm_medium": "cpc"}},
+	}); err != nil || !result.IsError {
+		t.Fatalf("disallowed lookahead property accepted: %+v, %v", result, err)
+	}
+}
