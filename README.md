@@ -94,7 +94,7 @@ http.Handle("/mcp", handler)
 
 ## Benchmarks
 
-Measured on Stripe's OpenAPI document (612 tools) with the API answering locally. [Full tables and methodology.](bench)
+Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/636b54c4a1a214229659b4244caff49a31d2cb4b/openapi/spec3.json) with the API answering locally. [Full tables and methodology.](bench)
 
 <table>
 <tr>
@@ -119,7 +119,7 @@ Measured on Stripe's OpenAPI document (612 tools) with the API answering locally
   <img src=".github/benchmark-cpu-light.svg" alt="Tool calls a second of CPU time on one core: holon-sh/om 14,921/CPU-s, ivo-toby/mcp-openapi-server 10,684/CPU-s, matthewhand/mcp-openapi-proxy 1,120/CPU-s, PrefectHQ/fastmcp 1,062/CPU-s, awslabs/mcp 2/CPU-s.">
 </picture>
 
-*Tool calls a second of CPU time on one core (`GOMAXPROCS=1`). More is better.*
+*Tool calls a second of CPU time on one core. More is better.*
 
 </td>
 </tr>
