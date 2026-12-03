@@ -273,7 +273,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 		}
 	}
 	var missing error
-	r.Path = Placeholder.ReplaceAllStringFunc(o.Path, func(field string) string {
+	r.Path = core.Placeholder.ReplaceAllStringFunc(o.Path, func(field string) string {
 		name := strings.Trim(field, "{}")
 		value, ok := paths[name]
 		if !ok && missing == nil {

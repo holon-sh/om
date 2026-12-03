@@ -126,6 +126,18 @@ func keep[T, C any](candidates []Candidate[T], kind string, inputs map[string]Ne
 	return kept
 }
 
+func CheckInputs(values ...Need) ([]Input, error) {
+	inputs := map[string]Need{}
+	if err := addInputs(inputs, values...); err != nil {
+		return nil, err
+	}
+	needed := make([]Input, 0, len(inputs))
+	for _, name := range slices.Sorted(maps.Keys(inputs)) {
+		needed = append(needed, inputs[name].Input)
+	}
+	return needed, nil
+}
+
 func addInputs(inputs map[string]Need, values ...Need) error {
 	claimed := map[string]Need{}
 	for _, value := range values {

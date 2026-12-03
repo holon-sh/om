@@ -115,7 +115,12 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
 const EventStream = "text/event-stream"
 
 func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, error) {
-	lookup := func(name string) (string, bool) { return u.lookup(ctx, name) }
+	lookup := func(name string) (string, bool) {
+		if u.lookup == nil {
+			return "", false
+		}
+		return u.lookup(ctx, name)
+	}
 	server, err := u.serverURL(cmp.Or(request.Server, u.Server), lookup)
 	if err != nil {
 		return nil, err
@@ -180,34 +185,47 @@ func (u Upstream) serverURL(template string, lookup func(string) (string, bool))
 	if !strings.Contains(template, "{") {
 		return template, nil
 	}
-	server, scheme := template, ""
+	var pairs, used []string
 	for _, input := range u.Inputs {
 		variable := "{" + input.Name + "}"
-		if input.Default == nil || !strings.Contains(template, variable) {
+		if !strings.Contains(template, variable) {
 			continue
 		}
 		value, ok := lookup(input.Name)
-		if !ok {
+		if !ok && input.Default != nil {
 			value = *input.Default
+		} else if value == "" && input.Default == nil {
+			return "", Refusal(fmt.Sprintf("Missing server variable %s.", input.Name))
 		}
 		if input.Choices != nil && !slices.Contains(input.Choices, value) || value == "." || value == ".." {
 			return "", Refusal(fmt.Sprintf("Environment variable %s is not a permitted server value.", input.Name))
 		}
-		if strings.HasPrefix(template, variable) {
-			scheme = input.Name
-		} else {
+		if !strings.HasPrefix(template, variable) {
 			value = Encode(value)
 		}
-		server = strings.ReplaceAll(server, variable, value)
+		pairs = append(pairs, variable, value)
+		used = append(used, input.Name)
 	}
+	server := strings.NewReplacer(pairs...).Replace(template)
 	address, err := url.Parse(server)
 	if err != nil {
 		return "", Refusal("The server variables do not form a valid API server URL.")
 	}
-	if scheme != "" {
-		if err := CheckServer(address, address.Hostname(), address.Port()); err != nil {
-			return "", Refusal(fmt.Sprintf("The API server %v; set environment variable %s.", err, scheme))
+	if err := CheckServer(address, address.Hostname(), address.Port()); err != nil {
+		if len(used) == 0 {
+			return "", Refusal(fmt.Sprintf("The API server %v.", err))
 		}
+		authority, _, _ := strings.Cut(strings.TrimPrefix(template, "https://"), "/")
+		_, portPart, _ := strings.Cut(authority, ":")
+		blamed := used[0]
+		for _, name := range used {
+			if strings.Contains(err.Error(), "port") && strings.Contains(portPart, "{"+name+"}") ||
+				!strings.Contains(err.Error(), "port") && strings.Contains(authority, "{"+name+"}") {
+				blamed = name
+				break
+			}
+		}
+		return "", Refusal(fmt.Sprintf("The API server %v; set environment variable %s.", err, blamed))
 	}
 	return server, nil
 }

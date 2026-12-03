@@ -121,8 +121,13 @@ func serve(compiled om.Compiled, search *bool) error {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
 	}
 	for _, input := range document.Inputs {
-		if _, set := os.LookupEnv(input.Name); input.Default == nil && !set {
-			fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
+		inServer := strings.Contains(document.Server, "{"+input.Name+"}")
+		if val, set := os.LookupEnv(input.Name); input.Default == nil && (!set || inServer && val == "") {
+			if inServer {
+				fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply the server variable for tools.")
+			} else {
+				fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
+			}
 		}
 	}
 	endpoint, err := handler(document, search)

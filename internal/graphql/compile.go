@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -35,17 +34,8 @@ type Source struct {
 	Needs      []core.Need
 }
 
-// Draft compiles source: one candidate per named operation, whose tool or event type is named after the operation and
-// whose schemas are its variables' and its result's. It fails as a whole when the endpoint is not an API server om
-// sends to, when the schema does not load, or when an operations file does not parse: those are the author's
-// mistakes, and no tool list is right until they are fixed. An operation that parses but cannot be served is omitted
-// with its reason, as operations decides; core.Finish then omits one whose name is longer than an MCP tool name
-// allows or is already taken.
-//
-// The draft's title is the endpoint's host, and its description the schema's. Its version is empty: a schema declares
-// none, and every host that needs one substitutes its own. Its server is the endpoint, so it has no inputs of its own.
 func Draft(source Source) (core.Draft, error) {
-	server, err := Endpoint(source.Endpoint)
+	server, vars, err := Endpoint(source.Endpoint)
 	if err != nil {
 		return core.Draft{}, err
 	}
@@ -57,11 +47,12 @@ func Draft(source Source) (core.Draft, error) {
 	if err != nil {
 		return core.Draft{}, err
 	}
+	title, _, _ := strings.Cut(strings.TrimPrefix(server, "https://"), "/")
 	draft := core.Draft{
 		// The description is cloned so the model does not keep the whole SDL alive: gqlparser returns a description
 		// without escapes as a slice of its input.
-		Title: server.Host, Description: strings.Clone(api.Description), Server: server.String(),
-		Inputs: source.Needs, Definitions: map[string]json.RawMessage{}, Omitted: omitted,
+		Title: title, Description: strings.Clone(api.Description), Server: server,
+		Inputs: append(slices.Clip(vars), source.Needs...), Definitions: map[string]json.RawMessage{}, Omitted: omitted,
 	}
 	for _, o := range kept {
 		input, definitions := variablesSchema(api, o.definition)
@@ -90,18 +81,10 @@ func Draft(source Source) (core.Draft, error) {
 	return draft, nil
 }
 
-// Endpoint is raw as the server of a model: an API server om sends to, with a lowercase host. It has no server
-// variables, so it is a plain URL a host may replace.
-func Endpoint(raw string) (*url.URL, error) {
-	address, err := url.Parse(raw)
-	if err != nil {
-		return nil, errors.New("invalid GraphQL endpoint URL")
-	}
-	address.Host = strings.ToLower(address.Host)
-	if err := core.CheckServer(address, address.Hostname(), address.Port()); err != nil {
-		return nil, fmt.Errorf("GraphQL endpoint %w", err)
-	}
-	return address, nil
+func Endpoint(raw string) (string, []core.Need, error) {
+	return core.ResolveServer("GraphQL endpoint", raw, func(string) (core.Input, bool) {
+		return core.Input{}, true
+	}, nil)
 }
 
 // parseSchema reads schema as SDL, or as the JSON of an introspection result, which om.Introspect fetches: a JSON

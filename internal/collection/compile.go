@@ -222,7 +222,7 @@ func (c *compiler) request(it item, scopes []scope) (rest.Operation, []core.Need
 		}
 	}
 	var seenPath []string
-	for _, match := range rest.Placeholder.FindAllStringSubmatch(path, -1) {
+	for _, match := range core.Placeholder.FindAllStringSubmatch(path, -1) {
 		if name := match[1]; !slices.Contains(seenPath, name) {
 			seenPath = append(seenPath, name)
 			if err := addParam(name, rest.Path, pathMeta[name]); err != nil {

@@ -30,8 +30,8 @@ type Document struct {
 	Title       string
 	Version     string
 	Description string
-	// Server is the URL every operation is sent to. Its {name} variables are filled from the Inputs that have a
-	// Default. A host may replace it with another URL template of the same API; holon replaces it with the app's URL.
+	// Server is the URL every operation is sent to. Its {name} variables are filled from Inputs. A host may replace
+	// it with another URL template of the same API; holon replaces it with the app's URL.
 	Server string
 	Inputs []Input
 
@@ -39,9 +39,9 @@ type Document struct {
 	catalog *core.Catalog
 }
 
-// Input is a value the host supplies by name: a server variable when it has a default, a credential when it has none.
-// A credential with Authorization is an OAuth 2.0 access token, which operations send as an [RFC 6750 §2.1] bearer
-// token.
+// Input is a value the host supplies by name: a server variable when it has a default or Server names {Input.Name}, a
+// credential otherwise. A credential with Authorization is an OAuth 2.0 access token, which operations send as an
+// [RFC 6750 §2.1] bearer token.
 //
 // [RFC 6750 §2.1]: https://www.rfc-editor.org/rfc/rfc6750.html#section-2.1
 type Input = core.Input
@@ -74,7 +74,7 @@ type protocol struct {
 var (
 	openAPI = protocol{key: "openapi", name: "OpenAPI", version: rest.Format, oldest: rest.Oldest, decode: rest.Decode, decodeEvents: rest.DecodeEvents,
 		servers: rest.Servers}
-	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Oldest, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
 		servers: func(*core.Catalog) []string { return nil }}
 )
 

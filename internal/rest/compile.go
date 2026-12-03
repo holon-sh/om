@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"encoding/json/jsontext"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,51 +15,13 @@ import (
 	"github.com/holon-sh/om/internal/core"
 )
 
-var (
-	Placeholder  = regexp.MustCompile(`\{([^{}]+)\}`)
-	toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
-)
+var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
 
-// ResolveServer turns raw into a URL template whose variables are inputs named OM_<VARIABLE>, looked up through lookup.
-// A URL that begins with a variable and that its defaults make absolute is left for [core.Upstream] to check on each
-// call: digits stand for each variable while the URL is parsed, because a variable may be its port.
 func ResolveServer(raw string, lookup func(string) (core.Input, bool), location *url.URL) (string, []core.Need, error) {
-	var inputs []core.Need
-	var names, withMarkers, withDefaults, withInputs []string
-	for _, match := range Placeholder.FindAllStringSubmatch(raw, -1) {
-		name := match[1]
-		if slices.Contains(names, name) {
-			continue
-		}
+	return core.ResolveServer("OpenAPI server", raw, func(name string) (core.Input, bool) {
 		input, ok := lookup(name)
-		if !ok || input.Default == nil {
-			return "", nil, fmt.Errorf("server URL variable %q is undeclared", name)
-		}
-		input.Name = core.EnvName(name)
-		inputs = append(inputs, core.Need{Input: input, Source: "server variable " + name})
-		marker := fmt.Sprintf("9%018o", len(names))
-		names = append(names, name)
-		withMarkers = append(withMarkers, match[0], marker)
-		withDefaults = append(withDefaults, marker, *input.Default)
-		withInputs = append(withInputs, marker, "{"+input.Name+"}")
-	}
-	defaults, named := strings.NewReplacer(withDefaults...), strings.NewReplacer(withInputs...)
-	template := strings.NewReplacer(withMarkers...).Replace(raw)
-	if byDefault, err := url.Parse(defaults.Replace(template)); strings.HasPrefix(raw, "{") && err == nil && byDefault.IsAbs() {
-		return named.Replace(template), inputs, nil
-	}
-	address, err := url.Parse(template)
-	if err != nil {
-		return "", nil, errors.New("invalid OpenAPI server URL")
-	}
-	if location != nil {
-		address = location.ResolveReference(address)
-	}
-	address.Host = strings.ToLower(address.Host)
-	if err := core.CheckServer(address, defaults.Replace(address.Hostname()), defaults.Replace(address.Port())); err != nil {
-		return "", nil, fmt.Errorf("OpenAPI server %w", err)
-	}
-	return named.Replace(address.String()), inputs, nil
+		return input, ok && input.Default != nil
+	}, location)
 }
 
 // Args builds the JSON Schema object for an HTTP operation's tool arguments, rejecting duplicate names.

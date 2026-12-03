@@ -105,6 +105,7 @@ func TestHandler(t *testing.T) {
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
 		fmt.Sprintf(shaped, 3, `"path":"/"`),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
+		fmt.Sprintf(graphQLShaped, 3, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
 		if err := json.Unmarshal([]byte(served), &stored); err != nil {
@@ -1156,5 +1157,135 @@ func TestECMA262PatternValidation(t *testing.T) {
 		Arguments: map[string]any{"body": map[string]any{"utm_medium": "cpc"}},
 	}); err != nil || !result.IsError {
 		t.Fatalf("disallowed lookahead property accepted: %+v, %v", result, err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestGraphQLEndpointVariables(t *testing.T) {
+	var sentURL, sentToken string
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		sentURL, sentToken = r.URL.String(), r.Header.Get("X-Shopify-Access-Token")
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Request:    r,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`{"data":{"shop":{"name":"Acme Outdoors"}}}`)),
+		}, nil
+	})
+	schema := []byte("type Query { shop: Shop! }\ntype Shop { name: String! }\n")
+	ops := map[string][]byte{"ops.graphql": []byte("query get_shop { shop { name } }\n")}
+	compiled, err := om.Compile(t.Context(), om.GraphQL{
+		Endpoint:   "https://{shop}.myshopify.com/admin/api/{api_version}/graphql.json",
+		Schema:     schema,
+		Operations: ops,
+		Credential: om.APIKeyHeader{Name: "X-Shopify-Access-Token"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := compiled.Document
+	wantInputs := []om.Input{{Name: "OM_API_VERSION"}, {Name: "OM_SHOP"}, {Name: "OM_X_SHOPIFY_ACCESS_TOKEN"}}
+	if doc.Server != "https://{OM_SHOP}.myshopify.com/admin/api/{OM_API_VERSION}/graphql.json" || !reflect.DeepEqual(doc.Inputs, wantInputs) {
+		t.Fatalf("server = %q, inputs = %+v", doc.Server, doc.Inputs)
+	}
+	if encoded, err := json.Marshal(doc); err != nil || !bytes.HasPrefix(encoded, []byte(`{"graphql":3,`)) {
+		t.Fatalf("templated GraphQL model format: %s, %v", encoded, err)
+	}
+	if plain, err := om.Compile(t.Context(), om.GraphQL{Endpoint: "https://example.com/graphql", Schema: schema, Operations: ops}); err != nil {
+		t.Fatal(err)
+	} else if encoded, err := json.Marshal(plain.Document); err != nil || !bytes.HasPrefix(encoded, []byte(`{"graphql":2,`)) {
+		t.Fatalf("plain GraphQL model format: %s, %v", encoded, err)
+	}
+	if _, err := om.Compile(t.Context(), om.GraphQL{Endpoint: "https://{ }.example.com/graphql", Schema: schema, Operations: ops}); err == nil {
+		t.Fatal("accepted whitespace server variable")
+	}
+	if _, err := om.Introspect(t.Context(), "https://{shop}.myshopify.com/graphql", nil, nil, transport); err == nil || !strings.Contains(err.Error(), "OM_SHOP") {
+		t.Fatalf("nil lookup introspect: %v", err)
+	}
+	if _, err := om.Introspect(t.Context(), "https://{shop}.myshopify.com/graphql", om.APIKeyHeader{Name: "Shop"}, nil, transport); err == nil {
+		t.Fatal("accepted colliding endpoint variable and credential header")
+	}
+
+	env := map[string]string{"OM_API_VERSION": "2026-10"}
+	lookup := func(_ context.Context, name string) (string, bool) {
+		v, ok := env[name]
+		return v, ok
+	}
+	handler, err := doc.Handler(lookup, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+
+	for _, shop := range []string{"", "-bad-"} {
+		if shop != "" {
+			env["OM_SHOP"] = shop
+		}
+		if res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_shop"}); err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "OM_SHOP") {
+			t.Fatalf("shop=%q: %+v, %v", shop, res, err)
+		}
+	}
+	env["OM_SHOP"] = "acme-outdoors"
+	if res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_shop"}); err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "OM_X_SHOPIFY_ACCESS_TOKEN") {
+		t.Fatalf("missing token: %+v, %v", res, err)
+	}
+	env["OM_X_SHOPIFY_ACCESS_TOKEN"] = "shpat_secret"
+	if res, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_shop"}); err != nil || res.IsError {
+		t.Fatalf("valid call: %+v, %v", res, err)
+	}
+	if sentURL != "https://acme-outdoors.myshopify.com/admin/api/2026-10/graphql.json" || sentToken != "shpat_secret" {
+		t.Fatalf("sent to %q with token %q", sentURL, sentToken)
+	}
+
+	openAPISpec := `{"openapi":"3.1.0","info":{"title":"T","version":"1"},"servers":[{"url":"https://{region}.example.com","variables":{"region":{"default":"us"}}}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}}}}`
+	oa, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(openAPISpec)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oaHandler, err := oa.Document.Handler(func(_ context.Context, name string) (string, bool) {
+		if name == "OM_REGION" {
+			return "-bad-", true
+		}
+		return "", false
+	}, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oaSrv := httptest.NewServer(oaHandler)
+	t.Cleanup(oaSrv.Close)
+	oaSession, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: oaSrv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oaSession.Close()
+	if res, err := oaSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "ping"}); err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "OM_REGION") {
+		t.Fatalf("OpenAPI bad override: %+v, %v", res, err)
+	}
+
+	replaced := doc
+	replaced.Server = "http://example.com/{unlisted}"
+	badHandler, err := replaced.Handler(lookup, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badSrv := httptest.NewServer(badHandler)
+	t.Cleanup(badSrv.Close)
+	badSession, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: badSrv.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer badSession.Close()
+	if res, err := badSession.CallTool(t.Context(), &mcp.CallToolParams{Name: "get_shop"}); err != nil || !res.IsError {
+		t.Fatalf("unlisted server variable on invalid scheme: %+v, %v", res, err)
 	}
 }

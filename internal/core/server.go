@@ -2,14 +2,70 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"net/netip"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-var dnsLabel = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	Placeholder = regexp.MustCompile(`\{([^{}]+)\}`)
+	dnsLabel    = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+)
+
+func ResolveServer(kind, raw string, lookup func(string) (Input, bool), location *url.URL) (string, []Need, error) {
+	var inputs []Need
+	var names, withMarkers, withDefaults, withInputs []string
+	var required bool
+	for _, match := range Placeholder.FindAllStringSubmatch(raw, -1) {
+		name := match[1]
+		if slices.Contains(names, name) {
+			continue
+		}
+		input, ok := lookup(name)
+		if !ok {
+			return "", nil, fmt.Errorf("server URL variable %q is undeclared", name)
+		}
+		input.Name = EnvName(name)
+		if strings.Trim(input.Name[3:], "_") == "" {
+			return "", nil, fmt.Errorf("invalid server URL variable %q", name)
+		}
+		inputs = append(inputs, Need{Input: input, Source: "server variable " + name})
+		marker := fmt.Sprintf("9%018o", len(names))
+		names = append(names, name)
+		withMarkers = append(withMarkers, match[0], marker)
+		sample := "1"
+		if input.Default != nil {
+			sample = *input.Default
+		} else {
+			required = true
+		}
+		withDefaults = append(withDefaults, marker, sample)
+		withInputs = append(withInputs, marker, "{"+input.Name+"}")
+	}
+	defaults, named := strings.NewReplacer(withDefaults...), strings.NewReplacer(withInputs...)
+	template := strings.NewReplacer(withMarkers...).Replace(raw)
+	if !required && strings.HasPrefix(raw, "{") {
+		if byDefault, err := url.Parse(defaults.Replace(template)); err == nil && byDefault.IsAbs() {
+			return named.Replace(template), inputs, nil
+		}
+	}
+	address, err := url.Parse(template)
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid %s URL", kind)
+	}
+	if location != nil {
+		address = location.ResolveReference(address)
+	}
+	address.Host = strings.ToLower(address.Host)
+	if err := CheckServer(address, defaults.Replace(address.Hostname()), defaults.Replace(address.Port())); err != nil {
+		return "", nil, fmt.Errorf("%s %w", kind, err)
+	}
+	return named.Replace(address.String()), inputs, nil
+}
 
 // CheckServer refuses an API server om will not send requests to: anything but an https URL with a host and without
 // credentials, a query or a fragment, whose port is between 1 and 65535 and whose hostname is an IP address or DNS

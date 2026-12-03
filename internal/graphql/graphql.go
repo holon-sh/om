@@ -23,7 +23,10 @@ import (
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
 // "graphql". Raising it strands stored GraphQL models only.
-const Format = 2
+const (
+	Format = 3
+	Oldest = 2
+)
 
 // Operation is one named operation of a trusted document: the tool it is listed as and the document om sends for it.
 //

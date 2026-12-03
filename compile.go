@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 
 	"github.com/holon-sh/om/internal/collection"
 	"github.com/holon-sh/om/internal/core"
@@ -55,8 +56,8 @@ type OpenAPI struct {
 //
 // [GraphQL over SSE]: https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md
 type GraphQL struct {
-	// Endpoint is the URL om sends every operation to, as a GraphQL over HTTP POST: https, with a host, and without
-	// credentials, a query or a fragment. It is the Document's server.
+	// Endpoint is the URL or URL template om sends every operation to, as a GraphQL over HTTP POST: https, with a
+	// host, and without credentials, a query or a fragment. Each {name} variable becomes a required input OM_<NAME>.
 	Endpoint string
 	// Schema is the API's schema: SDL, or the JSON of an introspection result, which [Introspect] fetches.
 	Schema []byte
@@ -88,7 +89,7 @@ type APIKeyHeader struct {
 }
 
 func (BearerToken) security() (core.Credential, core.Need, error) {
-	token := core.Need{Input: core.Input{Name: "OM_TOKEN"}}
+	token := core.Need{Input: core.Input{Name: "OM_TOKEN"}, Source: "GraphQL bearer token"}
 	return core.Bearer{Input: token.Name}, token, nil
 }
 
@@ -96,7 +97,7 @@ func (k APIKeyHeader) security() (core.Credential, core.Need, error) {
 	if !core.SendableHeader(k.Name) {
 		return nil, core.Need{}, fmt.Errorf("header %q cannot carry a credential", k.Name)
 	}
-	key := core.Need{Input: core.Input{Name: core.EnvName(k.Name)}}
+	key := core.Need{Input: core.Input{Name: core.EnvName(k.Name)}, Source: "GraphQL credential header " + k.Name}
 	return core.APIKey{In: core.Header, Name: k.Name, Input: key.Name}, key, nil
 }
 
@@ -162,7 +163,7 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 		return Compiled{}, err
 	}
 	version := p.version
-	if len(p.servers(catalog)) == 0 {
+	if len(p.servers(catalog)) == 0 && (p.key != "graphql" || !strings.Contains(draft.Server, "{")) {
 		version = p.oldest
 	}
 	return Compiled{Document: Document{
@@ -179,15 +180,19 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 //
 // [discover.Get]: https://pkg.go.dev/github.com/holon-sh/om/discover#Get
 func Introspect(ctx context.Context, endpoint string, credential Credential, lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) ([]byte, error) {
-	server, err := graphql.Endpoint(endpoint)
+	server, needs, err := graphql.Endpoint(endpoint)
 	if err != nil {
 		return nil, err
 	}
-	security, _, err := securityOf(credential)
+	security, credNeeds, err := securityOf(credential)
+	if err != nil {
+		return nil, err
+	}
+	inputs, err := core.CheckInputs(append(needs, credNeeds...)...)
 	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, core.DocumentTimeout)
 	defer cancel()
-	return graphql.Introspect(ctx, core.NewUpstream(server.String(), nil, lookup, transport), security)
+	return graphql.Introspect(ctx, core.NewUpstream(server, inputs, lookup, transport), security)
 }
