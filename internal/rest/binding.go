@@ -1,4 +1,7 @@
-package openapi
+// Package rest is om's HTTP wire runtime: it encodes and serves HTTP operations and SSE event streams, with parameters
+// serialized in the styles OpenAPI defines, and enforces the invariants every HTTP frontend (OpenAPI, Swagger,
+// OpenCollection) shares.
+package rest
 
 import (
 	"bytes"
@@ -23,9 +26,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Format is the version of the OpenAPI model this package writes and serves. Raise it when a model of the current format can no longer be served the way this package would serve it,
-// including when core's shared encoding of tools, inputs, credentials or definitions changes; every stored OpenAPI
-// model then needs compiling again, and no other protocol's model is affected.
+// Format is the version of the HTTP model this package writes and serves (stored under the protocol key "openapi").
+// Raise it when a model of the current format can no longer be served the way this package would serve it, including
+// when core's shared encoding of tools, inputs, credentials or definitions changes; every stored HTTP model then needs
+// compiling again, and no other protocol's model is affected.
 const Format = 3
 
 const Oldest = 2
@@ -45,7 +49,7 @@ func Servers(catalog *core.Catalog) []string {
 	return slices.Compact(slices.Sorted(slices.Values(servers)))
 }
 
-// Operation is one OpenAPI operation: the tool it is listed as and the HTTP request it sends.
+// Operation is one HTTP operation: the tool it is listed as and the HTTP request it sends.
 type Operation struct {
 	core.Tool
 	Server     string        `json:"server,omitempty"`
@@ -95,14 +99,14 @@ const (
 	Multipart  Location = "multipart/form-data"
 )
 
-// concrete reports whether in is one media type, without parameters, rather than a range such as text/*:
+// Concrete reports whether in is one media type, without parameters, rather than a range such as text/*:
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-8.3.1
-func concrete(in Location) bool {
+func Concrete(in Location) bool {
 	media, parameters, err := mime.ParseMediaType(string(in))
 	return err == nil && media == string(in) && len(parameters) == 0 && strings.Contains(media, "/") && !strings.Contains(media, "*")
 }
 
-func textual(in Location) bool {
+func Textual(in Location) bool {
 	return strings.HasPrefix(string(in), "text/")
 }
 
@@ -117,7 +121,7 @@ func (in Location) payload(value any) ([]byte, string, error) {
 		data, err := json.Marshal(value)
 		return data, string(JSON), err
 	}
-	if textual(in) {
+	if Textual(in) {
 		text, err := scalar(value)
 		return []byte(text), mime.FormatMediaType(string(in), map[string]string{"charset": "utf-8"}), err
 	}
@@ -152,16 +156,59 @@ func sendable(name, path string, parameters []Parameter) error {
 		return fmt.Errorf("operation %s: path %q does not begin with \"/\"", name, path)
 	}
 	for _, p := range parameters {
-		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !concrete(p.In) {
+		if !slices.Contains([]Location{Path, Header, Query, DeepObject, Cookie, Form}, p.In) && !Concrete(p.In) {
 			return fmt.Errorf("operation %s: parameter %q has unknown location %q", name, p.Name, p.In)
 		}
 		for field, style := range p.Fields {
-			if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, style.In) && (p.In != Multipart || !concrete(style.In)) {
+			if !slices.Contains([]Location{Query, DeepObject, JSON, Text}, style.In) && (p.In != Multipart || !Concrete(style.In)) {
 				return fmt.Errorf("operation %s: field %q has unknown location %q", name, field, style.In)
 			}
 		}
 	}
 	return nil
+}
+
+// Subscription is an HTTP GET whose answer is a server-sent event stream. A client reopens a subscription whenever its
+// connection drops, so opening one must be [safe]. Each event delivers the object OpenAPI 3.2 makes of a
+// [server-sent event].
+//
+// [safe]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1
+// [server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
+type Subscription struct {
+	core.EventType
+	Server     string        `json:"server,omitempty"`
+	Path       string        `json:"path"`
+	Parameters []Parameter   `json:"parameters,omitempty"`
+	Security   core.Security `json:"security,omitempty"`
+}
+
+func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
+	var subscriptions []Subscription
+	if err := json.Unmarshal(data, &subscriptions); err != nil {
+		return nil, err
+	}
+	decoded := make([]core.Subscription, len(subscriptions))
+	for i, s := range subscriptions {
+		if err := sendable(s.Name, s.Path, s.Parameters); err != nil {
+			return nil, err
+		}
+		decoded[i] = s
+	}
+	return decoded, nil
+}
+
+func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {
+	return Operation{Server: s.Server, Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
+}
+
+func (s Subscription) Replays() bool { return true }
+
+func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
+	return json.Marshal(struct {
+		Data  string `json:"data"`
+		Event string `json:"event,omitempty"`
+		ID    string `json:"id,omitempty"`
+	}{item.Data, item.Type, item.ID})
 }
 
 // Annotations follow HTTP's method semantics: GET, HEAD and OPTIONS are safe, PUT and DELETE idempotent.
@@ -226,7 +273,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 		}
 	}
 	var missing error
-	r.Path = placeholder.ReplaceAllStringFunc(o.Path, func(field string) string {
+	r.Path = Placeholder.ReplaceAllStringFunc(o.Path, func(field string) string {
 		name := strings.Trim(field, "{}")
 		value, ok := paths[name]
 		if !ok && missing == nil {

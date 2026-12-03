@@ -879,6 +879,103 @@ func answer(t *testing.T, request *http.Request, reply any) int {
 	return response.StatusCode
 }
 
+// TestOpenCollection serves an OpenCollection's HTTP requests: a variable that begins a URL is a server input whose
+// default the collection's environment sets, path and query parameters and headers are arguments, a request that
+// inherits auth sends its folder's or the collection's, one that names none sends none, multipart file parts match
+// their content types, and invalid requests are omitted in source order without blocking valid ones.
+func TestOpenCollection(t *testing.T) {
+	requests := make(chan *http.Request, 3)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		requests <- r
+		fmt.Fprint(w, `{}`)
+	}))
+	defer upstream.Close()
+	const collection = `info: {name: Shop, version: '2'}
+opencollection: 1.0.0
+tags: [shop]
+config:
+  environments: [{name: Production, variables: [{name: baseUrl, value: 'https://shop.example.test/api'}]}]
+request:
+  headers: [{name: X-Client, value: om}, {name: Authorization, value: ignored}]
+  auth: {type: bearer, token: '{{token}}'}
+items:
+  - info: {name: LocalHealth, type: http}
+    http: {method: GET, url: 'http://localhost:8080/health'}
+  - info: {name: Orders, type: folder}
+    items:
+      - info: {name: getOrder, type: http}
+        http:
+          method: GET
+          url: '{{baseUrl}}/orders/:id?verbose=true'
+          params: [{name: id, value: '', type: path, description: Order id}, {name: verbose, value: 'true', type: query}]
+          auth: inherit
+      - info: {name: createOrder, type: http}
+        http: {method: POST, url: '{{baseUrl}}/orders', body: {type: json, data: '{"sku": "a1"}'}}
+      - info: {name: getOrderOtherHost, type: http}
+        http: {method: GET, url: 'https://alt.example.test/orders/{{id}}'}
+  - info: {name: Uploads, type: folder}
+    request:
+      auth: {type: apikey, key: X-Upload-Key, placement: header}
+    items:
+      - info: {name: uploadReceipt, type: http}
+        http:
+          method: POST
+          url: '{{baseUrl}}/receipts'
+          auth: inherit
+          body:
+            type: multipart-form
+            data:
+              - {name: receipt, type: file, contentType: image/png}
+              - {name: note, type: file, contentType: text/plain}
+  - info: {name: Search, type: graphql}
+  - info: {name: Ping, type: http}
+    http: {method: GET, url: /ping}
+`
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(collection)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var omitted []string
+	for _, omission := range compiled.Omitted {
+		omitted = append(omitted, omission.Operation)
+	}
+	document := compiled.Document
+	if document.Server != "{OM_BASEURL}" || *document.Inputs[0].Default != "https://shop.example.test/api" || !slices.Equal(omitted, []string{"LocalHealth", "Search", "Ping"}) {
+		t.Fatalf("server %q, inputs %+v, omitted %v", document.Server, document.Inputs, compiled.Omitted)
+	}
+	inputs := map[string]string{"OM_BASEURL": upstream.URL + "/api", "OM_TOKEN": "secret", "OM_X_UPLOAD_KEY": "up"}
+	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
+	session, _ := connect(t, document, lookup, upstream.Client().Transport)
+	for name, arguments := range map[string]map[string]any{
+		"getOrder":      {"id": "42", "verbose": "true", "X-Client": "om"},
+		"createOrder":   {"body": map[string]any{"sku": "b2"}},
+		"uploadReceipt": {"body": map[string]any{"receipt": "cG5n", "note": "hello"}},
+	} {
+		if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: arguments}); err != nil || result.IsError {
+			t.Fatalf("%s: %+v, %v", name, result, err)
+		}
+		r := <-requests
+		body, _ := io.ReadAll(r.Body)
+		if name == "uploadReceipt" {
+			if r.Header.Get("X-Upload-Key") != "up" || r.Header.Get("Authorization") != "" ||
+				!bytes.Contains(body, []byte("Content-Type: image/png")) || !bytes.Contains(body, []byte("png")) ||
+				!bytes.Contains(body, []byte("Content-Type: text/plain; charset=utf-8")) || !bytes.Contains(body, []byte("\r\n\r\nhello\r\n")) {
+				t.Fatalf("uploadReceipt sent key=%q auth=%q body=%q", r.Header.Get("X-Upload-Key"), r.Header.Get("Authorization"), body)
+			}
+			continue
+		}
+		got := r.Method + " " + r.URL.RequestURI() + " " + r.Header.Get("Authorization") + " " + r.Header.Get("X-Client") + " " + string(body)
+		if want := map[string]string{
+			"getOrder":    "GET /api/orders/42?verbose=true Bearer secret om ",
+			"createOrder": `POST /api/orders   {"sku":"b2"}`,
+		}[name]; got != want {
+			t.Fatalf("%s sent %q, want %q", name, got, want)
+		}
+	}
+}
+
 // TestLargeOutputSchema serves a tool whose output schema is larger than a page of tools/list only with the definition
 // it references, as its input schema is: it is listed without the output schema, and its results are still structured
 // and checked against it.

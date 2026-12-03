@@ -13,7 +13,7 @@ import (
 
 	"github.com/holon-sh/om/internal/core"
 	"github.com/holon-sh/om/internal/graphql"
-	"github.com/holon-sh/om/internal/openapi"
+	"github.com/holon-sh/om/internal/rest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -72,8 +72,8 @@ type protocol struct {
 }
 
 var (
-	openAPI = protocol{key: "openapi", name: "OpenAPI", version: openapi.Format, oldest: openapi.Oldest, decode: openapi.Decode, decodeEvents: openapi.DecodeEvents,
-		servers: openapi.Servers}
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: rest.Format, oldest: rest.Oldest, decode: rest.Decode, decodeEvents: rest.DecodeEvents,
+		servers: rest.Servers}
 	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
 		servers: func(*core.Catalog) []string { return nil }}
 )

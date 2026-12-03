@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/holon-sh/om/internal/collection"
 	"github.com/holon-sh/om/internal/core"
 	"github.com/holon-sh/om/internal/graphql"
 	"github.com/holon-sh/om/internal/openapi"
+	"github.com/holon-sh/om/internal/rest"
 )
 
 // Source is what om compiles: an [OpenAPI] document, or a [GraphQL] API and its trusted documents.
@@ -17,14 +19,19 @@ type Source interface {
 	draft(ctx context.Context) (core.Draft, protocol, error)
 }
 
-// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document, or a [Swagger 2.0] document, which om reads as the OpenAPI 3.0
-// document it converts to. Its first server is the Document's server, and its security schemes are the credentials each
-// operation sends.
+// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document, a [Swagger 2.0] document, or an [OpenCollection] 1 document. Its
+// first server is the Document's server, and its security schemes are the credentials each operation sends.
+//
+// Each HTTP request of an OpenCollection is an operation, named after the request, that sends its path and query
+// parameters and its headers and body as arguments, and its auth: none when it names none, since inherit is an auth
+// value of its own, and when it inherits, its innermost folder's, else the collection's. A variable that begins a
+// request's URL is an input whose default is the variable's value; a request whose URL names no host is left out.
 //
 // A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
 // [describes a server-sent event].
 //
 // [Swagger 2.0]: https://spec.openapis.org/oas/v2.0.html
+// [OpenCollection]: https://schema.opencollection.com/opencollection/v1.0.0.json
 // [describes a server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type OpenAPI struct {
 	// Data is the document, as JSON or YAML.
@@ -106,6 +113,10 @@ func securityOf(credential Credential) (core.Security, []core.Need, error) {
 }
 
 func (o OpenAPI) draft(ctx context.Context) (core.Draft, protocol, error) {
+	if rest.Sniff(o.Data) == rest.KindOpenCollection {
+		draft, err := collection.Draft(o.Data)
+		return draft, openAPI, err
+	}
 	draft, err := openapi.Draft(ctx, o.Data, o.Location, o.Transport)
 	return draft, openAPI, err
 }

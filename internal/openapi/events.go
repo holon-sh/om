@@ -12,50 +12,8 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om/internal/rest"
 )
-
-// Subscription is an operation whose answer is an event stream. It is always a GET: a client reopens a subscription
-// whenever its connection drops, so opening one must be [safe]. Each event delivers the object OpenAPI 3.2 makes of a
-// [server-sent event], which the itemSchema describes, or genericEvent without one.
-//
-// [safe]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.1
-// [server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
-type Subscription struct {
-	core.EventType
-	Server     string        `json:"server,omitempty"`
-	Path       string        `json:"path"`
-	Parameters []Parameter   `json:"parameters,omitempty"`
-	Security   core.Security `json:"security,omitempty"`
-}
-
-func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
-	var subscriptions []Subscription
-	if err := json.Unmarshal(data, &subscriptions); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Subscription, len(subscriptions))
-	for i, s := range subscriptions {
-		if err := sendable(s.Name, s.Path, s.Parameters); err != nil {
-			return nil, err
-		}
-		decoded[i] = s
-	}
-	return decoded, nil
-}
-
-func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {
-	return Operation{Server: s.Server, Method: http.MethodGet, Path: s.Path, Parameters: s.Parameters, Security: s.Security}.Request(arguments)
-}
-
-func (s Subscription) Replays() bool { return true }
-
-func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
-	return json.Marshal(struct {
-		Data  string `json:"data"`
-		Event string `json:"event,omitempty"`
-		ID    string `json:"id,omitempty"`
-	}{item.Data, item.Type, item.ID})
-}
 
 var genericEvent = map[string]any{
 	"type":     "object",
@@ -67,7 +25,7 @@ var genericEvent = map[string]any{
 	},
 }
 
-func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (event *Subscription, isTool bool, err error) {
+func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (event *rest.Subscription, isTool bool, err error) {
 	if method != http.MethodGet {
 		return nil, true, nil
 	}
@@ -102,7 +60,7 @@ func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Op
 		return nil, false, err
 	}
 	payloadSchema, err := json.Marshal(payload)
-	return &Subscription{
+	return &rest.Subscription{
 		EventType: core.EventType{Name: sent.Name, Description: cmp.Or(sent.Description, sent.Title), InputSchema: sent.InputSchema, PayloadSchema: payloadSchema},
 		Server:    sent.Server, Path: path, Parameters: sent.Parameters, Security: sent.Security,
 	}, isTool, err
