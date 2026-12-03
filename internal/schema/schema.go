@@ -1,14 +1,35 @@
 package schema
 
 import (
-	"bytes"
 	"encoding/json"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"errors"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+var (
+	errOversizedNumber = errors.New("a number has too many digits or too large an exponent")
+	unmarshalOptions   = jsonv2.JoinOptions(
+		jsontext.AllowDuplicateNames(true),
+		jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, dst *any) error {
+			if dec.PeekKind() != '0' {
+				return errors.ErrUnsupported
+			}
+			tok, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			num := json.Number(tok.String())
+			if oversizedNumber(num) {
+				return errOversizedNumber
+			}
+			*dst = num
+			return nil
+		})),
+	)
 )
 
 // Unmarshal decodes JSON for the validator, keeping every digit of its numbers. It refuses a number of more than 1000
@@ -19,22 +40,19 @@ import (
 //
 // [RFC 8259]: https://www.rfc-editor.org/rfc/rfc8259#section-6
 func Unmarshal(data []byte) (any, error) {
-	value, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
-	if err == nil && oversized(value) {
-		err = errors.New("a number has too many digits or too large an exponent")
+	var value any
+	if err := jsonv2.Unmarshal(data, &value, unmarshalOptions); err != nil {
+		return nil, err
 	}
-	return value, err
+	return value, nil
 }
 
-func oversized(value any) bool {
-	switch value := value.(type) {
-	case map[string]any:
-		return slices.ContainsFunc(slices.Collect(maps.Values(value)), oversized)
-	case []any:
-		return slices.ContainsFunc(value, oversized)
-	case json.Number:
-		_, exponent, _ := strings.Cut(strings.ToLower(string(value)), "e")
-		return len(value) > 1000 || len(strings.TrimLeft(exponent, "+-0")) > 3
+func oversizedNumber(value json.Number) bool {
+	if len(value) > 1000 {
+		return true
+	}
+	if i := strings.IndexAny(string(value), "eE"); i >= 0 {
+		return len(strings.TrimLeft(string(value[i+1:]), "+-0")) > 3
 	}
 	return false
 }
