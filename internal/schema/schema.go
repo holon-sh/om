@@ -6,7 +6,9 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"strings"
+	"time"
 
+	"github.com/dlclark/regexp2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -57,11 +59,35 @@ func oversizedNumber(value json.Number) bool {
 	return false
 }
 
+type ecmaRegexp regexp2.Regexp
+
+func (r *ecmaRegexp) MatchString(s string) bool {
+	matched, err := (*regexp2.Regexp)(r).MatchString(s)
+	return err == nil && matched
+}
+
+func (r *ecmaRegexp) String() string { return (*regexp2.Regexp)(r).String() }
+
+// compileRegexp compiles patterns with the [ECMA-262] dialect that [JSON Schema 2020-12 §6.4] specifies, bounded by
+// MatchTimeout so a backtracking pattern cannot stall validation.
+//
+// [ECMA-262]: https://262.ecma-international.org/
+// [JSON Schema 2020-12 §6.4]: https://json-schema.org/draft/2020-12/json-schema-core#section-6.4
+func compileRegexp(pattern string) (jsonschema.Regexp, error) {
+	re, err := regexp2.Compile(pattern, regexp2.ECMAScript)
+	if err != nil {
+		return nil, err
+	}
+	re.MatchTimeout = 50 * time.Millisecond
+	return (*ecmaRegexp)(re), nil
+}
+
 // NewCompiler is a JSON Schema 2020-12 compiler that loads only the metaschemas embedded in it. By default it would
 // open the files a schema names.
 func NewCompiler() *jsonschema.Compiler {
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.UseLoader(jsonschema.SchemeURLLoader{})
+	compiler.UseRegexpEngine(compileRegexp)
 	return compiler
 }
