@@ -111,9 +111,9 @@ type Offer struct {
 // recommends, and the first that is a description is the only offer.
 //
 // A response is a description when its status is 200 and either its media type is an OpenAPI one
-// ([REST API Media Types §2.1]) or its first 64 KiB start an [OpenAPI Object] with a 3.x version; no more of a response
-// is read. Offers makes at most 8 requests, none of them twice. A failed request is skipped, so the offers are what was
-// found before ctx ended.
+// ([REST API Media Types §2.1]) or its first 64 KiB start an [OpenAPI Object] with a 3.x version or a
+// [Swagger Object]; no more of a response is read. Offers makes at most 8 requests, none of them twice. A failed
+// request is skipped, so the offers are what was found before ctx ended.
 //
 // [RFC 8631 §4.2]: https://www.rfc-editor.org/rfc/rfc8631.html#section-4.2
 // [RFC 9727 §3]: https://www.rfc-editor.org/rfc/rfc9727.html#section-3
@@ -124,6 +124,7 @@ type Offer struct {
 // [OAS §4.3]: https://spec.openapis.org/oas/v3.1.1.html#openapi-description-structure
 // [REST API Media Types §2.1]: https://datatracker.ietf.org/doc/html/draft-ietf-httpapi-rest-api-mediatypes-09#section-2.1
 // [OpenAPI Object]: https://spec.openapis.org/oas/v3.1.1.html#openapi-object
+// [Swagger Object]: https://spec.openapis.org/oas/v2.0.html#swagger-object
 func Offers(ctx context.Context, transport http.RoundTripper, target Target) []Offer {
 	c := crawl{ctx: ctx, transport: transport, requested: map[string]bool{}}
 	given, ok := c.sniff(target.URL())
@@ -194,10 +195,12 @@ var openAPIMediaTypes = []string{
 }
 
 // openAPIStart matches a JSON or YAML document whose first member is the openapi field of an [OpenAPI Object] with a
-// 3.x version.
+// 3.x version, or the swagger field of a [Swagger Object], the string "2.0".
 //
 // [OpenAPI Object]: https://spec.openapis.org/oas/v3.1.1.html#openapi-object
-var openAPIStart = regexp.MustCompile(`\A(?:\s|#.*\n|---)*\{?\s*["']?openapi["']?\s*:\s*["']?3\.`)
+// [Swagger Object]: https://spec.openapis.org/oas/v2.0.html#swagger-object
+var openAPIStart = regexp.MustCompile(
+	`\A(?:\s|#.*\n|---)*\{?\s*["']?(?:openapi["']?\s*:\s*["']?3\.|swagger["']?\s*:\s*["']2\.0["'])`)
 
 // describes reports whether r is an OpenAPI description, judged by its media type and the start of its body alone.
 func (r response) describes() bool {

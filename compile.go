@@ -17,12 +17,14 @@ type Source interface {
 	draft(ctx context.Context) (core.Draft, protocol, error)
 }
 
-// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document. Its first server is the Document's server, and its security schemes
-// are the credentials each operation sends.
+// OpenAPI is an OpenAPI 3.0, 3.1 or 3.2 document, or a [Swagger 2.0] document, which om reads as the OpenAPI 3.0
+// document it converts to. Its first server is the Document's server, and its security schemes are the credentials each
+// operation sends.
 //
 // A GET whose 2xx response is a text/event-stream is an event type, whose payload is one event as OpenAPI 3.2
 // [describes a server-sent event].
 //
+// [Swagger 2.0]: https://spec.openapis.org/oas/v2.0.html
 // [describes a server-sent event]: https://spec.openapis.org/oas/v3.2.0.html#special-considerations-for-server-sent-events
 type OpenAPI struct {
 	// Data is the document, as JSON or YAML.
