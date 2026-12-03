@@ -256,9 +256,6 @@ func writeGridChart(g gridSpec) {
 		fmt.Fprintf(&svg, `<style>@keyframes cam{%s}@keyframes pop{from{opacity:0}to{opacity:1}}@keyframes leg{from{opacity:0;transform:translateX(4px)}to{opacity:1;transform:translateX(0)}}.cam{transform-origin:%.0fpx %.0fpx;animation:cam %ss cubic-bezier(0.32,0.72,0,1) forwards}.pop{opacity:0;animation:pop 0.55s ease-out forwards}.leg{opacity:0;animation:leg 0.45s ease-out forwards}@media (prefers-reduced-motion:reduce){.cam,.pop,.leg{animation:none!important;opacity:1!important;transform:none!important}}</style>`+"\n",
 			g.camKeyfr, pad, pad, seconds(g.duration))
 
-		// Outer border around the square grid viewport
-		fmt.Fprintf(&svg, `<rect x="4" y="4" width="%.0f" height="%.0f" rx="4" fill="none" stroke="%s" stroke-width="1"/>`+"\n", boxDisp, boxDisp, t.grid)
-
 		// Nested SVG clips the zoomed-in camera strictly inside the square frame
 		fmt.Fprintf(&svg, `<svg x="4" y="4" width="%.0f" height="%.0f" viewBox="0 0 %.1f %.1f" overflow="hidden">`+"\n", boxDisp, boxDisp, inner, inner)
 		svg.WriteString("<defs>\n")
