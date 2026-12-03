@@ -25,29 +25,25 @@ func (c *Catalog) compiler() compiler {
 	return compiler{direction("urn:om:input", false), direction("urn:om:output", true)}
 }
 
-// compiled is the catalog's tools and event types: those [Finish] compiled, or, for a decoded model, compiled now.
-func (c *Catalog) compiled() (map[string]tool, map[string]eventType, error) {
-	if c.tools != nil {
-		return c.tools, c.events, nil
+func (c *Catalog) check() (map[string]eventType, error) {
+	if c.checked {
+		return c.events, nil
 	}
 	compiler := c.compiler()
-	tools, err := compileEach(c.Operations, "tool", operationName, compiler.compile)
-	if err != nil {
-		return nil, nil, err
+	if _, err := compileEach(c.Operations, "tool", operationName, compiler.checkOperation); err != nil {
+		return nil, err
 	}
-	events, err := compileEach(c.Events, "event type", subscriptionName, compiler.subscription)
-	return tools, events, err
+	return compileEach(c.Events, "event type", subscriptionName, compiler.subscription)
 }
 
 func operationName(o Operation) string { return o.Listing().Name }
 
 func subscriptionName(s Subscription) string { return s.Listing().Name }
 
-// compile is the tool that serves o. id must be unique among the operations c compiles.
-func (c compiler) compile(o Operation, id string) (tool, error) {
+func (c compiler) checkOperation(o Operation, id string) (Operation, error) {
 	listing := o.Listing()
-	input, output, err := c.schemas(listing.Name, id, listing.InputSchema, "output", listing.OutputSchema)
-	return tool{o, input, output}, err
+	_, _, err := c.schemas(listing.Name, id, listing.InputSchema, "output", listing.OutputSchema)
+	return o, err
 }
 
 func (c compiler) subscription(s Subscription, id string) (eventType, error) {
@@ -101,10 +97,18 @@ func (d direction) compile(root json.RawMessage, id string) (*jsonschema.Schema,
 	if err != nil {
 		return nil, err
 	}
+	location := d.base + "/" + id
+	if len(reached) == 0 {
+		d.definitions.prune(value, d.result)
+		local := schema.NewCompiler()
+		if err := local.AddResource(location, value); err != nil {
+			return nil, err
+		}
+		return local.Compile(location)
+	}
 	for name := range reached {
 		d.sound[name] = true
 	}
-	location := d.base + "/" + id
 	if err := d.add(location, value); err != nil {
 		return nil, err
 	}
