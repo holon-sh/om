@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -58,12 +60,26 @@ func main() {
 	}
 	flags.Parse(os.Args[2:])
 	ctx := context.Background()
+	_, gogc := os.LookupEnv("GOGC")
+	_, limit := os.LookupEnv("GOMEMLIMIT")
+	if !gogc && !limit {
+		debug.SetGCPercent(70)
+	}
 	compiled, err := compile(ctx, flags.Args(), schema, *bearer, header)
 	if errors.Is(err, errUsage) {
 		flags.Usage()
 		os.Exit(2)
 	}
 	if err == nil {
+		if !gogc && !limit {
+			// Reuse already-reserved memory for stateless serving, bounded by a [soft memory limit].
+			//
+			// [soft memory limit]: https://tip.golang.org/doc/gc-guide#Memory_limit
+			var stats runtime.MemStats
+			runtime.ReadMemStats(&stats)
+			debug.SetMemoryLimit(max(int64(stats.Sys), 96<<20))
+			debug.SetGCPercent(500)
+		}
 		err = serve(compiled, search)
 	}
 	if err != nil {
