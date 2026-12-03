@@ -108,8 +108,8 @@ func main() {
 
 	charts := []chartSpec{
 		{file: "benchmark", rows: makeRows(0, false), cut: 5.0, pace: 1.0, format: formatTime},
-		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, format: formatRate},
-		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, format: formatCPU},
+		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, static: true, format: formatRate},
+		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, static: true, format: formatCPU},
 		{file: "benchmark-memory", rows: makeRows(3, false), cut: 1024.0, stacked: true, static: true, format: formatMemory},
 		{
 			file:    "benchmark-context",
