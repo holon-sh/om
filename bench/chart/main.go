@@ -24,10 +24,6 @@ var themes = map[string]theme{
 }
 
 const (
-	width, left, right = 760, 232, 128
-	top, row, bar      = 12, 38, 20
-	plot               = width - left - right
-
 	pause = 0.2  // seconds the break takes to appear
 	whole = 30.0 // seconds by which a bar past the cut is drawn
 	fps   = 30.0 // the most often a figure changes
@@ -39,11 +35,12 @@ type entry struct {
 }
 
 type chartSpec struct {
-	file   string
-	rows   []entry
-	cut    float64 // 0 means scale to the longest bar
-	pace   float64 // seconds per unit; 0 means 2.5s for the full scale
-	format func(float64) string
+	file    string
+	rows    []entry
+	cut     float64 // 0 means scale to the longest bar
+	pace    float64 // seconds per unit; 0 means 2.5s for the full scale
+	stacked bool    // place each server name above its bar for half-width two-column charts
+	format  func(float64) string
 }
 
 func main() {
@@ -110,12 +107,13 @@ func main() {
 
 	charts := []chartSpec{
 		{file: "benchmark", rows: makeRows(0, false), cut: 5.0, pace: 1.0, format: formatTime},
-		{file: "benchmark-concurrency", rows: makeRows(1, true), format: formatRate},
-		{file: "benchmark-cpu", rows: makeRows(2, true), format: formatCPU},
-		{file: "benchmark-memory", rows: makeRows(3, false), cut: 500.0, format: formatMemory},
+		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, format: formatRate},
+		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, format: formatCPU},
+		{file: "benchmark-memory", rows: makeRows(3, false), cut: 500.0, stacked: true, format: formatMemory},
 		{
-			file: "benchmark-context",
-			cut:  1e6,
+			file:    "benchmark-context",
+			cut:     1e6,
+			stacked: true,
 			rows: []entry{
 				{"holon-sh/om", 291},
 				{"matthewhand/mcp-openapi-proxy", 90_942},
@@ -126,8 +124,9 @@ func main() {
 			format: formatTokens,
 		},
 		{
-			file: "benchmark-startup",
-			cut:  2_000,
+			file:    "benchmark-startup",
+			cut:     2_000,
+			stacked: true,
 			rows: []entry{
 				{"ivo-toby/mcp-openapi-server", 199},
 				{"holon-sh/om", 673},
@@ -148,6 +147,14 @@ func main() {
 }
 
 func writeChart(c chartSpec) {
+	width, left, right := 760, 232, 128
+	top, rowH, barH := 12, 38, 20
+	if c.stacked {
+		width, left, right = 420, 4, 128
+		top, rowH, barH = 10, 48, 18
+	}
+	plot := width - left - right
+
 	scale := c.cut
 	if scale == 0 {
 		for _, r := range c.rows {
@@ -161,41 +168,53 @@ func writeChart(c chartSpec) {
 
 	for mode, t := range themes {
 		var svg strings.Builder
-		height := top + row*len(c.rows) + 12
+		height := top + rowH*len(c.rows) + 8
 		fmt.Fprintf(&svg, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" width="%d" height="%d" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">`+"\n",
 			width, height, width, height)
 		svg.WriteString(`<style>.f{opacity:0}@keyframes on{from,to{opacity:1}}@keyframes off{from,to{opacity:0}}` +
 			`@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>` + "\n")
-		fmt.Fprintf(&svg, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s"/>`+"\n", left, top-4, left, top+row*len(c.rows)+4, t.grid)
+		if !c.stacked {
+			fmt.Fprintf(&svg, `<line x1="%d" y1="%d" x2="%d" y2="%d" stroke="%s"/>`+"\n", left, top-4, left, top+rowH*len(c.rows)+4, t.grid)
+		}
 
 		for i, item := range c.rows {
-			y, fill, weight := float64(top+row*i+(row-bar)/2), t.others, 400
+			fill, weight := t.others, 400
 			if strings.HasPrefix(item.name, "holon-sh/om") {
 				fill, weight = t.om, 600
 			}
+			var y float64
+			if c.stacked {
+				labelY := float64(top + rowH*i + 14)
+				y = float64(top + rowH*i + 22)
+				fmt.Fprintf(&svg, `<text x="%d" y="%.1f" font-size="13" font-weight="%d" fill="%s">%s</text>`+"\n", left, labelY, weight, t.ink, item.name)
+				fmt.Fprintf(&svg, `<line x1="%d" y1="%.0f" x2="%d" y2="%.0f" stroke="%s"/>`+"\n", left, y-2, left, y+float64(barH)+2, t.grid)
+			} else {
+				y = float64(top + rowH*i + (rowH-barH)/2)
+				fmt.Fprintf(&svg, `<text x="%d" y="%.1f" font-size="14" font-weight="%d" fill="%s" text-anchor="end">%s</text>`+"\n", left-12, y+float64(barH)/2+4.5, weight, t.ink, item.name)
+			}
+
 			value := item.value
 			drawn := min(value, scale)
 			drawnDur := drawn * pace
-			length := max(drawn/scale*plot, 2)
+			length := max(drawn/scale*float64(plot), 2)
 			radius := min(4, length/2)
 			moves := []move{{0, -length}, {drawnDur, 0}}
 			end := drawnDur
 			if value > scale {
 				end = whole
 				rest := end - drawnDur - pause
-				length = plot + 30
+				length = float64(plot) + 30
 				moves = []move{{0, -length}, {drawnDur, -22}, {drawnDur + pause, -12}, {end, 0}}
-				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s" style="animation:grow %ss linear"/>`+"\n", left, y, plot+8, bar, fill, seconds(drawnDur))
+				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s" style="animation:grow %ss linear"/>`+"\n", left, y, plot+8, barH, fill, seconds(drawnDur))
 				for _, x := range []int{left + plot + 9, left + plot + 13} {
-					fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5" style="animation:off %ss"/>`+"\n", x, y+bar, bar, fill, seconds(drawnDur))
+					fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5" style="animation:off %ss"/>`+"\n", x, y+float64(barH), barH, fill, seconds(drawnDur))
 				}
 				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s" style="animation:grow %ss linear %ss backwards"/>`+"\n",
-					left+plot+18, y, length-plot-22, bar-8, length-plot-22, fill, seconds(rest), seconds(drawnDur+pause))
+					left+plot+18, y, length-float64(plot)-22, barH-8, length-float64(plot)-22, fill, seconds(rest), seconds(drawnDur+pause))
 			} else {
 				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s" style="animation:grow %ss linear"/>`+"\n",
-					left, y, length-radius, radius, radius, radius, radius, bar-2*radius, radius, radius, radius, radius, length-radius, fill, seconds(drawnDur))
+					left, y, length-radius, radius, radius, radius, radius, float64(barH)-2*radius, radius, radius, radius, radius, length-radius, fill, seconds(drawnDur))
 			}
-			fmt.Fprintf(&svg, `<text x="%d" y="%.1f" font-size="14" font-weight="%d" fill="%s" text-anchor="end">%s</text>`+"\n", left-12, y+bar/2+4.5, weight, t.ink, item.name)
 
 			fmt.Fprintf(&svg, `<style>@keyframes m%d{`, i)
 			for _, m := range moves {
@@ -207,7 +226,7 @@ func writeChart(c chartSpec) {
 			}
 			svg.WriteString("}</style>\n")
 			fmt.Fprintf(&svg, `<g transform="translate(%.1f %.1f)" font-size="13" font-weight="%d" fill="%s" stroke="%s" stroke-width="4" paint-order="stroke"><g style="animation:m%d %ss linear">`+"\n",
-				left+length+8, y+bar/2+4.5, weight, t.ink, t.page, i, seconds(end))
+				float64(left)+length+8, y+float64(barH)/2+4.5, weight, t.ink, t.page, i, seconds(end))
 			counts := figures(drawn, drawnDur, value, end, c.format)
 			for n, f := range counts {
 				next := end

@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 214" width="760" height="214" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 258" width="420" height="258" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
 <style>.f{opacity:0}@keyframes on{from,to{opacity:1}}@keyframes off{from,to{opacity:0}}@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
-<line x1="232" y1="8" x2="232" y2="206" stroke="#d1d9e0"/>
-<path d="M232 21h35.8a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-35.8z" fill="#818b98" style="animation:grow 0.249s linear"/>
-<text x="220" y="35.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">ivo-toby/mcp-openapi-server</text>
-<style>@keyframes m0{0.00%{transform:translateX(-39.8px)}100.00%{transform:translateX(0.0px)}}</style>
-<g transform="translate(279.8 35.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m0 0.249s linear">
+<text x="4" y="24.0" font-size="13" font-weight="400" fill="#1f2328">ivo-toby/mcp-openapi-server</text>
+<line x1="4" y1="30" x2="4" y2="52" stroke="#d1d9e0"/>
+<path d="M4 32h24.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-24.7z" fill="#818b98" style="animation:grow 0.249s linear"/>
+<style>@keyframes m0{0.00%{transform:translateX(-28.7px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(40.7 45.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m0 0.249s linear">
 <text class="f" style="animation:on 0.033s 0s">0.00 µs</text>
 <text class="f" style="animation:on 0.033s 0.033s">26.7 ms</text>
 <text class="f" style="animation:on 0.033s 0.067s">53.3 ms</text>
@@ -15,10 +15,11 @@
 <text class="f" style="animation:on 0.015s 0.233s">187 ms</text>
 <text style="animation:off 0.249s">199 ms</text>
 </g></g>
-<path d="M232 59h130.6a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-130.6z" fill="#2a78d6" style="animation:grow 0.841s linear"/>
-<text x="220" y="73.5" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">holon-sh/om</text>
-<style>@keyframes m1{0.00%{transform:translateX(-134.6px)}100.00%{transform:translateX(0.0px)}}</style>
-<g transform="translate(374.6 73.5)" font-size="13" font-weight="600" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m1 0.841s linear">
+<text x="4" y="72.0" font-size="13" font-weight="600" fill="#1f2328">holon-sh/om</text>
+<line x1="4" y1="78" x2="4" y2="100" stroke="#d1d9e0"/>
+<path d="M4 80h92.9a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-92.9z" fill="#2a78d6" style="animation:grow 0.841s linear"/>
+<style>@keyframes m1{0.00%{transform:translateX(-96.9px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(108.9 93.5)" font-size="13" font-weight="600" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m1 0.841s linear">
 <text class="f" style="animation:on 0.033s 0s">0.00 µs</text>
 <text class="f" style="animation:on 0.033s 0.033s">26.7 ms</text>
 <text class="f" style="animation:on 0.033s 0.067s">53.3 ms</text>
@@ -47,10 +48,11 @@
 <text class="f" style="animation:on 0.008s 0.833s">667 ms</text>
 <text style="animation:off 0.841s">673 ms</text>
 </g></g>
-<path d="M232 97h133.2a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-133.2z" fill="#818b98" style="animation:grow 0.858s linear"/>
-<text x="220" y="111.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">matthewhand/mcp-openapi-proxy</text>
-<style>@keyframes m2{0.00%{transform:translateX(-137.2px)}100.00%{transform:translateX(0.0px)}}</style>
-<g transform="translate(377.2 111.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m2 0.858s linear">
+<text x="4" y="120.0" font-size="13" font-weight="400" fill="#1f2328">matthewhand/mcp-openapi-proxy</text>
+<line x1="4" y1="126" x2="4" y2="148" stroke="#d1d9e0"/>
+<path d="M4 128h94.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-94.8z" fill="#818b98" style="animation:grow 0.858s linear"/>
+<style>@keyframes m2{0.00%{transform:translateX(-98.8px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(110.8 141.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m2 0.858s linear">
 <text class="f" style="animation:on 0.033s 0s">0.00 µs</text>
 <text class="f" style="animation:on 0.033s 0.033s">26.7 ms</text>
 <text class="f" style="animation:on 0.033s 0.067s">53.3 ms</text>
@@ -79,13 +81,14 @@
 <text class="f" style="animation:on 0.024s 0.833s">667 ms</text>
 <text style="animation:off 0.858s">686 ms</text>
 </g></g>
-<rect x="232" y="135" width="408" height="20" fill="#818b98" style="animation:grow 2.5s linear"/>
-<path d="M641 155l4 -20" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
-<path d="M645 155l4 -20" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
-<path d="M650 135h8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-8z" fill="#818b98" style="animation:grow 27.3s linear 2.7s backwards"/>
-<text x="220" y="149.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">PrefectHQ/fastmcp</text>
-<style>@keyframes m3{0.00%{transform:translateX(-430.0px)}8.33%{transform:translateX(-22.0px)}9.00%{transform:translateX(-12.0px)}100.00%{transform:translateX(0.0px)}}</style>
-<g transform="translate(670.0 149.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m3 30s linear">
+<text x="4" y="168.0" font-size="13" font-weight="400" fill="#1f2328">PrefectHQ/fastmcp</text>
+<line x1="4" y1="174" x2="4" y2="196" stroke="#d1d9e0"/>
+<rect x="4" y="176" width="296" height="18" fill="#818b98" style="animation:grow 2.5s linear"/>
+<path d="M301 194l4 -18" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
+<path d="M305 194l4 -18" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
+<path d="M310 176h8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-8z" fill="#818b98" style="animation:grow 27.3s linear 2.7s backwards"/>
+<style>@keyframes m3{0.00%{transform:translateX(-318.0px)}8.33%{transform:translateX(-22.0px)}9.00%{transform:translateX(-12.0px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(330.0 189.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m3 30s linear">
 <text class="f" style="animation:on 0.033s 0s">0.00 µs</text>
 <text class="f" style="animation:on 0.033s 0.033s">26.7 ms</text>
 <text class="f" style="animation:on 0.033s 0.067s">53.3 ms</text>
@@ -596,13 +599,14 @@
 <text class="f" style="animation:on 0.033s 29.967s">27.8 s</text>
 <text style="animation:off 30s">27.8 s</text>
 </g></g>
-<rect x="232" y="173" width="408" height="20" fill="#818b98" style="animation:grow 2.5s linear"/>
-<path d="M641 193l4 -20" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
-<path d="M645 193l4 -20" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
-<path d="M650 173h8a4 4 0 0 1 4 4v12a4 4 0 0 1 -4 4h-8z" fill="#818b98" style="animation:grow 27.3s linear 2.7s backwards"/>
-<text x="220" y="187.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">awslabs/mcp</text>
-<style>@keyframes m4{0.00%{transform:translateX(-430.0px)}8.33%{transform:translateX(-22.0px)}9.00%{transform:translateX(-12.0px)}100.00%{transform:translateX(0.0px)}}</style>
-<g transform="translate(670.0 187.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m4 30s linear">
+<text x="4" y="216.0" font-size="13" font-weight="400" fill="#1f2328">awslabs/mcp</text>
+<line x1="4" y1="222" x2="4" y2="244" stroke="#d1d9e0"/>
+<rect x="4" y="224" width="296" height="18" fill="#818b98" style="animation:grow 2.5s linear"/>
+<path d="M301 242l4 -18" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
+<path d="M305 242l4 -18" stroke="#818b98" stroke-width="1.5" style="animation:off 2.5s"/>
+<path d="M310 224h8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-8z" fill="#818b98" style="animation:grow 27.3s linear 2.7s backwards"/>
+<style>@keyframes m4{0.00%{transform:translateX(-318.0px)}8.33%{transform:translateX(-22.0px)}9.00%{transform:translateX(-12.0px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(330.0 237.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m4 30s linear">
 <text class="f" style="animation:on 0.033s 0s">0.00 µs</text>
 <text class="f" style="animation:on 0.033s 0.033s">26.7 ms</text>
 <text class="f" style="animation:on 0.033s 0.067s">53.3 ms</text>
