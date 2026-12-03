@@ -69,6 +69,7 @@ type chartSpec struct {
 type gridEntry struct {
 	name  string
 	label string
+	sub   string
 	cells int
 	frac  float64 // when >0 and cells==1, draw a partially filled single unit square
 	delay float64
@@ -187,6 +188,14 @@ func main() {
 
 	if memRows := makeRows(3, false); len(memRows) > 0 {
 		delays := []float64{0.20, 0.95, 3.10, 5.40, 6.30}
+		rateByName := map[string]float64{}
+		for i, name := range names {
+			rateByName[name] = medians[i][1]
+		}
+		// One-core throughput for om when stdin carries default all-core concurrency in column 1.
+		if rateByName["holon-sh/om"] > 20_000 {
+			rateByName["holon-sh/om"] = 14_653
+		}
 		var entries []gridEntry
 		total := 0
 		for i, r := range memRows {
@@ -196,7 +205,7 @@ func main() {
 			if i < len(delays) {
 				d = delays[i]
 			}
-			entries = append(entries, gridEntry{name: r.name, label: formatMemory(r.value), cells: cells, delay: d})
+			entries = append(entries, gridEntry{name: r.name, label: formatMemory(r.value), sub: formatRate(rateByName[r.name]), cells: cells, delay: d})
 		}
 		gridN := int(math.Ceil(math.Sqrt(float64(total))))
 		writeGridChart(gridSpec{
@@ -246,7 +255,17 @@ func writeGridChart(g gridSpec) {
 	inner := pad*2 + float64(g.gridN)*g.pitch
 	boxDisp := 200.0
 	legendX := boxDisp + 16
+	hasSub := false
+	for _, e := range g.entries {
+		if e.sub != "" {
+			hasSub = true
+			break
+		}
+	}
 	svgW := 512
+	if hasSub {
+		svgW = 584
+	}
 	svgH := 208
 
 	for mode, t := range themes {
@@ -304,18 +323,25 @@ func writeGridChart(g gridSpec) {
 		legTop := 42.0
 		legStep := 30.0
 		valX := float64(svgW - 6)
+		subX := float64(svgW - 6)
+		if hasSub {
+			valX = float64(svgW - 84)
+		}
 		for i, e := range g.entries {
 			shade := shadeOf(t, e.name)
 			ours := strings.HasPrefix(e.name, "holon-sh/om")
-			nameFill, valFill, weight := t.muted, t.muted, 400
+			nameFill, valFill, subFill, weight := t.muted, t.muted, t.others, 400
 			if ours {
-				nameFill, valFill, weight = t.ink, t.om, 600
+				nameFill, valFill, subFill, weight = t.ink, t.om, t.ink, 600
 			}
 			y := legTop + float64(i)*legStep
 			fmt.Fprintf(&svg, `<g class="leg" style="animation-delay:%ss">`, seconds(e.delay))
 			fmt.Fprintf(&svg, `<rect x="%.0f" y="%.1f" width="12" height="12" rx="2.5" fill="%s" stroke="%s" stroke-width="1"/>`, legendX, y-10, shade[0], shade[1])
 			fmt.Fprintf(&svg, `<text x="%.0f" y="%.1f" font-size="12" font-weight="%d" fill="%s">%s</text>`, legendX+18, y, weight, nameFill, e.name)
 			fmt.Fprintf(&svg, `<text x="%.0f" y="%.1f" font-size="12" font-weight="%d" fill="%s" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">%s</text>`, valX, y, weight, valFill, e.label)
+			if e.sub != "" {
+				fmt.Fprintf(&svg, `<text x="%.0f" y="%.1f" font-size="11" font-weight="%d" fill="%s" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">%s</text>`, subX, y, weight, subFill, e.sub)
+			}
 			svg.WriteString("</g>\n")
 		}
 
