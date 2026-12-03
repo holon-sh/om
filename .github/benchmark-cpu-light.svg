@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 214" width="760" height="214" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<style>.f{opacity:0}@keyframes on{from,to{opacity:1}}@keyframes off{from,to{opacity:0}}@keyframes grow{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<line x1="232" y1="8" x2="232" y2="206" stroke="#d1d9e0"/>
+<path d="M232 21h396.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-396.0z" fill="#2a78d6" style="animation:grow 2.5s linear"/>
+<text x="220" y="35.5" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">holon-sh/om</text>
+<style>@keyframes m0{0.00%{transform:translateX(-400.0px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(640.0 35.5)" font-size="13" font-weight="600" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m0 2.5s linear">
+<text class="f" style="animation:on 0.033s 0s">0/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.033s">199/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.067s">398/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.1s">597/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.133s">796/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.167s">995/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.2s">1,194/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.233s">1,393/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.267s">1,592/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.3s">1,791/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.333s">1,989/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.367s">2,188/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.4s">2,387/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.433s">2,586/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.467s">2,785/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.5s">2,984/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.533s">3,183/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.567s">3,382/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.6s">3,581/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.633s">3,780/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.667s">3,979/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.7s">4,178/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.733s">4,377/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.767s">4,576/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.8s">4,775/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.833s">4,974/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.867s">5,173/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.9s">5,372/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.933s">5,571/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.967s">5,769/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1s">5,968/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.033s">6,167/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.067s">6,366/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.1s">6,565/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.133s">6,764/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.167s">6,963/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.2s">7,162/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.233s">7,361/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.267s">7,560/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.3s">7,759/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.333s">7,958/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.367s">8,157/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.4s">8,356/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.433s">8,555/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.467s">8,754/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.5s">8,953/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.533s">9,152/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.567s">9,350/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.6s">9,549/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.633s">9,748/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.667s">9,947/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.7s">10,146/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.733s">10,345/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.767s">10,544/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.8s">10,743/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.833s">10,942/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.867s">11,141/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.9s">11,340/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.933s">11,539/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.967s">11,738/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2s">11,937/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.033s">12,136/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.067s">12,335/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.1s">12,534/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.133s">12,733/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.167s">12,932/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.2s">13,130/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.233s">13,329/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.267s">13,528/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.3s">13,727/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.333s">13,926/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.367s">14,125/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.4s">14,324/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.433s">14,523/CPU-s</text>
+<text class="f" style="animation:on 0.033s 2.467s">14,722/CPU-s</text>
+<text style="animation:off 2.5s">14,921/CPU-s</text>
+</g></g>
+<path d="M232 59h282.4a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-282.4z" fill="#818b98" style="animation:grow 1.79s linear"/>
+<text x="220" y="73.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">ivo-toby/mcp-openapi-server</text>
+<style>@keyframes m1{0.00%{transform:translateX(-286.4px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(526.4 73.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m1 1.79s linear">
+<text class="f" style="animation:on 0.033s 0s">0/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.033s">199/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.067s">398/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.1s">597/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.133s">796/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.167s">995/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.2s">1,194/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.233s">1,393/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.267s">1,592/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.3s">1,791/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.333s">1,989/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.367s">2,188/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.4s">2,387/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.433s">2,586/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.467s">2,785/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.5s">2,984/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.533s">3,183/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.567s">3,382/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.6s">3,581/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.633s">3,780/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.667s">3,979/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.7s">4,178/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.733s">4,377/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.767s">4,576/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.8s">4,775/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.833s">4,974/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.867s">5,173/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.9s">5,372/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.933s">5,571/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.967s">5,769/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1s">5,968/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.033s">6,167/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.067s">6,366/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.1s">6,565/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.133s">6,764/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.167s">6,963/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.2s">7,162/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.233s">7,361/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.267s">7,560/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.3s">7,759/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.333s">7,958/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.367s">8,157/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.4s">8,356/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.433s">8,555/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.467s">8,754/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.5s">8,953/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.533s">9,152/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.567s">9,350/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.6s">9,549/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.633s">9,748/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.667s">9,947/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.7s">10,146/CPU-s</text>
+<text class="f" style="animation:on 0.033s 1.733s">10,345/CPU-s</text>
+<text class="f" style="animation:on 0.023s 1.767s">10,544/CPU-s</text>
+<text style="animation:off 1.79s">10,684/CPU-s</text>
+</g></g>
+<path d="M232 97h26.0a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-26.0z" fill="#818b98" style="animation:grow 0.188s linear"/>
+<text x="220" y="111.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">matthewhand/mcp-openapi-proxy</text>
+<style>@keyframes m2{0.00%{transform:translateX(-30.0px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(270.0 111.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m2 0.188s linear">
+<text class="f" style="animation:on 0.033s 0s">0/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.033s">199/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.067s">398/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.1s">597/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.133s">796/CPU-s</text>
+<text class="f" style="animation:on 0.021s 0.167s">995/CPU-s</text>
+<text style="animation:off 0.188s">1,120/CPU-s</text>
+</g></g>
+<path d="M232 135h24.5a4.0 4.0 0 0 1 4.0 4.0v12.0a4.0 4.0 0 0 1 -4.0 4.0h-24.5z" fill="#818b98" style="animation:grow 0.178s linear"/>
+<text x="220" y="149.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">PrefectHQ/fastmcp</text>
+<style>@keyframes m3{0.00%{transform:translateX(-28.5px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(268.5 149.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m3 0.178s linear">
+<text class="f" style="animation:on 0.033s 0s">0/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.033s">199/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.067s">398/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.1s">597/CPU-s</text>
+<text class="f" style="animation:on 0.033s 0.133s">796/CPU-s</text>
+<text class="f" style="animation:on 0.011s 0.167s">995/CPU-s</text>
+<text style="animation:off 0.178s">1,062/CPU-s</text>
+</g></g>
+<path d="M232 173h1.0a1.0 1.0 0 0 1 1.0 1.0v18.0a1.0 1.0 0 0 1 -1.0 1.0h-1.0z" fill="#818b98" style="animation:grow 0s linear"/>
+<text x="220" y="187.5" font-size="14" font-weight="400" fill="#1f2328" text-anchor="end">awslabs/mcp</text>
+<style>@keyframes m4{0.00%{transform:translateX(-2.0px)}100.00%{transform:translateX(0.0px)}}</style>
+<g transform="translate(242.0 187.5)" font-size="13" font-weight="400" fill="#1f2328" stroke="#ffffff" stroke-width="4" paint-order="stroke"><g style="animation:m4 0s linear">
+<text class="f" style="animation:on 0s 0s">0/CPU-s</text>
+<text style="animation:off 0s">2/CPU-s</text>
+</g></g>
+</svg>
