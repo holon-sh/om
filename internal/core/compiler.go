@@ -91,6 +91,11 @@ func (d direction) compile(root json.RawMessage, id string) (*jsonschema.Schema,
 	if err != nil {
 		return nil, err
 	}
+	if !d.result {
+		if fields, ok := value.(map[string]any); !ok || fields["type"] != "object" {
+			return nil, errors.New(`input schema must have type "object"`)
+		}
+	}
 	// A listed schema carries every definition it reaches, and the compiler loads only those it validates with.
 	reached, err := schema.Reach(d.load, value)
 	if err != nil {

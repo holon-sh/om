@@ -112,10 +112,11 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 	if err != nil {
 		return nil, err
 	}
+	objectSchema := json.RawMessage(`{"type":"object"}`)
 	server := mcp.NewServer(implementation, options)
 	for _, t := range tools {
 		listing := t.Listing()
-		if err := addTool(server, &mcp.Tool{Name: listing.Name, InputSchema: listing.InputSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := addTool(server, &mcp.Tool{Name: listing.Name, InputSchema: objectSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			return t.call(ctx, upstream, request.Params.Arguments), nil
 		}); err != nil {
 			return nil, err
