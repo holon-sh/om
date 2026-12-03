@@ -239,12 +239,7 @@ func arguments(input *jsonschema.Schema, raw json.RawMessage) (json.RawMessage, 
 	if raw == nil {
 		raw = json.RawMessage("{}")
 	}
-	var values any
-	err := json.Unmarshal(raw, &values)
-	if err == nil {
-		err = input.Validate(values)
-	}
-	return raw, err
+	return raw, conforms(input, raw)
 }
 
 func conforms(result *jsonschema.Schema, data json.RawMessage) error {

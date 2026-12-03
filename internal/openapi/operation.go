@@ -9,71 +9,82 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om/internal/rest"
 )
 
-var toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
+func resolveServer(servers openapi3.Servers, location *url.URL) (string, []core.Need, error) {
+	server := &openapi3.Server{URL: "/"}
+	if len(servers) != 0 {
+		server = servers[0]
+	}
+	return rest.ResolveServer(server.URL, func(name string) (core.Input, bool) {
+		v := server.Variables[name]
+		if v == nil {
+			return core.Input{}, false
+		}
+		return core.Input{Default: &v.Default, Choices: v.Enum}, true
+	}, location)
+}
 
-func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string, ignored ...string) (Operation, []core.Need, error) {
+func operationServer(item *openapi3.PathItem, op *openapi3.Operation, location *url.URL, document string) (string, []core.Need, error) {
+	servers := item.Servers
+	if op.Servers != nil && len(*op.Servers) != 0 {
+		servers = *op.Servers
+	}
+	if len(servers) == 0 {
+		return "", nil, nil
+	}
+	server, inputs, err := resolveServer(servers, location)
+	if server == document {
+		server = ""
+	}
+	return server, inputs, err
+}
+
+func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string, ignored ...string) (rest.Operation, []core.Need, error) {
 	// A path key begins with a forward slash, as core.Request requires:
 	// https://spec.openapis.org/oas/v3.2.0.html#paths-object
 	if !strings.HasPrefix(path, "/") {
-		return Operation{}, nil, errors.New(`the path does not begin with "/"`)
+		return rest.Operation{}, nil, errors.New(`the path does not begin with "/"`)
 	}
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch:
-	default:
-		return Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
+	if !rest.ValidMethod(method) {
+		return rest.Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
 	}
 	server, variables, err := operationServer(item, op, builder.location, builder.server)
 	if err != nil {
-		return Operation{}, nil, err
+		return rest.Operation{}, nil, err
 	}
 	auth, inputs, err := compileSecurity(builder.doc, op)
 	if err != nil {
-		return Operation{}, nil, err
+		return rest.Operation{}, nil, err
 	}
 	inputs = append(inputs, variables...)
-	tool := Operation{
-		Tool:   core.Tool{Name: toolName(op, method, path), Title: op.Summary, Description: op.Description},
+	tool := rest.Operation{
+		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: op.Description},
 		Server: server, Method: method, Path: path, Security: auth,
 	}
-	properties := map[string]any{}
-	var required []string
-	argument := func(name string, shape any, description string, isRequired bool) error {
-		if _, taken := properties[name]; taken {
-			return fmt.Errorf("more than one parameter or request body maps to the tool argument %q", name)
-		}
-		if fields, ok := shape.(map[string]any); ok && description != "" {
-			fields["description"] = description
-		}
-		properties[name] = shape
-		if isRequired {
-			required = append(required, name)
-		}
-		return nil
-	}
+	var args rest.Args
 	for _, param := range effectiveParameters(item, op) {
-		if ignoreHeader(param, ignored) {
+		if param.In == openapi3.ParameterInHeader && rest.IgnoreHeader(param.Name, ignored...) {
 			continue
 		}
 		style, err := compileStyle(param)
 		if err != nil {
-			return Operation{}, nil, err
+			return rest.Operation{}, nil, err
 		}
 		shape, err := builder.convert(param.Schema)
 		if err != nil {
-			return Operation{}, nil, fmt.Errorf("parameter %q: %w", param.Name, err)
+			return rest.Operation{}, nil, fmt.Errorf("parameter %q: %w", param.Name, err)
 		}
-		if err := argument(param.Name, shape, param.Description, param.Required); err != nil {
-			return Operation{}, nil, err
+		if err := args.Add(param.Name, shape, param.Description, param.Required); err != nil {
+			return rest.Operation{}, nil, err
 		}
-		tool.Parameters = append(tool.Parameters, Parameter{Name: param.Name, Style: style})
+		tool.Parameters = append(tool.Parameters, rest.Parameter{Name: param.Name, Style: style})
 	}
 	// A GET or HEAD request body has no defined meaning, so a client SHOULD NOT send one unless the origin server has
 	// said it has a purpose. An optional body is left out; a required one is that statement, and is sent.
@@ -84,63 +95,43 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		in, content := bodyContent(body.Content)
 		switch {
 		case content == nil:
-			return Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), JSON, Form, Multipart)
-		case (in == Form || in == Multipart) && fieldless(content.Schema):
+			return rest.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), rest.JSON, rest.Form, rest.Multipart)
+		case (in == rest.Form || in == rest.Multipart) && fieldless(content.Schema):
 		default:
-			schema, parts := content.Schema, map[string]Location{}
+			schema, parts := content.Schema, map[string]rest.Location{}
 			switch {
-			case in == Multipart:
+			case in == rest.Multipart:
 				schema, parts = multipartSchema(schema, content.Encoding)
-			case in != JSON && in != Form && !textual(in):
+			case in != rest.JSON && in != rest.Form && !rest.Textual(in):
 				schema = encoded(schema, in)
 			}
 			shape, err := builder.convert(schema)
 			if err != nil {
-				return Operation{}, nil, fmt.Errorf("request body: %w", err)
+				return rest.Operation{}, nil, fmt.Errorf("request body: %w", err)
 			}
-			if err := argument("body", shape, body.Description, body.Required); err != nil {
-				return Operation{}, nil, err
+			if err := args.Add("body", shape, body.Description, body.Required); err != nil {
+				return rest.Operation{}, nil, err
 			}
-			if tool.Body = in == JSON; !tool.Body {
-				var fields map[string]Style
-				if in == Form || in == Multipart {
+			if tool.Body = in == rest.JSON; !tool.Body {
+				var fields map[string]rest.Style
+				if in == rest.Form || in == rest.Multipart {
 					if fields, err = compileFields(content.Encoding, parts); err != nil {
-						return Operation{}, nil, err
+						return rest.Operation{}, nil, err
 					}
 				}
-				tool.Parameters = append(tool.Parameters, Parameter{Name: "body", Style: Style{In: in}, Fields: fields})
+				tool.Parameters = append(tool.Parameters, rest.Parameter{Name: "body", Style: rest.Style{In: in}, Fields: fields})
 			}
 		}
 	}
-	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
-	if len(required) != 0 {
-		schema["required"] = required
-	}
 	result, err := resultSchema(builder, method, op)
 	if err != nil {
-		return Operation{}, nil, err
+		return rest.Operation{}, nil, err
 	}
-	tool.InputSchema, err = json.Marshal(schema)
+	tool.InputSchema, err = args.Marshal()
 	if err == nil && result != nil {
 		tool.OutputSchema, err = json.Marshal(result)
 	}
 	return tool, inputs, err
-}
-
-// toolName follows the MCP tool name format: https://github.com/modelcontextprotocol/modelcontextprotocol/issues/986
-func toolName(op *openapi3.Operation, method, path string) string {
-	name := op.OperationID
-	if name == "" {
-		name = strings.ToLower(method) + "_" + strings.TrimPrefix(path, "/")
-	}
-	name = toolNameChar.ReplaceAllString(name[:min(len(name), 128)], "_")
-	if slices.Contains([]string{
-		"constructor", "__defineGetter__", "__defineSetter__", "hasOwnProperty", "__lookupGetter__",
-		"__lookupSetter__", "isPrototypeOf", "propertyIsEnumerable", "toString", "valueOf", "__proto__", "toLocaleString",
-	}, name) {
-		name = "_" + name
-	}
-	return name
 }
 
 func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) []*openapi3.Parameter {
@@ -164,34 +155,29 @@ func effectiveParameters(item *openapi3.PathItem, op *openapi3.Operation) []*ope
 	})
 }
 
-func ignoreHeader(p *openapi3.Parameter, ignored []string) bool {
-	return p.In == openapi3.ParameterInHeader &&
-		slices.Contains(append([]string{"accept", "content-type", "authorization"}, ignored...), strings.ToLower(p.Name))
-}
-
 // styles are the styles om sends in each location, besides deepObject in a query.
 // https://spec.openapis.org/oas/v3.2.0.html#style-values
-var styles = map[Location]string{
-	Path: openapi3.SerializationSimple, Header: openapi3.SerializationSimple,
-	Query: openapi3.SerializationForm, Cookie: openapi3.SerializationForm,
+var styles = map[rest.Location]string{
+	rest.Path: openapi3.SerializationSimple, rest.Header: openapi3.SerializationSimple,
+	rest.Query: openapi3.SerializationForm, rest.Cookie: openapi3.SerializationForm,
 }
 
-func compileStyle(p *openapi3.Parameter) (Style, error) {
-	in := Location(p.In)
+func compileStyle(p *openapi3.Parameter) (rest.Style, error) {
+	in := rest.Location(p.In)
 	serialization, err := p.SerializationMethod()
 	switch {
 	case err != nil:
-		return Style{}, err
+		return rest.Style{}, err
 	case len(p.Content) != 0:
-		return Style{}, fmt.Errorf("%s parameter %q is described by content, which is unsupported", in, p.Name)
-	case in == Header && !core.SendableHeader(p.Name):
-		return Style{}, fmt.Errorf("header parameter %q cannot be sent", p.Name)
+		return rest.Style{}, fmt.Errorf("%s parameter %q is described by content, which is unsupported", in, p.Name)
+	case in == rest.Header && !core.SendableHeader(p.Name):
+		return rest.Style{}, fmt.Errorf("header parameter %q cannot be sent", p.Name)
 	case serialization.Style == styles[in]:
-		return Style{In: in, Explode: serialization.Explode}, nil
-	case in == Query && serialization.Style == openapi3.SerializationDeepObject && serialization.Explode:
-		return Style{In: DeepObject, Explode: true}, nil
+		return rest.Style{In: in, Explode: serialization.Explode}, nil
+	case in == rest.Query && serialization.Style == openapi3.SerializationDeepObject && serialization.Explode:
+		return rest.Style{In: rest.DeepObject, Explode: true}, nil
 	}
-	return Style{}, fmt.Errorf("%s parameter %q uses style %s, which is unsupported", in, p.Name, serialization.Style)
+	return rest.Style{}, fmt.Errorf("%s parameter %q uses style %s, which is unsupported", in, p.Name, serialization.Style)
 }
 
 // fieldless reports whether a form of schema admits no property. The only body it describes is empty, so its operation
@@ -204,10 +190,10 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
 }
 
-func bodyContent(content openapi3.Content) (Location, *openapi3.MediaType) {
-	var chosen Location
+func bodyContent(content openapi3.Content) (rest.Location, *openapi3.MediaType) {
+	var chosen rest.Location
 	for _, key := range slices.Sorted(maps.Keys(content)) {
-		if in := Location(key); rank(content, in) >= 0 && (chosen == "" || rank(content, in) < rank(content, chosen)) {
+		if in := rest.Location(key); rank(content, in) >= 0 && (chosen == "" || rank(content, in) < rank(content, chosen)) {
 			chosen = in
 		}
 	}
@@ -217,17 +203,17 @@ func bodyContent(content openapi3.Content) (Location, *openapi3.MediaType) {
 // rank orders the media types om sends a request body as, JSON, then a form, then a multipart form, then a text type,
 // then a type whose schema is raw binary, and is -1 for any other. A media range such as text/* names no type to send:
 // https://spec.openapis.org/oas/v3.2.0.html#media-types
-func rank(content openapi3.Content, in Location) int {
+func rank(content openapi3.Content, in rest.Location) int {
 	switch {
-	case in == JSON:
+	case in == rest.JSON:
 		return 0
-	case in == Form:
+	case in == rest.Form:
 		return 1
-	case in == Multipart:
+	case in == rest.Multipart:
 		return 2
-	case !concrete(in):
+	case !rest.Concrete(in):
 		return -1
-	case textual(in):
+	case rest.Textual(in):
 		return 3
 	case raw(content[string(in)].Schema):
 		return 4
@@ -250,7 +236,7 @@ func raw(schema *openapi3.SchemaRef) bool {
 
 // encoded is schema as the base64 string that carries raw binary of media type in in a JSON argument:
 // https://spec.openapis.org/oas/v3.2.0.html#working-with-binary-data
-func encoded(schema *openapi3.SchemaRef, in Location) *openapi3.SchemaRef {
+func encoded(schema *openapi3.SchemaRef, in rest.Location) *openapi3.SchemaRef {
 	var value openapi3.Schema
 	if schema != nil {
 		value = *schema.Value
@@ -264,17 +250,17 @@ func encoded(schema *openapi3.SchemaRef, in Location) *openapi3.SchemaRef {
 // ignored.
 //
 // [query parameter]: https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-for-rfc6570-style-serialization
-func compileFields(encodings openapi3.Encodings, parts map[string]Location) (map[string]Style, error) {
-	fields := map[string]Style{}
+func compileFields(encodings openapi3.Encodings, parts map[string]rest.Location) (map[string]rest.Style, error) {
+	fields := map[string]rest.Style{}
 	for name, in := range parts {
-		if !concrete(in) {
+		if !rest.Concrete(in) {
 			return nil, fmt.Errorf("request body property %q is binary of content type %s, which is not one media type", name, in)
 		}
-		fields[name] = Style{In: in}
+		fields[name] = rest.Style{In: in}
 	}
 	for _, name := range slices.Sorted(maps.Keys(encodings)) {
 		encoding := cmp.Or(encodings[name], &openapi3.Encoding{})
-		switch in := Location(encoding.ContentType); {
+		switch in := rest.Location(encoding.ContentType); {
 		case encoding.Style != "" || encoding.Explode != nil || encoding.AllowReserved:
 			style, err := compileStyle(&openapi3.Parameter{Name: name, In: openapi3.ParameterInQuery, Style: encoding.Style, Explode: encoding.Explode})
 			if err != nil {
@@ -282,38 +268,51 @@ func compileFields(encodings openapi3.Encodings, parts map[string]Location) (map
 			}
 			fields[name] = style
 		case parts[name] != "":
-		case in == JSON || in == Text:
-			fields[name] = Style{In: in}
+		case in == rest.JSON || in == rest.Text:
+			fields[name] = rest.Style{In: in}
 		case in != "":
-			return nil, fmt.Errorf("request body property %q has content type %s, which is unsupported (only %s and %s are)", name, in, JSON, Text)
+			return nil, fmt.Errorf("request body property %q has content type %s, which is unsupported (only %s and %s are)", name, in, rest.JSON, rest.Text)
 		}
 	}
 	return fields, nil
 }
 
 // multipartSchema is a multipart form's schema with each property whose schema is raw binary, or an array of it, as the
-// base64 that carries it, and the media type each such part is sent as: its contentType, by [default]
-// application/octet-stream.
+// base64 that carries it (when its media type is neither JSON nor text/*), and the media type each such part is sent
+// as: its contentType, by [default] application/octet-stream.
 //
 // [default]: https://spec.openapis.org/oas/v3.2.0.html#encoding-content-type
-func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (*openapi3.SchemaRef, map[string]Location) {
-	parts := map[string]Location{}
+func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (*openapi3.SchemaRef, map[string]rest.Location) {
+	parts := map[string]rest.Location{}
 	if schema == nil {
 		return nil, parts
 	}
 	form := *schema.Value
 	form.Properties = maps.Clone(form.Properties)
+	partSchema := func(prop *openapi3.SchemaRef, in rest.Location) *openapi3.SchemaRef {
+		switch {
+		case in == rest.JSON:
+			value := *prop.Value
+			value.Type, value.Format = nil, ""
+			return &openapi3.SchemaRef{Value: &value}
+		case rest.Textual(in):
+			value := *prop.Value
+			value.Type, value.Format = &openapi3.Types{"string"}, ""
+			return &openapi3.SchemaRef{Value: &value}
+		}
+		return encoded(prop, in)
+	}
 	for name, property := range form.Properties {
-		in := Location("application/octet-stream")
+		in := rest.Location("application/octet-stream")
 		if encoding := encodings[name]; encoding != nil && encoding.ContentType != "" {
-			in = Location(encoding.ContentType)
+			in = rest.Location(encoding.ContentType)
 		}
 		switch items := property.Value.Items; {
 		case raw(property):
-			form.Properties[name] = encoded(property, in)
+			form.Properties[name] = partSchema(property, in)
 		case property.Value.Type.Is("array") && items != nil && raw(items):
 			array := *property.Value
-			array.Items = encoded(items, in)
+			array.Items = partSchema(items, in)
 			form.Properties[name] = &openapi3.SchemaRef{Value: &array}
 		default:
 			continue
@@ -377,44 +376,22 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 // [OpenID Connect]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-open-id-connect-url
 // [security requirement]: https://spec.openapis.org/oas/v3.2.0.html#security-requirement-object
 func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string) (core.Credential, []core.Need) {
-	secret := func(suffix string) core.Need {
-		return core.Need{
-			Input:  core.Input{Name: core.EnvName(name) + suffix},
-			Source: "security scheme " + name + strings.ReplaceAll(suffix, "_", " "),
-		}
-	}
 	switch {
 	case scheme.Type == "apiKey":
-		switch scheme.In {
-		case "header":
-			if !core.SendableHeader(scheme.Name) {
-				return nil, nil
-			}
-		case "query":
-		case "cookie":
-			if !core.CookieName(scheme.Name) {
-				return nil, nil
-			}
-		default:
-			return nil, nil
-		}
-		key := secret("")
-		return core.APIKey{In: core.Location(scheme.In), Name: scheme.Name, Input: key.Name}, []core.Need{key}
+		return rest.APIKey(name, scheme.In, scheme.Name)
 	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "bearer"):
-		token := secret("")
-		return core.Bearer{Input: token.Name}, []core.Need{token}
+		return rest.Bearer(name)
 	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "basic"):
-		user, password := secret("_USERNAME"), secret("_PASSWORD")
-		return core.Basic{Username: user.Name, Password: password.Name}, []core.Need{user, password}
+		return rest.Basic(name)
 	case scheme.Type == "oauth2" || scheme.Type == "openIdConnect":
 		metadata, _ := scheme.Extensions["oauth2MetadataUrl"].(string)
 		server, ok := issuer(cmp.Or(scheme.OpenIdConnectUrl, metadata))
 		if !ok {
 			return nil, nil
 		}
-		token := secret("")
-		token.Authorization = &core.Authorization{Issuer: server, Scopes: scopes}
-		return core.Bearer{Input: token.Name}, []core.Need{token}
+		cred, needs := rest.Bearer(name)
+		needs[0].Authorization = &core.Authorization{Issuer: server, Scopes: scopes}
+		return cred, needs
 	}
 	return nil, nil
 }
@@ -432,11 +409,11 @@ func issuer(location string) (string, bool) {
 		return "", false
 	}
 	origin, path := address.Scheme+"://"+address.Host, address.EscapedPath()
-	if rest, inserted := strings.CutPrefix(path, "/.well-known/oauth-authorization-server"); inserted && (rest == "" || rest[0] == '/') {
-		return origin + rest, true
+	if suffix, inserted := strings.CutPrefix(path, "/.well-known/oauth-authorization-server"); inserted && (suffix == "" || suffix[0] == '/') {
+		return origin + suffix, true
 	}
-	rest, appended := strings.CutSuffix(path, "/.well-known/openid-configuration")
-	return origin + rest, appended
+	suffix, appended := strings.CutSuffix(path, "/.well-known/openid-configuration")
+	return origin + suffix, appended
 }
 
 // resultSchema is the type of an operation's result text parsed as JSON: the union of the

@@ -1,8 +1,5 @@
-// Package openapi is om's OpenAPI protocol: it compiles an OpenAPI 3.0–3.2 or [Swagger 2.0] document into a core.Draft
-// of operations, and each operation sends itself as an HTTP request with parameters serialized in the styles OpenAPI
-// defines.
-//
-// Only this package knows OpenAPI, kin-openapi, HTTP methods and parameter styles.
+// Package openapi compiles an OpenAPI 3.0–3.2 or [Swagger 2.0] document into a core.Draft of [rest] HTTP operations
+// and SSE subscriptions. Only this package knows OpenAPI and kin-openapi.
 //
 // [Swagger 2.0]: https://spec.openapis.org/oas/v2.0.html
 package openapi
@@ -21,6 +18,7 @@ import (
 	"github.com/getkin/kin-openapi/openapi2conv"
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/holon-sh/om/internal/core"
+	"github.com/holon-sh/om/internal/rest"
 )
 
 // Draft compiles one OpenAPI 3.0–3.2 or Swagger 2.0 document. location resolves a relative server URL and the
@@ -35,7 +33,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 	switch doc.OpenAPIMajorMinor() {
 	case "3.0", "3.1", "3.2":
 	default:
-		return core.Draft{}, errors.New("expected an OpenAPI 3.0, 3.1, or 3.2 document, or a Swagger 2.0 document")
+		return core.Draft{}, errors.New("expected an OpenAPI 3.0, 3.1, or 3.2, Swagger 2.0, or OpenCollection 1 document")
 	}
 	if doc.Info == nil {
 		return core.Draft{}, errors.New("OpenAPI document has no info object")
@@ -56,7 +54,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 		for _, method := range slices.Sorted(maps.Keys(methods)) {
 			where := method + " " + path
 			operation, needs, err := compileOperation(builder, item, methods[method], method, path)
-			var event *Subscription
+			var event *rest.Subscription
 			tool := true
 			if err == nil {
 				event, tool, err = eventStream(builder, item, methods[method], method, path)
@@ -100,12 +98,15 @@ func load(ctx context.Context, data []byte, location *url.URL, transport http.Ro
 	loader.Context = ctx
 	loader.ReadFromURIFunc = refs.readURI
 	loader.JoinFunc = (*url.URL).ResolveReference
-	doc, err := decode(data, location, loader)
-	if err == nil && swagger(doc) {
+	var doc *openapi3.T
+	var err error
+	if rest.Sniff(data) == rest.KindSwagger {
 		v2 := &openapi2.T{}
 		if err = openapi2.UnmarshalFromData(data, v2); err == nil {
 			doc, err = openapi2conv.ToV3WithLoader(v2, loader, location)
 		}
+	} else {
+		doc, err = decode(data, location, loader)
 	}
 	if err != nil {
 		return nil, err
@@ -121,7 +122,7 @@ func load(ctx context.Context, data []byte, location *url.URL, transport http.Ro
 func decode(data []byte, location *url.URL, loader *openapi3.Loader) (*openapi3.T, error) {
 	if json.Valid(data) {
 		doc := &openapi3.T{}
-		if err := json.Unmarshal(data, doc); err != nil || swagger(doc) {
+		if err := json.Unmarshal(data, doc); err != nil {
 			return doc, err
 		}
 		err := openapi3.NewLoader().ResolveRefsIn(doc, nil)
@@ -130,13 +131,6 @@ func decode(data []byte, location *url.URL, loader *openapi3.Loader) (*openapi3.
 		}
 	}
 	return loader.LoadFromDataWithPath(data, location)
-}
-
-// swagger reports whether doc is a [Swagger Object], whose swagger field OpenAPI 3 leaves among its extensions.
-//
-// [Swagger Object]: https://spec.openapis.org/oas/v2.0.html#swagger-object
-func swagger(doc *openapi3.T) bool {
-	return doc.Extensions["swagger"] == "2.0"
 }
 
 // internalize is kin-openapi's InternalizeRefs, which skips a Media Type Object's [itemSchema], made to reach it.
