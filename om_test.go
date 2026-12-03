@@ -1064,3 +1064,42 @@ components:
 type timedOut struct{}
 
 func (timedOut) RoundTrip(*http.Request) (*http.Response, error) { return nil, os.ErrDeadlineExceeded }
+
+// requestlessTransport returns responses with a nil Request, as minimal http.RoundTripper implementations may.
+type requestlessTransport struct{}
+
+func (requestlessTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": {"application/json"}},
+		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+	}, nil
+}
+
+func TestRequestlessTransportResponse(t *testing.T) {
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
+		"openapi": "3.1.0",
+		"info": {"title": "Ping", "version": "1"},
+		"servers": [{"url": "https://api.example.com"}],
+		"paths": {"/ping": {"get": {"operationId": "ping", "responses": {"200": {"description": "ok"}}}}}
+	}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := compiled.Document.Handler(nil, requestlessTransport{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "ping"})
+	if err != nil || result.IsError {
+		t.Fatalf("CallTool(ping) = %+v, %v", result, err)
+	}
+}
