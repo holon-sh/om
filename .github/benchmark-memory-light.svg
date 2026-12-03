@@ -1,28 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 258" width="420" height="258" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
-<text x="4" y="24.0" font-size="13" font-weight="400" fill="#1f2328">matthewhand/mcp-openapi-proxy</text>
-<line x1="4" y1="30" x2="4" y2="52" stroke="#d1d9e0"/>
-<path d="M4 32h27.2a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-27.2z" fill="#818b98"/>
-<text x="43.2" y="45.5" font-size="13" font-weight="400" fill="#1f2328">111 MB</text>
-<text x="4" y="72.0" font-size="13" font-weight="600" fill="#1f2328">holon-sh/om</text>
-<line x1="4" y1="78" x2="4" y2="100" stroke="#d1d9e0"/>
-<path d="M4 80h38.8a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-38.8z" fill="#2a78d6"/>
-<text x="54.8" y="93.5" font-size="13" font-weight="600" fill="#1f2328">152 MB</text>
-<text x="4" y="120.0" font-size="13" font-weight="400" fill="#1f2328">ivo-toby/mcp-openapi-server</text>
-<line x1="4" y1="126" x2="4" y2="148" stroke="#d1d9e0"/>
-<path d="M4 128h97.0a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-97.0z" fill="#818b98"/>
-<text x="113.0" y="141.5" font-size="13" font-weight="400" fill="#1f2328">359 MB</text>
-<text x="4" y="168.0" font-size="13" font-weight="400" fill="#1f2328">awslabs/mcp</text>
-<line x1="4" y1="174" x2="4" y2="196" stroke="#d1d9e0"/>
-<rect x="4" y="176" width="296" height="18" fill="#818b98"/>
-<path d="M301 194l4 -18" stroke="#818b98" stroke-width="1.5"/>
-<path d="M305 194l4 -18" stroke="#818b98" stroke-width="1.5"/>
-<path d="M310 176h8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-8z" fill="#818b98"/>
-<text x="330.0" y="189.5" font-size="13" font-weight="400" fill="#1f2328">4.91 GB</text>
-<text x="4" y="216.0" font-size="13" font-weight="400" fill="#1f2328">PrefectHQ/fastmcp</text>
-<line x1="4" y1="222" x2="4" y2="244" stroke="#d1d9e0"/>
-<rect x="4" y="224" width="296" height="18" fill="#818b98"/>
-<path d="M301 242l4 -18" stroke="#818b98" stroke-width="1.5"/>
-<path d="M305 242l4 -18" stroke="#818b98" stroke-width="1.5"/>
-<path d="M310 224h8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-8z" fill="#818b98"/>
-<text x="330.0" y="237.5" font-size="13" font-weight="400" fill="#1f2328">4.98 GB</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 208" width="512" height="208" role="img" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', Helvetica, Arial, sans-serif">
+<style>@keyframes cam{0%,24%{transform:scale(4.2)}40%,60%{transform:scale(2.2)}78%,100%{transform:scale(1)}}@keyframes pop{from{opacity:0}to{opacity:1}}@keyframes leg{from{opacity:0;transform:translateX(4px)}to{opacity:1;transform:translateX(0)}}.cam{transform-origin:4px 4px;animation:cam 8.5s cubic-bezier(0.32,0.72,0,1) forwards}.pop{opacity:0;animation:pop 0.55s ease-out forwards}.leg{opacity:0;animation:leg 0.45s ease-out forwards}@media (prefers-reduced-motion:reduce){.cam,.pop,.leg{animation:none!important;opacity:1!important;transform:none!important}}</style>
+<rect x="4" y="4" width="200" height="200" rx="4" fill="none" stroke="#d1d9e0" stroke-width="1"/>
+<svg x="4" y="4" width="200" height="200" viewBox="0 0 216.0 216.0" overflow="hidden">
+<defs>
+<pattern id="p0" x="4" y="4" width="2.00" height="2.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.45" height="1.45" rx="0.2" fill="#4e5968"/></pattern>
+<pattern id="p1" x="4" y="4" width="2.00" height="2.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.45" height="1.45" rx="0.2" fill="#2a78d6"/></pattern>
+<pattern id="p2" x="4" y="4" width="2.00" height="2.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.45" height="1.45" rx="0.2" fill="#8b98aa"/></pattern>
+<pattern id="p3" x="4" y="4" width="2.00" height="2.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.45" height="1.45" rx="0.2" fill="#b8c2d0"/></pattern>
+<pattern id="p4" x="4" y="4" width="2.00" height="2.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.45" height="1.45" rx="0.2" fill="#cfd7e2"/></pattern>
+<clipPath id="c0"><rect x="4.00" y="4.00" width="208.00" height="2.00"/><rect x="4.00" y="6.00" width="14.00" height="2.00"/></clipPath>
+<clipPath id="c1"><rect x="18.00" y="6.00" width="194.00" height="2.00"/><rect x="4.00" y="8.00" width="110.00" height="2.00"/></clipPath>
+<clipPath id="c2"><rect x="114.00" y="8.00" width="98.00" height="2.00"/><rect x="4.00" y="10.00" width="208.00" height="4.00"/><rect x="4.00" y="14.00" width="204.00" height="2.00"/></clipPath>
+<clipPath id="c3"><rect x="208.00" y="14.00" width="4.00" height="2.00"/><rect x="4.00" y="16.00" width="208.00" height="96.00"/><rect x="4.00" y="112.00" width="66.00" height="2.00"/></clipPath>
+<clipPath id="c4"><rect x="70.00" y="112.00" width="142.00" height="2.00"/><rect x="4.00" y="114.00" width="208.00" height="96.00"/><rect x="4.00" y="210.00" width="72.00" height="2.00"/></clipPath>
+</defs>
+<g class="cam">
+<g class="pop" style="animation-delay:0.2s"><rect x="4" y="4" width="208.00" height="208.00" fill="url(#p0)" clip-path="url(#c0)"/></g>
+<g class="pop" style="animation-delay:0.95s"><rect x="4" y="4" width="208.00" height="208.00" fill="url(#p1)" clip-path="url(#c1)"/></g>
+<g class="pop" style="animation-delay:3.1s"><rect x="4" y="4" width="208.00" height="208.00" fill="url(#p2)" clip-path="url(#c2)"/></g>
+<g class="pop" style="animation-delay:5.4s"><rect x="4" y="4" width="208.00" height="208.00" fill="url(#p3)" clip-path="url(#c3)"/></g>
+<g class="pop" style="animation-delay:6.3s"><rect x="4" y="4" width="208.00" height="208.00" fill="url(#p4)" clip-path="url(#c4)"/></g>
+</g>
+</svg>
+<g class="leg" style="animation-delay:0.2s"><rect x="216" y="32.0" width="12" height="12" rx="2.5" fill="#4e5968" stroke="#39424e" stroke-width="1"/><text x="234" y="42.0" font-size="12" font-weight="400" fill="#59636e">matthewhand/mcp-openapi-proxy</text><text x="506" y="42.0" font-size="12" font-weight="400" fill="#59636e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">111 MB</text></g>
+<g class="leg" style="animation-delay:0.95s"><rect x="216" y="62.0" width="12" height="12" rx="2.5" fill="#2a78d6" stroke="#1f61b2" stroke-width="1"/><text x="234" y="72.0" font-size="12" font-weight="600" fill="#1f2328">holon-sh/om</text><text x="506" y="72.0" font-size="12" font-weight="600" fill="#2a78d6" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">152 MB</text></g>
+<g class="leg" style="animation-delay:3.1s"><rect x="216" y="92.0" width="12" height="12" rx="2.5" fill="#8b98aa" stroke="#707e92" stroke-width="1"/><text x="234" y="102.0" font-size="12" font-weight="400" fill="#59636e">ivo-toby/mcp-openapi-server</text><text x="506" y="102.0" font-size="12" font-weight="400" fill="#59636e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">359 MB</text></g>
+<g class="leg" style="animation-delay:5.4s"><rect x="216" y="122.0" width="12" height="12" rx="2.5" fill="#b8c2d0" stroke="#9aa6b8" stroke-width="1"/><text x="234" y="132.0" font-size="12" font-weight="400" fill="#59636e">awslabs/mcp</text><text x="506" y="132.0" font-size="12" font-weight="400" fill="#59636e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">4.91 GB</text></g>
+<g class="leg" style="animation-delay:6.3s"><rect x="216" y="152.0" width="12" height="12" rx="2.5" fill="#cfd7e2" stroke="#b2bccb" stroke-width="1"/><text x="234" y="162.0" font-size="12" font-weight="400" fill="#59636e">PrefectHQ/fastmcp</text><text x="506" y="162.0" font-size="12" font-weight="400" fill="#59636e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">4.98 GB</text></g>
 </svg>

@@ -112,14 +112,14 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 </td>
 <td width="50%" valign="top">
 
-**CPU efficiency**
+**CPU cores for 10,000 calls/s**
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-cpu-dark.svg">
-  <img src=".github/benchmark-cpu-light.svg" alt="Tool calls a second of CPU time on one core: holon-sh/om 14,921/CPU-s, ivo-toby/mcp-openapi-server 10,684/CPU-s, matthewhand/mcp-openapi-proxy 1,120/CPU-s, PrefectHQ/fastmcp 1,062/CPU-s, awslabs/mcp 2/CPU-s.">
+  <img src=".github/benchmark-cpu-light.svg" alt="CPU cores needed to sustain 10,000 calls a second: holon-sh/om 0.67 cores, ivo-toby/mcp-openapi-server 0.94 cores, matthewhand/mcp-openapi-proxy 8.9 cores, PrefectHQ/fastmcp 9.4 cores, awslabs/mcp 5,000 cores.">
 </picture>
 
-*Tool calls a second of CPU time on one core. More is better.*
+*1 square = 1 CPU core needed continuously to sustain 10,000 calls/s.*
 
 </td>
 </tr>
@@ -130,10 +130,10 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-memory-dark.svg">
-  <img src=".github/benchmark-memory-light.svg" alt="Peak resident memory on Stripe's document on one core: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
+  <img src=".github/benchmark-memory-light.svg" alt="Peak resident memory during a 5s run with 1 core: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
 </picture>
 
-*Peak resident memory on Stripe's document on one core.*
+*1 square = 1 MB of peak RAM during a 5s run with 1 core.*
 
 </td>
 <td width="50%" valign="top">
