@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
 		return Response{}, unanswered(err)
 	}
 	defer response.Body.Close()
-	return u.read(response)
+	return u.read(response, sent.URL)
 }
 
 type Unopened struct{ Response }
@@ -95,7 +95,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
 	}
 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
 		defer response.Body.Close()
-		answer, err := u.read(response)
+		answer, err := u.read(response, sent.URL)
 		if err != nil {
 			return nil, err
 		}
@@ -152,7 +152,7 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 	return sent, nil
 }
 
-func (u Upstream) read(response *http.Response) (Response, error) {
+func (u Upstream) read(response *http.Response, target *url.URL) (Response, error) {
 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
 	switch {
 	case err != nil:
@@ -160,7 +160,10 @@ func (u Upstream) read(response *http.Response) (Response, error) {
 	case len(data) > u.limit:
 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
 	}
-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
+	if response.Request != nil && response.Request.URL != nil {
+		target = response.Request.URL
+	}
+	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: target}, nil
 }
 
 // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
