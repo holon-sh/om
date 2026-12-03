@@ -32,7 +32,7 @@ type Catalog struct {
 
 	once    sync.Once
 	listing *listing
-	tools   map[string]tool
+	checked bool
 	events  map[string]eventType
 }
 
@@ -108,15 +108,29 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
-	tools, events, err := c.compiled()
+	events, err := c.check()
 	if err != nil {
 		return nil, err
 	}
+	var (
+		mu       sync.Mutex
+		compiler *compiler
+	)
 	objectSchema := json.RawMessage(`{"type":"object"}`)
 	server := mcp.NewServer(implementation, options)
-	for _, t := range tools {
-		listing := t.Listing()
-		if err := addTool(server, &mcp.Tool{Name: listing.Name, InputSchema: objectSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	for _, o := range c.Operations {
+		t := &tool{Operation: o}
+		if err := addTool(server, &mcp.Tool{Name: o.Listing().Name, InputSchema: objectSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			t.once.Do(func() {
+				mu.Lock()
+				defer mu.Unlock()
+				if compiler == nil {
+					built := c.compiler()
+					compiler = &built
+				}
+				listing := o.Listing()
+				t.input, t.output, _ = compiler.schemas(listing.Name, listing.Name, listing.InputSchema, "output", listing.OutputSchema)
+			})
 			return t.call(ctx, upstream, request.Params.Arguments), nil
 		}); err != nil {
 			return nil, err
@@ -157,6 +171,7 @@ func addTool(server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandler) (err e
 
 type tool struct {
 	Operation
+	once          sync.Once
 	input, output *jsonschema.Schema
 }
 
@@ -178,7 +193,7 @@ func compileEach[T, C any](items []T, kind string, name func(T) string, compile 
 }
 
 // call runs one tools/call through upstream.
-func (t tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) *mcp.CallToolResult {
+func (t *tool) call(ctx context.Context, upstream Upstream, raw json.RawMessage) *mcp.CallToolResult {
 	raw, err := arguments(t.input, raw)
 	if err != nil {
 		return failure(Refusal(fmt.Sprintf("Input validation error: Invalid arguments for tool %s: %v", t.Listing().Name, err)))
