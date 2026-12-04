@@ -194,10 +194,13 @@ func main() {
 		total := 0
 		for i, r := range memRows {
 			blocks := r.value / 128.0
-			cells := int(math.Round(blocks))
-			var frac float64
-			if blocks < 1 {
-				cells, frac = 1, blocks
+			full := int(math.Floor(blocks))
+			frac := blocks - float64(full)
+			cells := full
+			if frac > 0.01 {
+				cells++
+			} else {
+				frac = 0
 			}
 			total += cells
 			d := 6.30
@@ -282,33 +285,48 @@ func writeGridChart(g gridSpec) {
 		}
 		cursor := 0
 		for idx, e := range g.entries {
-			start, end := cursor, cursor+e.cells
-			cursor = end
-			if e.frac > 0 && e.cells == 1 {
-				continue
+			full := e.cells
+			if e.frac > 0 {
+				full--
 			}
-			fmt.Fprintf(&svg, `<clipPath id="c%d">%s</clipPath>`+"\n", idx, rowRects(start, end, g.gridN, pad, g.pitch))
+			if full > 0 {
+				fmt.Fprintf(&svg, `<clipPath id="c%d">%s</clipPath>`+"\n", idx, rowRects(cursor, cursor+full, g.gridN, pad, g.pitch))
+			}
+			if e.frac > 0 {
+				pos := cursor + full
+				r, c := pos/g.gridN, pos%g.gridN
+				x := pad + float64(c)*g.pitch
+				y := pad + float64(r)*g.pitch
+				fmt.Fprintf(&svg, `<clipPath id="fc%d"><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s"/></clipPath>`+"\n", idx, x, y, g.cell, g.cell, rx)
+			}
+			cursor += e.cells
 		}
 		svg.WriteString("</defs>\n")
 
 		svg.WriteString(`<g class="cam">` + "\n")
 		cursor = 0
+		span := float64(g.gridN) * g.pitch
 		for idx, e := range g.entries {
-			start, end := cursor, cursor+e.cells
-			cursor = end
+			full := e.cells
+			if e.frac > 0 {
+				full--
+			}
 			shade := shadeOf(t, e.name)
-			if e.frac > 0 && e.cells == 1 {
-				r, c := start/g.gridN, start%g.gridN
+			fmt.Fprintf(&svg, `<g class="pop" style="animation-delay:%ss">`, seconds(e.delay))
+			if full > 0 {
+				fmt.Fprintf(&svg, `<rect x="%.0f" y="%.0f" width="%.2f" height="%.2f" fill="url(#p%d)" clip-path="url(#c%d)"/>`, pad, pad, span, span, idx, idx)
+			}
+			if e.frac > 0 {
+				pos := cursor + full
+				r, c := pos/g.gridN, pos%g.gridN
 				x := pad + float64(c)*g.pitch
 				y := pad + float64(r)*g.pitch
 				fw := max(0.8, e.frac*g.cell)
-				fmt.Fprintf(&svg, `<g class="pop" style="animation-delay:%ss"><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s" fill="none" stroke="%s" stroke-width="%s" opacity="0.65"/><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s" fill="%s"/></g>`+"\n",
-					seconds(e.delay), x, y, g.cell, g.cell, rx, shade[1], fracStroke, x, y, fw, g.cell, rx, shade[0])
-				continue
+				fmt.Fprintf(&svg, `<rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" fill="%s" clip-path="url(#fc%d)"/><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s" fill="none" stroke="%s" stroke-width="%s" opacity="0.65"/>`,
+					x, y, fw, g.cell, shade[0], idx, x, y, g.cell, g.cell, rx, shade[1], fracStroke)
 			}
-			span := float64(g.gridN) * g.pitch
-			fmt.Fprintf(&svg, `<g class="pop" style="animation-delay:%ss"><rect x="%.0f" y="%.0f" width="%.2f" height="%.2f" fill="url(#p%d)" clip-path="url(#c%d)"/></g>`+"\n",
-				seconds(e.delay), pad, pad, span, span, idx, idx)
+			svg.WriteString("</g>\n")
+			cursor += e.cells
 		}
 		svg.WriteString("</g>\n</svg>\n")
 

@@ -7,13 +7,15 @@
 <pattern id="p2" x="4" y="4" width="3.00" height="3.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="2.20" height="2.20" rx="0.2" fill="#4e5968"/></pattern>
 <pattern id="p3" x="4" y="4" width="3.00" height="3.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="2.20" height="2.20" rx="0.2" fill="#cfd7e2"/></pattern>
 <pattern id="p4" x="4" y="4" width="3.00" height="3.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="2.20" height="2.20" rx="0.2" fill="#b8c2d0"/></pattern>
+<clipPath id="fc0"><rect x="4.00" y="4.00" width="2.20" height="2.20" rx="0.2"/></clipPath>
+<clipPath id="fc1"><rect x="7.00" y="4.00" width="2.20" height="2.20" rx="0.2"/></clipPath>
 <clipPath id="c2"><rect x="10.00" y="4.00" width="27.00" height="3.00"/></clipPath>
 <clipPath id="c3"><rect x="37.00" y="4.00" width="27.00" height="3.00"/></clipPath>
 <clipPath id="c4"><rect x="64.00" y="4.00" width="153.00" height="3.00"/><rect x="4.00" y="7.00" width="213.00" height="207.00"/><rect x="4.00" y="214.00" width="150.00" height="3.00"/></clipPath>
 </defs>
 <g class="cam">
-<g class="pop" style="animation-delay:0.2s"><rect x="4.00" y="4.00" width="2.20" height="2.20" rx="0.25" fill="none" stroke="#1f61b2" stroke-width="0.25" opacity="0.6"/><rect x="4.00" y="4.00" width="1.47" height="2.20" rx="0.2" fill="#2a78d6"/></g>
-<g class="pop" style="animation-delay:1s"><rect x="7.00" y="4.00" width="2.20" height="2.20" rx="0.25" fill="none" stroke="#707e92" stroke-width="0.25" opacity="0.6"/><rect x="7.00" y="4.00" width="2.06" height="2.20" rx="0.2" fill="#8b98aa"/></g>
+<g class="pop" style="animation-delay:0.2s"><rect x="4.00" y="4.00" width="1.47" height="2.20" fill="#2a78d6" clip-path="url(#fc0)"/><rect x="4.00" y="4.00" width="2.20" height="2.20" rx="0.2" fill="none" stroke="#1f61b2" stroke-width="0.25" opacity="0.65"/></g>
+<g class="pop" style="animation-delay:1s"><rect x="7.00" y="4.00" width="2.06" height="2.20" fill="#8b98aa" clip-path="url(#fc1)"/><rect x="7.00" y="4.00" width="2.20" height="2.20" rx="0.2" fill="none" stroke="#707e92" stroke-width="0.25" opacity="0.65"/></g>
 <g class="pop" style="animation-delay:3.4s"><rect x="4" y="4" width="213.00" height="213.00" fill="url(#p2)" clip-path="url(#c2)"/></g>
 <g class="pop" style="animation-delay:4.2s"><rect x="4" y="4" width="213.00" height="213.00" fill="url(#p3)" clip-path="url(#c3)"/></g>
 <g class="pop" style="animation-delay:6.4s"><rect x="4" y="4" width="213.00" height="213.00" fill="url(#p4)" clip-path="url(#c4)"/></g>

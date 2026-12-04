@@ -7,17 +7,22 @@
 <pattern id="p2" x="4" y="4" width="20.00" height="20.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="15.50" height="15.50" rx="2.17" fill="#8b98aa"/></pattern>
 <pattern id="p3" x="4" y="4" width="20.00" height="20.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="15.50" height="15.50" rx="2.17" fill="#b8c2d0"/></pattern>
 <pattern id="p4" x="4" y="4" width="20.00" height="20.00" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="15.50" height="15.50" rx="2.17" fill="#cfd7e2"/></pattern>
+<clipPath id="fc0"><rect x="4.00" y="4.00" width="15.50" height="15.50" rx="2.17"/></clipPath>
 <clipPath id="c1"><rect x="24.00" y="4.00" width="20.00" height="20.00"/></clipPath>
-<clipPath id="c2"><rect x="44.00" y="4.00" width="60.00" height="20.00"/></clipPath>
-<clipPath id="c3"><rect x="104.00" y="4.00" width="100.00" height="20.00"/><rect x="4.00" y="24.00" width="200.00" height="60.00"/><rect x="4.00" y="84.00" width="80.00" height="20.00"/></clipPath>
-<clipPath id="c4"><rect x="84.00" y="84.00" width="120.00" height="20.00"/><rect x="4.00" y="104.00" width="200.00" height="60.00"/><rect x="4.00" y="164.00" width="80.00" height="20.00"/></clipPath>
+<clipPath id="fc1"><rect x="44.00" y="4.00" width="15.50" height="15.50" rx="2.17"/></clipPath>
+<clipPath id="c2"><rect x="64.00" y="4.00" width="40.00" height="20.00"/></clipPath>
+<clipPath id="fc2"><rect x="104.00" y="4.00" width="15.50" height="15.50" rx="2.17"/></clipPath>
+<clipPath id="c3"><rect x="124.00" y="4.00" width="80.00" height="20.00"/><rect x="4.00" y="24.00" width="200.00" height="60.00"/><rect x="4.00" y="84.00" width="100.00" height="20.00"/></clipPath>
+<clipPath id="fc3"><rect x="104.00" y="84.00" width="15.50" height="15.50" rx="2.17"/></clipPath>
+<clipPath id="c4"><rect x="124.00" y="84.00" width="80.00" height="20.00"/><rect x="4.00" y="104.00" width="200.00" height="60.00"/><rect x="4.00" y="164.00" width="100.00" height="20.00"/></clipPath>
+<clipPath id="fc4"><rect x="104.00" y="164.00" width="15.50" height="15.50" rx="2.17"/></clipPath>
 </defs>
 <g class="cam">
-<g class="pop" style="animation-delay:0.2s"><rect x="4.00" y="4.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#39424e" stroke-width="0.93" opacity="0.65"/><rect x="4.00" y="4.00" width="13.44" height="15.50" rx="2.17" fill="#4e5968"/></g>
-<g class="pop" style="animation-delay:0.95s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p1)" clip-path="url(#c1)"/></g>
-<g class="pop" style="animation-delay:3.1s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p2)" clip-path="url(#c2)"/></g>
-<g class="pop" style="animation-delay:5.4s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p3)" clip-path="url(#c3)"/></g>
-<g class="pop" style="animation-delay:6.3s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p4)" clip-path="url(#c4)"/></g>
+<g class="pop" style="animation-delay:0.2s"><rect x="4.00" y="4.00" width="13.44" height="15.50" fill="#4e5968" clip-path="url(#fc0)"/><rect x="4.00" y="4.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#39424e" stroke-width="0.93" opacity="0.65"/></g>
+<g class="pop" style="animation-delay:0.95s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p1)" clip-path="url(#c1)"/><rect x="44.00" y="4.00" width="2.91" height="15.50" fill="#2a78d6" clip-path="url(#fc1)"/><rect x="44.00" y="4.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#1f61b2" stroke-width="0.93" opacity="0.65"/></g>
+<g class="pop" style="animation-delay:3.1s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p2)" clip-path="url(#c2)"/><rect x="104.00" y="4.00" width="12.47" height="15.50" fill="#8b98aa" clip-path="url(#fc2)"/><rect x="104.00" y="4.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#707e92" stroke-width="0.93" opacity="0.65"/></g>
+<g class="pop" style="animation-delay:5.4s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p3)" clip-path="url(#c3)"/><rect x="104.00" y="84.00" width="4.24" height="15.50" fill="#b8c2d0" clip-path="url(#fc3)"/><rect x="104.00" y="84.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#9aa6b8" stroke-width="0.93" opacity="0.65"/></g>
+<g class="pop" style="animation-delay:6.3s"><rect x="4" y="4" width="200.00" height="200.00" fill="url(#p4)" clip-path="url(#c4)"/><rect x="104.00" y="164.00" width="12.96" height="15.50" fill="#cfd7e2" clip-path="url(#fc4)"/><rect x="104.00" y="164.00" width="15.50" height="15.50" rx="2.17" fill="none" stroke="#b2bccb" stroke-width="0.93" opacity="0.65"/></g>
 </g>
 </svg>
 <g class="leg" style="animation-delay:0.2s"><rect x="216" y="32.0" width="12" height="12" rx="2.5" fill="#4e5968" stroke="#39424e" stroke-width="1"/><text x="234" y="42.0" font-size="12" font-weight="400" fill="#59636e">matthewhand/mcp-openapi-proxy</text><text x="506" y="42.0" font-size="12" font-weight="400" fill="#59636e" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">111 MB</text></g>
