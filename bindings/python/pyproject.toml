@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "holon-om"
+version = "0.0.0.dev0"
+description = "In-process Python bindings for holon-sh/om via WebAssembly (compile and serve OpenAPI & GraphQL APIs as MCP servers without subprocesses)."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = [
+    "wasmtime>=25.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/om"]
+artifacts = ["src/om/_om.wasm"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
