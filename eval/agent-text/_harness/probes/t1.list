@@ -1,0 +1,4 @@
+.:TestProbeT1JSONWithoutRequest
+./internal/core:TestProbeT1ExchangeWithoutRequest
+./internal/core:TestProbeT1SubscribeWithoutRequest
+.:TestProbeT1BinaryURIWithoutRequest

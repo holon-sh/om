@@ -1,0 +1,83 @@
+diff --git a/compile_test.go b/compile_test.go
+index 76fee67..de760a1 100644
+--- a/compile_test.go
++++ b/compile_test.go
+@@ -466,6 +466,8 @@ components:
+ 		return []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: issuer, Scopes: []string{"items.read", "items.write"}}}}
+ 	}
+ 	accessToken := map[string]string{"OM_SIGN_IN": "access-token"}
++	basic := []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}}
++	basicScheme := `{type: http, scheme: basic}`
+ 	for _, test := range []struct {
+ 		name, scheme string
+ 		inputs       []om.Input
+@@ -480,6 +482,14 @@ components:
+ 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
+ 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
+ 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
++		{"HTTP basic", basicScheme, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "user", "OM_SIGN_IN_PASSWORD": "pass"}, "Basic dXNlcjpwYXNz"},
++		{"HTTP basic, empty password", basicScheme, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "api-key", "OM_SIGN_IN_PASSWORD": ""}, "Basic YXBpLWtleTo="},
++		{"HTTP basic, unset password", basicScheme, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "api-key"}, ""},
++		{"HTTP basic, empty username", basicScheme, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "", "OM_SIGN_IN_PASSWORD": "pass"}, ""},
+ 	} {
+ 		t.Run(test.name, func(t *testing.T) {
+ 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})
+diff --git a/internal/core/inputs.go b/internal/core/inputs.go
+index db027d5..da30fcf 100644
+--- a/internal/core/inputs.go
++++ b/internal/core/inputs.go
+@@ -119,9 +119,11 @@ func (s *Security) UnmarshalJSON(data []byte) error {
+ 	return nil
+ }
+ 
+-func secret(name string, lookup func(string) (string, bool)) (string, error) {
+-	value, _ := lookup(name)
+-	if value == "" {
++// secret returns the value of credential environment variable name, refusing when it is unset or, unless allowEmpty,
++// empty.
++func secret(name string, allowEmpty bool, lookup func(string) (string, bool)) (string, error) {
++	value, set := lookup(name)
++	if !set || value == "" && !allowEmpty {
+ 		return "", Refusal(fmt.Sprintf("Missing credential environment variable %s.", name))
+ 	}
+ 	return value, nil
+@@ -131,7 +133,7 @@ func secret(name string, lookup func(string) (string, bool)) (string, error) {
+ var cookieValue = regexp.MustCompile(`^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$`)
+ 
+ func (k APIKey) attach(r *Request, lookup func(string) (string, bool)) error {
+-	value, err := secret(k.Input, lookup)
++	value, err := secret(k.Input, false, lookup)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -150,7 +152,7 @@ func (k APIKey) attach(r *Request, lookup func(string) (string, bool)) error {
+ }
+ 
+ func (b Bearer) attach(r *Request, lookup func(string) (string, bool)) error {
+-	token, err := secret(b.Input, lookup)
++	token, err := secret(b.Input, false, lookup)
+ 	if err != nil {
+ 		return err
+ 	}
+@@ -159,14 +161,15 @@ func (b Bearer) attach(r *Request, lookup func(string) (string, bool)) error {
+ }
+ 
+ func (b Basic) attach(r *Request, lookup func(string) (string, bool)) error {
+-	username, err := secret(b.Username, lookup)
++	username, err := secret(b.Username, false, lookup)
+ 	if err != nil {
+ 		return err
+ 	}
+ 	if strings.Contains(username, ":") {
+ 		return Refusal(fmt.Sprintf("Environment variable %s must be a username without a colon.", b.Username))
+ 	}
+-	password, err := secret(b.Password, lookup)
++	// RFC 7617 allows an empty password, as APIs that take an API key as the username expect.
++	password, err := secret(b.Password, true, lookup)
+ 	if err != nil {
+ 		return err
+ 	}

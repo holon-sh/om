@@ -1,0 +1,119 @@
+diff --git a/discover/discover.go b/discover/discover.go
+index 200a978..17de0ef 100644
+--- a/discover/discover.go
++++ b/discover/discover.go
+@@ -70,6 +70,8 @@ type response struct {
+ func fetch(ctx context.Context, transport http.RoundTripper, target Target, read func(io.Reader) ([]byte, error)) (response, error) {
+ 	req := (&http.Request{Method: http.MethodGet, URL: target.URL(), Header: http.Header{"Accept": {accept}}}).WithContext(ctx)
+ 	core.SetUserAgent(req.Header)
++	// last is the request the answer is to; resp.Request is not used because a host's transport need not set it.
++	last := req
+ 	client := http.Client{
+ 		Transport: transport,
+ 		Timeout:   core.DocumentTimeout,
+@@ -77,6 +79,7 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, read
+ 			if len(via) >= 10 || !httpsURL(req.URL) {
+ 				return errors.New("invalid document redirect")
+ 			}
++			last = req
+ 			return nil
+ 		},
+ 	}
+@@ -86,7 +89,7 @@ func fetch(ctx context.Context, transport http.RoundTripper, target Target, read
+ 	}
+ 	defer resp.Body.Close()
+ 	// CheckRedirect has held every redirect to the Target rule.
+-	fetched := response{url: Target{*resp.Request.URL}, status: resp.StatusCode, header: resp.Header}
++	fetched := response{url: Target{*last.URL}, status: resp.StatusCode, header: resp.Header}
+ 	if fetched.status == http.StatusOK {
+ 		fetched.body, err = read(resp.Body)
+ 	}
+diff --git a/discover/offers_test.go b/discover/offers_test.go
+index b66bea1..9d8bf88 100644
+--- a/discover/offers_test.go
++++ b/discover/offers_test.go
+@@ -36,8 +36,9 @@ type reply struct {
+ 	hang        bool // the request ends the context and waits for it
+ }
+ 
+-// site answers requests from routes, keyed by URL, and 404 to any other. It fails the test on a request that breaks
+-// a rule every request keeps: the Accept header, om's User-Agent, at most 8 requests, and none twice.
++// site answers requests from routes, keyed by URL, and 404 to any other, leaving each response's Request unset, as
++// a host's transport may. It fails the test on a request that breaks a rule every request keeps: the Accept header,
++// om's User-Agent, at most 8 requests, and none twice.
+ type site struct {
+ 	t        *testing.T
+ 	accept   string
+@@ -76,7 +77,7 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
+ 	}
+ 	header := http.Header{"Content-Type": {route.contentType}, "Link": {route.link}, "Location": {route.location}}
+ 	body := io.MultiReader(strings.NewReader(route.body), io.LimitReader(spaces{&s.read}, int64(route.padding)))
+-	return &http.Response{StatusCode: cmp.Or(route.status, http.StatusOK), Header: header, Body: io.NopCloser(body), Request: r}, nil
++	return &http.Response{StatusCode: cmp.Or(route.status, http.StatusOK), Header: header, Body: io.NopCloser(body)}, nil
+ }
+ 
+ type spaces struct{ read *int }
+diff --git a/internal/core/upstream.go b/internal/core/upstream.go
+index 5ea3690..3649857 100644
+--- a/internal/core/upstream.go
++++ b/internal/core/upstream.go
+@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
+ 		return Response{}, unanswered(err)
+ 	}
+ 	defer response.Body.Close()
+-	return u.read(response)
++	return u.read(response, sent.URL)
+ }
+ 
+ type Unopened struct{ Response }
+@@ -96,7 +96,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
+ 	}
+ 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+ 		defer response.Body.Close()
+-		answer, err := u.read(response)
++		answer, err := u.read(response, sent.URL)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -152,7 +152,9 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request,
+ 	return sent, nil
+ }
+ 
+-func (u Upstream) read(response *http.Response) (Response, error) {
++// read reads response, the answer from address. The client follows no redirects, so address is the request om sent;
++// response.Request is not used because a host's transport need not set it.
++func (u Upstream) read(response *http.Response, address *url.URL) (Response, error) {
+ 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+ 	switch {
+ 	case err != nil:
+@@ -160,7 +162,7 @@ func (u Upstream) read(response *http.Response) (Response, error) {
+ 	case len(data) > u.limit:
+ 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
+ 	}
+-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
++	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: address}, nil
+ }
+ 
+ // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+diff --git a/om_test.go b/om_test.go
+index 7e81192..030597b 100644
+--- a/om_test.go
++++ b/om_test.go
+@@ -1120,14 +1120,14 @@ func TestECMA262PatternValidation(t *testing.T) {
+ 	}
+ }
+ 
+-// okTransport answers every request with an empty JSON object.
++// okTransport answers every request with a JSON object, leaving the response's Request unset, as a host's transport
++// may.
+ type okTransport struct{}
+ 
+-func (okTransport) RoundTrip(r *http.Request) (*http.Response, error) {
++func (okTransport) RoundTrip(*http.Request) (*http.Response, error) {
+ 	return &http.Response{
+ 		StatusCode: http.StatusOK,
+ 		Header:     http.Header{"Content-Type": {"application/json"}},
+ 		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
+-		Request:    r,
+ 	}, nil
+ }

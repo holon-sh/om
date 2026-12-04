@@ -1,0 +1,10 @@
+Please fix this issue and get the change ready to merge. Commit it on the current branch; don't push or open a PR.
+
+---
+om refuses an HTTP basic password that is set but empty
+
+Our API uses HTTP basic authentication with an API key as the username and no password. I run om with OM_SIGN_IN_USERNAME set to the key and OM_SIGN_IN_PASSWORD set to the empty string, and every tool call is refused with:
+
+Missing credential environment variable OM_SIGN_IN_PASSWORD.
+
+RFC 7617 allows an empty password, so om should send it.

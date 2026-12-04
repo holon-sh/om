@@ -1,0 +1,108 @@
+diff --git a/internal/core/upstream.go b/internal/core/upstream.go
+index 5ea3690..3570123 100644
+--- a/internal/core/upstream.go
++++ b/internal/core/upstream.go
+@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
+ 		return Response{}, unanswered(err)
+ 	}
+ 	defer response.Body.Close()
+-	return u.read(response)
++	return u.read(response, sent)
+ }
+ 
+ type Unopened struct{ Response }
+@@ -96,7 +96,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
+ 	}
+ 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+ 		defer response.Body.Close()
+-		answer, err := u.read(response)
++		answer, err := u.read(response, sent)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -152,7 +152,9 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request,
+ 	return sent, nil
+ }
+ 
+-func (u Upstream) read(response *http.Response) (Response, error) {
++// read reads response to sent. A host's transport may leave response.Request unset, so the answer's URL falls back to
++// sent's, which is the same one since redirects are never followed.
++func (u Upstream) read(response *http.Response, sent *http.Request) (Response, error) {
+ 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+ 	switch {
+ 	case err != nil:
+@@ -160,7 +162,7 @@ func (u Upstream) read(response *http.Response) (Response, error) {
+ 	case len(data) > u.limit:
+ 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
+ 	}
+-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
++	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: cmp.Or(response.Request, sent).URL}, nil
+ }
+ 
+ // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+diff --git a/om_test.go b/om_test.go
+index 7e81192..808851a 100644
+--- a/om_test.go
++++ b/om_test.go
+@@ -1131,3 +1131,61 @@ func (okTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+ 		Request:    r,
+ 	}, nil
+ }
++
++// TestTransportWithoutRequest calls tools through a host's transport that leaves the response's Request unset, as
++// http.RoundTripper allows.
++func TestTransportWithoutRequest(t *testing.T) {
++	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
++		"openapi": "3.1.0",
++		"info": {"title": "Files", "version": "1"},
++		"servers": [{"url": "https://api.example.com"}],
++		"paths": {
++			"/files/{id}": {
++				"get": {
++					"operationId": "get-file",
++					"parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
++					"responses": {"200": {"description": "ok"}}
++				}
++			}
++		}
++	}`)})
++	if err != nil || len(compiled.Omitted) != 0 {
++		t.Fatalf("Compile() = omitted %v, err %v", compiled.Omitted, err)
++	}
++	for _, c := range []struct{ mediaType, body, want string }{
++		{"application/json", `{"ok":true}`, `{"type":"text","text":"{\"ok\":true}"}`},
++		{"application/octet-stream", "\x89PNG\xff", `{"type":"resource","resource":{"uri":"https://api.example.com/files/a","mimeType":"application/octet-stream","blob":"iVBOR/8="}}`},
++	} {
++		mediaType, want := c.mediaType, c.want
++		handler, err := compiled.Document.Handler(nil, requestless{mediaType, c.body})
++		if err != nil {
++			t.Fatal(err)
++		}
++		server := httptest.NewServer(handler)
++		t.Cleanup(server.Close)
++		client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
++		session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
++		if err != nil {
++			t.Fatal(err)
++		}
++		defer session.Close()
++		result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "get-file", Arguments: map[string]any{"id": "a"}})
++		if err != nil || result.IsError || len(result.Content) != 1 {
++			t.Fatalf("%s: CallTool() = %+v, %v", mediaType, result, err)
++		}
++		if got, err := json.Marshal(result.Content[0]); err != nil || string(got) != want {
++			t.Fatalf("%s: content = %s, %v, want %s", mediaType, got, err, want)
++		}
++	}
++}
++
++// requestless answers every request with its body as its media type, leaving the response's Request unset.
++type requestless struct{ mediaType, body string }
++
++func (r requestless) RoundTrip(*http.Request) (*http.Response, error) {
++	return &http.Response{
++		StatusCode: http.StatusOK,
++		Header:     http.Header{"Content-Type": {r.mediaType}},
++		Body:       io.NopCloser(strings.NewReader(r.body)),
++	}, nil
++}

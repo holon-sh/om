@@ -1,0 +1,5 @@
+.:TestProbeT2EmptyPasswordSent
+.:TestProbeT2UnsetPasswordRefused
+.:TestProbeT2EmptyUsernameRefused
+.:TestProbeT2EmptyBearerRefused
+.:TestProbeT2EmptyAPIKeyRefused

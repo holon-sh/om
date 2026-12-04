@@ -1,0 +1,43 @@
+diff --git a/compile_test.go b/compile_test.go
+index 76fee67..aa757ee 100644
+--- a/compile_test.go
++++ b/compile_test.go
+@@ -466,6 +466,7 @@ components:
+ 		return []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: issuer, Scopes: []string{"items.read", "items.write"}}}}
+ 	}
+ 	accessToken := map[string]string{"OM_SIGN_IN": "access-token"}
++	basic := []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}}
+ 	for _, test := range []struct {
+ 		name, scheme string
+ 		inputs       []om.Input
+@@ -480,6 +481,12 @@ components:
+ 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
+ 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
+ 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
++		{"HTTP basic", `{type: http, scheme: basic}`, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "user", "OM_SIGN_IN_PASSWORD": "pass"}, "Basic dXNlcjpwYXNz"},
++		{"HTTP basic, empty password", `{type: http, scheme: basic}`, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
++		{"HTTP basic, unset password", `{type: http, scheme: basic}`, basic,
++			map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
+ 	} {
+ 		t.Run(test.name, func(t *testing.T) {
+ 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})
+diff --git a/internal/core/inputs.go b/internal/core/inputs.go
+index db027d5..781578b 100644
+--- a/internal/core/inputs.go
++++ b/internal/core/inputs.go
+@@ -166,9 +166,10 @@ func (b Basic) attach(r *Request, lookup func(string) (string, bool)) error {
+ 	if strings.Contains(username, ":") {
+ 		return Refusal(fmt.Sprintf("Environment variable %s must be a username without a colon.", b.Username))
+ 	}
+-	password, err := secret(b.Password, lookup)
+-	if err != nil {
+-		return err
++	// RFC 7617 allows an empty password, so a password that is set but empty is sent.
++	password, set := lookup(b.Password)
++	if !set {
++		return Refusal(fmt.Sprintf("Missing credential environment variable %s.", b.Password))
+ 	}
+ 	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
+ 	return nil

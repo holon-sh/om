@@ -171,7 +171,9 @@ func TestUpstreamConnections(t *testing.T) {
 		})
 	}
 	group.Wait()
-	if n := opened.Load(); n > 2*callers {
+	// Reusing connections opens about one per caller, with bursts past 100 under load; a transport that keeps two idle
+	// connections per host opens over 250. A quarter of the calls tells them apart without failing on a burst.
+	if n := opened.Load(); n > callers*calls/4 {
 		t.Fatalf("opened %d connections to the API for %d calls from %d callers", n, callers*calls, callers)
 	}
 }

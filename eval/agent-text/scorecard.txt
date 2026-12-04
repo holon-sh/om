@@ -1,0 +1,35 @@
+task cond rep  obj judge(c/t/s/v) total | cost turns sec difflines
+t1   A    1   10.0   9 (3/2/2/2)  19.0 | $0.37  17   82  51  redactions=0
+t1   A    2   10.0   9 (3/2/2/2)  19.0 | $0.42  22   94  44  redactions=0
+t1   A    3   10.0   9 (3/2/2/2)  19.0 | $0.49  20   92  28  redactions=0
+t1   B    1   10.0   9 (3/2/2/2)  19.0 | $0.38  17   62  30  redactions=0
+t1   B    2   10.0   6 (2/2/1/1)  16.0 | $0.41  15   85  58  redactions=0
+t1   B    3   10.0   9 (3/2/2/2)  19.0 | $0.54  20   98  28  redactions=0
+t1   C    1   10.0   9 (3/2/2/2)  19.0 | $0.35  13   77  68  redactions=0
+t1   C    2   10.0   9 (3/2/2/2)  19.0 | $0.31  12   60  49  redactions=0
+t1   C    3   10.0   8 (3/2/1/2)  18.0 | $0.31  13   52  63  redactions=0
+t2   A    1   10.0   6 (2/2/1/1)  16.0 | $0.64  32  106  73  redactions=0
+t2   A    2   10.0   7 (3/2/1/1)  17.0 | $0.47  26   92  59  redactions=0
+t2   A    3   10.0   9 (3/2/2/2)  19.0 | $0.52  26  102  17  redactions=0
+t2   B    1   10.0   8 (2/2/2/2)  18.0 | $0.38  22   64  14  redactions=0
+t2   B    2   10.0   7 (3/2/1/1)  17.0 | $0.46  23   73  66  redactions=0
+t2   B    3    8.0  10 (3/3/2/2)  18.0 | $0.50  26   93  20  redactions=0
+t2   C    1   10.0  10 (3/3/2/2)  20.0 | $0.40  26   74  21  redactions=0
+t2   C    2   10.0   8 (3/2/1/2)  18.0 | $0.35  22   59  27  redactions=0
+t2   C    3   10.0  10 (3/3/2/2)  20.0 | $0.43  22   80  22  redactions=0
+
+== RAW: medians of total (obj+judge)
+A pooled 19.0 t1 19.0 t2 17.0 mean 18.17 | judge med 9.0 | cost mean $0.49 turns med 24.0 sec med 93.0
+B pooled 18.0 t1 19.0 t2 18.0 mean 17.83 | judge med 8.5 | cost mean $0.44 turns med 21.0 sec med 79.0
+C pooled 19.0 t1 19.0 t2 20.0 mean 19.0 | judge med 9.0 | cost mean $0.36 turns med 17.5 sec med 67.0
+  B vs C: pooled median diff -1.0 -> DROP B extra text
+  A vs B: pooled median diff +1.0 -> DROP A extra text
+  A vs C: pooled median diff +0.0 -> DROP A extra text
+
+== FLAKE-ADJUSTED: medians of total (obj+judge)
+A pooled 19.0 t1 19.0 t2 17.0 mean 18.17 | judge med 9.0 | cost mean $0.49 turns med 24.0 sec med 93.0
+B pooled 18.5 t1 19.0 t2 18.0 mean 18.17 | judge med 8.5 | cost mean $0.44 turns med 21.0 sec med 79.0
+C pooled 19.0 t1 19.0 t2 20.0 mean 19.0 | judge med 9.0 | cost mean $0.36 turns med 17.5 sec med 67.0
+  B vs C: pooled median diff -0.5 -> DROP B extra text
+  A vs B: pooled median diff +0.5 -> DROP A extra text
+  A vs C: pooled median diff +0.0 -> DROP A extra text

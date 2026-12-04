@@ -1,0 +1,91 @@
+diff --git a/internal/core/upstream.go b/internal/core/upstream.go
+index 5ea3690..d1af744 100644
+--- a/internal/core/upstream.go
++++ b/internal/core/upstream.go
+@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
+ 		return Response{}, unanswered(err)
+ 	}
+ 	defer response.Body.Close()
+-	return u.read(response)
++	return u.read(sent.URL, response)
+ }
+ 
+ type Unopened struct{ Response }
+@@ -96,7 +96,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
+ 	}
+ 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+ 		defer response.Body.Close()
+-		answer, err := u.read(response)
++		answer, err := u.read(sent.URL, response)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -152,7 +152,9 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request,
+ 	return sent, nil
+ }
+ 
+-func (u Upstream) read(response *http.Response) (Response, error) {
++// read is the answer to a request sent to target. Since no redirect is followed, target is the URL that answered; a
++// host's transport need not set the response's Request.
++func (u Upstream) read(target *url.URL, response *http.Response) (Response, error) {
+ 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+ 	switch {
+ 	case err != nil:
+@@ -160,7 +162,7 @@ func (u Upstream) read(response *http.Response) (Response, error) {
+ 	case len(data) > u.limit:
+ 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
+ 	}
+-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
++	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: target}, nil
+ }
+ 
+ // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+diff --git a/om_test.go b/om_test.go
+index 7e81192..5251815 100644
+--- a/om_test.go
++++ b/om_test.go
+@@ -1131,3 +1131,44 @@ func (okTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+ 		Request:    r,
+ 	}, nil
+ }
++
++// TestTransportWithoutRequest calls tools through a host's transport that leaves each response's Request unset, as
++// http.RoundTripper allows of a response it builds itself.
++func TestTransportWithoutRequest(t *testing.T) {
++	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
++		"openapi": "3.1.0",
++		"info": {"title": "Files", "version": "1"},
++		"servers": [{"url": "https://api.example.com"}],
++		"paths": {
++			"/files/report": {
++				"get": {
++					"operationId": "report",
++					"responses": {"200": {"description": "ok", "content": {"application/octet-stream": {}}}}
++				}
++			}
++		}
++	}`)})
++	if err != nil || len(compiled.Omitted) != 0 {
++		t.Fatalf("Compile() = omitted %v, err %v", compiled.Omitted, err)
++	}
++	session, _ := connect(t, compiled.Document, nil, requestless{})
++	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "report"})
++	if err != nil || result.IsError || len(result.Content) != 1 {
++		t.Fatalf("CallTool() = %+v, %v", result, err)
++	}
++	resource, ok := result.Content[0].(*mcp.EmbeddedResource)
++	if !ok || resource.Resource.URI != "https://api.example.com/files/report" {
++		t.Fatalf("content = %#v, want a resource at the requested URL", result.Content[0])
++	}
++}
++
++// requestless answers every request with binary data, leaving the response's Request unset.
++type requestless struct{}
++
++func (requestless) RoundTrip(*http.Request) (*http.Response, error) {
++	return &http.Response{
++		StatusCode: http.StatusOK,
++		Header:     http.Header{"Content-Type": {"application/octet-stream"}},
++		Body:       io.NopCloser(strings.NewReader("\xff\xfe")),
++	}, nil
++}

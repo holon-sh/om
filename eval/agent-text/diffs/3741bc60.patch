@@ -1,0 +1,103 @@
+diff --git a/internal/core/upstream.go b/internal/core/upstream.go
+index 5ea3690..97cc63f 100644
+--- a/internal/core/upstream.go
++++ b/internal/core/upstream.go
+@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
+ 		return Response{}, unanswered(err)
+ 	}
+ 	defer response.Body.Close()
+-	return u.read(response)
++	return u.read(sent, response)
+ }
+ 
+ type Unopened struct{ Response }
+@@ -96,7 +96,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
+ 	}
+ 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+ 		defer response.Body.Close()
+-		answer, err := u.read(response)
++		answer, err := u.read(sent, response)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -152,7 +152,9 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request,
+ 	return sent, nil
+ }
+ 
+-func (u Upstream) read(response *http.Response) (Response, error) {
++// read reads response to sent. A host's transport may leave response.Request unset, and om follows no redirects, so
++// the answer's URL is the one sent.
++func (u Upstream) read(sent *http.Request, response *http.Response) (Response, error) {
+ 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+ 	switch {
+ 	case err != nil:
+@@ -160,7 +162,11 @@ func (u Upstream) read(response *http.Response) (Response, error) {
+ 	case len(data) > u.limit:
+ 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
+ 	}
+-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
++	address := sent.URL
++	if response.Request != nil && response.Request.URL != nil {
++		address = response.Request.URL
++	}
++	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: address}, nil
+ }
+ 
+ // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+diff --git a/om_test.go b/om_test.go
+index 7e81192..3c69158 100644
+--- a/om_test.go
++++ b/om_test.go
+@@ -1131,3 +1131,52 @@ func (okTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+ 		Request:    r,
+ 	}, nil
+ }
++
++// TestResponseWithoutRequest checks that a host's transport may answer with a response whose Request is unset, as
++// http.RoundTripper permits; the answer's URL is then the one sent.
++func TestResponseWithoutRequest(t *testing.T) {
++	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`openapi: 3.1.0
++info: {title: Files, version: '1'}
++servers: [{url: 'https://api.example.com/v1'}]
++paths:
++  /status:
++    get:
++      operationId: status
++      responses: {'200': {description: ok, content: {application/json: {schema: {type: object}}}}}
++  /file:
++    get:
++      operationId: file
++      parameters: [{name: q, in: query, schema: {type: string}}]
++      responses: {'200': {description: ok, content: {application/pdf: {}}}}
++`)})
++	if err != nil {
++		t.Fatal(err)
++	}
++	session, _ := connect(t, compiled.Document, func(context.Context, string) (string, bool) { return "", false }, requestless{})
++	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "status"}); err != nil || result.IsError {
++		t.Fatalf("a response without its request failed: %+v, %v", result, err)
++	}
++	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "file", Arguments: map[string]any{"q": "x"}})
++	if err != nil || result.IsError || len(result.Content) != 1 {
++		t.Fatalf("a binary response without its request failed: %+v, %v", result, err)
++	}
++	resource, ok := result.Content[0].(*mcp.EmbeddedResource)
++	if !ok || resource.Resource.URI != "https://api.example.com/v1/file" {
++		t.Fatalf("a binary response without its request is %#v, want the resource at the URL sent", result.Content[0])
++	}
++}
++
++// requestless is a transport that builds its own responses and leaves their Request unset.
++type requestless struct{}
++
++func (requestless) RoundTrip(r *http.Request) (*http.Response, error) {
++	media, body := "application/json", `{"ok":true}`
++	if strings.HasSuffix(r.URL.Path, "/file") {
++		media, body = "application/pdf", "%PDF-1.7\n\xff"
++	}
++	return &http.Response{
++		StatusCode: http.StatusOK,
++		Header:     http.Header{"Content-Type": {media}},
++		Body:       io.NopCloser(strings.NewReader(body)),
++	}, nil
++}

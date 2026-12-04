@@ -1,0 +1,98 @@
+diff --git a/internal/core/upstream.go b/internal/core/upstream.go
+index 5ea3690..75ce965 100644
+--- a/internal/core/upstream.go
++++ b/internal/core/upstream.go
+@@ -61,7 +61,7 @@ func (u Upstream) Exchange(ctx context.Context, request Request) (Response, erro
+ 		return Response{}, unanswered(err)
+ 	}
+ 	defer response.Body.Close()
+-	return u.read(response)
++	return u.read(response, sent.URL)
+ }
+ 
+ type Unopened struct{ Response }
+@@ -96,7 +96,7 @@ func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID st
+ 	}
+ 	if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); response.StatusCode != http.StatusOK || media != EventStream {
+ 		defer response.Body.Close()
+-		answer, err := u.read(response)
++		answer, err := u.read(response, sent.URL)
+ 		if err != nil {
+ 			return nil, err
+ 		}
+@@ -152,7 +152,9 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request,
+ 	return sent, nil
+ }
+ 
+-func (u Upstream) read(response *http.Response) (Response, error) {
++// read reads response to the request om sent to address. With redirects off, address is the URL that answered, and
++// a host's transport need not set response.Request.
++func (u Upstream) read(response *http.Response, address *url.URL) (Response, error) {
+ 	data, err := io.ReadAll(io.LimitReader(response.Body, int64(u.limit)+1))
+ 	switch {
+ 	case err != nil:
+@@ -160,7 +162,7 @@ func (u Upstream) read(response *http.Response) (Response, error) {
+ 	case len(data) > u.limit:
+ 		return Response{}, Refusal(fmt.Sprintf("The upstream response exceeds %d MiB.", u.limit>>20))
+ 	}
+-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: response.Request.URL}, nil
++	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: address}, nil
+ }
+ 
+ // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
+diff --git a/om_test.go b/om_test.go
+index 7e81192..3c6ff9a 100644
+--- a/om_test.go
++++ b/om_test.go
+@@ -1131,3 +1131,51 @@ func (okTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+ 		Request:    r,
+ 	}, nil
+ }
++
++// TestTransportWithoutRequest checks a host's transport may answer without setting the response's Request.
++func TestTransportWithoutRequest(t *testing.T) {
++	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
++		"openapi": "3.1.0",
++		"info": {"title": "Reports", "version": "1"},
++		"servers": [{"url": "https://api.example.com"}],
++		"paths": {"/reports/{id}": {"get": {
++			"operationId": "report",
++			"parameters": [{"name": "id", "in": "path", "required": true, "schema": {"type": "string"}}],
++			"responses": {"200": {"description": "ok"}}
++		}}}
++	}`)})
++	if err != nil || len(compiled.Omitted) != 0 {
++		t.Fatalf("Compile() = omitted %v, err %v", compiled.Omitted, err)
++	}
++	handler, err := compiled.Document.Handler(nil, requestless{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	server := httptest.NewServer(handler)
++	t.Cleanup(server.Close)
++	session, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).
++		Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer session.Close()
++	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "report", Arguments: map[string]any{"id": "a"}})
++	if err != nil || result.IsError {
++		t.Fatalf("CallTool() = %+v, %v", result, err)
++	}
++	want := `[{"type":"resource","resource":{"uri":"https://api.example.com/reports/a","mimeType":"application/pdf","blob":"JVBERv8="}}]`
++	if content, err := json.Marshal(result.Content); err != nil || string(content) != want {
++		t.Fatalf("result content = %s, %v; want %s", content, err, want)
++	}
++}
++
++// requestless answers every request with a PDF and, as a host's transport may, leaves the response's Request nil.
++type requestless struct{}
++
++func (requestless) RoundTrip(*http.Request) (*http.Response, error) {
++	return &http.Response{
++		StatusCode: http.StatusOK,
++		Header:     http.Header{"Content-Type": {"application/pdf"}},
++		Body:       io.NopCloser(strings.NewReader("%PDF\xff")),
++	}, nil
++}

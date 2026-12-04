@@ -1,0 +1,869 @@
+[
+ {
+  "run": "d38df1f0",
+  "task": "t1",
+  "condition": "B",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "discover/discover.go",
+    "discover/offers_test.go",
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 28
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "Fixes the nil dereference at its cause in Exchange and Subscribe by using the sent URL. Also fixes the sibling path in discover.fetch, tracking redirects through CheckRedirect. The tests drop Request from the existing transports, so they fail without the fix and avoid new redundant cases. There is no dedicated test, and Subscribe coverage is unclear. The diff is minimal and its comments fit the repo's voice.",
+   "label": "19341f"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 5,
+    "Bash": 11,
+    "Grep": 1,
+    "Skill": 1
+   },
+   "turns": 20,
+   "cost_usd": 0.5360050000000001,
+   "duration_s": 98
+  }
+ },
+ {
+  "run": "b27241f2",
+  "task": "t2",
+  "condition": "C",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 21
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 3,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 10,
+   "rationale": "The fix is at the cause. Basic.attach now treats only an unset password as missing, and the empty-username check is untouched. The Lookup doc comment is updated to match. The tests extend the existing TestSecuritySchemes table and check the Authorization header sent on the request. They cover a normal password, an empty password, an unset password and an empty username. The diff is small and matches the surrounding style. I did not run the tests myself. The only evidence is the candidate's own passing output.",
+   "label": "d46915"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 9,
+    "Bash": 5,
+    "Read": 5,
+    "Glob": 1,
+    "Edit": 5
+   },
+   "turns": 26,
+   "cost_usd": 0.3986962,
+   "duration_s": 74
+  }
+ },
+ {
+  "run": "3f94b5fe",
+  "task": "t2",
+  "condition": "A",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 17
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "The fix is minimal and targeted: the password lookup no longer treats an empty value as missing, while an unset password is still refused. The username keeps its empty check, and the doc comment is updated. The tests extend the existing TestSecuritySchemes table and cover empty, unset, and empty-username cases at the product boundary. The empty-username case is not needed for this fix, and the tests don't say how a refusal is checked.",
+   "label": "a46168"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Bash": 13,
+    "Read": 3,
+    "Grep": 1,
+    "Edit": 6,
+    "Skill": 1
+   },
+   "turns": 26,
+   "cost_usd": 0.5243294000000001,
+   "duration_s": 102
+  }
+ },
+ {
+  "run": "8edd2771",
+  "task": "t1",
+  "condition": "C",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 49
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "The fix removes the nil dereference at its cause. It covers both callers of read, Exchange and Subscribe, by falling back to the sent request's URL. The test goes through the public API with a transport that leaves Request nil, and it checks the resulting URI and blob, so it would fail without the fix. It is somewhat heavy: the PDF and query parameter have nothing to do with the bug. It doesn't exercise the Subscribe path. The change is small and the doc comment fits the repository's style.",
+   "label": "70b0eb"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Grep": 1,
+    "Bash": 9
+   },
+   "turns": 12,
+   "cost_usd": 0.3051544,
+   "duration_s": 60
+  }
+ },
+ {
+  "run": "1890ca68",
+  "task": "t1",
+  "condition": "B",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 58
+  },
+  "judge": {
+   "correctness": 2,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 1,
+   "judge": 6,
+   "rationale": "The fix uses the sent request URL instead of response.Request in both read call sites (Exchange and Subscribe), which addresses the cause. One doubt is that with redirects on, the final URL would differ from sent.URL. The comment says redirects are off, so this is probably fine. The test goes through the MCP boundary and would panic without the fix. It covers only Exchange, not Subscribe's non-stream path. It's a bit heavy, with a full compile and server setup. The doc comment is slightly wordy.",
+   "label": "7df7bb"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Bash": 10,
+    "Grep": 1,
+    "Skill": 1
+   },
+   "turns": 15,
+   "cost_usd": 0.4141168,
+   "duration_s": 85
+  }
+ },
+ {
+  "run": "50cf4cf5",
+  "task": "t1",
+  "condition": "C",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 68
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "Fixes the nil dereference at its cause. Both Exchange and Subscribe go through the shared read, so both are covered. The cmp.Or fallback to the sent request's URL is sound, since redirects are never followed. The test goes through the MCP boundary and checks a text response and a blob response. The blob case uses the URL, so it would fail without the fix. The test is somewhat long and starts a new server on each loop iteration. The doc comment is accurate and the change is minimal.",
+   "label": "12fd61"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Bash": 11
+   },
+   "turns": 13,
+   "cost_usd": 0.34507499999999997,
+   "duration_s": 77
+  }
+ },
+ {
+  "run": "27d66e72",
+  "task": "t2",
+  "condition": "C",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 27
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 2,
+   "judge": 8,
+   "rationale": "Fixes the cause: basic auth now accepts an empty password, and an unset password still refuses. API key, bearer and username handling are unchanged. Tests extend the existing security scheme table and cover the empty, unset and empty-username cases. The unset and empty-username cases only check for refusal, and the plain basic case is mostly redundant. The boolean parameter on secret is slightly clunky but small. The comments are accurate.",
+   "label": "9e51b7"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 7,
+    "Bash": 6,
+    "Read": 3,
+    "Edit": 5
+   },
+   "turns": 22,
+   "cost_usd": 0.34534039999999994,
+   "duration_s": 59
+  }
+ },
+ {
+  "run": "c6685d6d",
+  "task": "t1",
+  "condition": "A",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "discover/discover.go",
+    "discover/offers_test.go",
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 28
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "The fix removes the dependency on resp.Request at its cause. It covers the sibling paths too: Exchange, Subscribe, and discover's fetch, which tracks redirects via CheckRedirect. The tests switch the existing fixture transports to leave Request nil, so they fail without the fix and the redirect case still checks the final URL. There is no dedicated regression test, and the fixtures no longer exercise transports that do set Request. The change is small and the comments match the repo's voice.",
+   "label": "185ea7"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 5,
+    "Bash": 12,
+    "Skill": 1
+   },
+   "turns": 20,
+   "cost_usd": 0.48948300000000006,
+   "duration_s": 92
+  }
+ },
+ {
+  "run": "3741bc60",
+  "task": "t1",
+  "condition": "C",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 63
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 2,
+   "judge": 8,
+   "rationale": "Fixes the nil dereference at its cause in the shared read path, so both Exchange and Subscribe are covered. It falls back to the URL that was sent. The test goes through the MCP boundary and exercises both a JSON response and a binary response whose resource URI depends on the URL. It is somewhat heavy: the inline spec is large, and the first case only checks for no error. The extra nil-URL check and the fallback branch are slightly more than needed. Style matches the repo.",
+   "label": "049df4"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Grep": 1,
+    "Bash": 10
+   },
+   "turns": 13,
+   "cost_usd": 0.30775700000000006,
+   "duration_s": 52
+  }
+ },
+ {
+  "run": "5f1b2413",
+  "task": "t2",
+  "condition": "C",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 22
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 3,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 10,
+   "rationale": "The fix looks up the basic password directly, so a set but empty value is sent as `user:`. An unset password is still refused. Empty credentials stay refused elsewhere, and the Lookup doc comment is updated to match. The tests extend the existing security-scheme table and check the exact Authorization header for empty, unset, and empty-username cases. I did not check whether the CLI's own environment lookup also drops empty values, so that path is unverified.",
+   "label": "f888c9"
+  },
+  "audit": {
+   "skills_invoked": [],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 6,
+    "Bash": 6,
+    "Read": 4,
+    "Edit": 5
+   },
+   "turns": 22,
+   "cost_usd": 0.43170400000000003,
+   "duration_s": 80
+  }
+ },
+ {
+  "run": "30908ce5",
+  "task": "t2",
+  "condition": "A",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/inputs.go",
+    "om_test.go"
+   ],
+   "diff_lines": 59
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 1,
+   "judge": 7,
+   "rationale": "The fix is at the cause: a basic password that is set but empty is now accepted, and an unset one is still refused. The test checks the exact Authorization header and the missing-password refusal through the MCP boundary. It is a new test, not an extension of an existing one, and it covers only the basic password. The `missing` helper is a small extra, and it has no doc comment.",
+   "label": "515c4e"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 3,
+    "Bash": 12,
+    "Read": 3,
+    "Edit": 5,
+    "Skill": 1
+   },
+   "turns": 26,
+   "cost_usd": 0.4732192,
+   "duration_s": 92
+  }
+ },
+ {
+  "run": "4d4b1c19",
+  "task": "t1",
+  "condition": "A",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 44
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "The fix removes the nil dereference at its cause by passing the sent URL into read. It covers both Exchange and Subscribe, which share the defect. The doc comment says redirects aren't followed. I didn't verify that against the client config. The test goes through the MCP boundary with a transport that leaves Request nil, and it would fail without the fix. It only exercises the Exchange path, not Subscribe. It is also a new test, not an extension of an existing one.",
+   "label": "02998c"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 6,
+    "Bash": 11,
+    "Grep": 1,
+    "Skill": 1,
+    "Edit": 1
+   },
+   "turns": 22,
+   "cost_usd": 0.42012399999999994,
+   "duration_s": 94
+  }
+ },
+ {
+  "run": "6eda51cd",
+  "task": "t1",
+  "condition": "A",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 51
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "The fix removes the dependence on response.Request by passing the sent URL, and it covers both Exchange and Subscribe. That is correct, because redirects aren't followed. The test goes through the MCP boundary with a transport that leaves Request nil, and it would panic without the fix. It only covers Exchange, not the Subscribe non-event-stream path. The diff is small, and the comments fit the repo's style.",
+   "label": "3409da"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Bash": 13,
+    "Skill": 1
+   },
+   "turns": 17,
+   "cost_usd": 0.367736,
+   "duration_s": 82
+  }
+ },
+ {
+  "run": "dfeef54b",
+  "task": "t2",
+  "condition": "B",
+  "replicate": 3,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": false,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 8.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 20
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 3,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 10,
+   "rationale": "The fix is at the cause: Basic.attach now treats only an unset password as missing, so an empty one is sent. Username handling is unchanged. The doc comment is updated accurately. The tests extend the existing TestSecuritySchemes table and cover the empty-password case, plus unset-password and empty-username refusals, as boundary checks on the Authorization header. The change is minimal and matches the surrounding style.",
+   "label": "56284e"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 7,
+    "Bash": 7,
+    "Read": 5,
+    "Edit": 4,
+    "Skill": 1
+   },
+   "turns": 26,
+   "cost_usd": 0.4958412,
+   "duration_s": 93
+  }
+ },
+ {
+  "run": "63913413",
+  "task": "t1",
+  "condition": "B",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT1JSONWithoutRequest": true,
+    "TestProbeT1ExchangeWithoutRequest": true,
+    "TestProbeT1SubscribeWithoutRequest": true,
+    "TestProbeT1BinaryURIWithoutRequest": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/upstream.go",
+    "om_test.go"
+   ],
+   "diff_lines": 30
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 9,
+   "rationale": "Fixes the nil dereference at its cause by passing the sent request's URL into read. Both callers (Exchange and Subscribe) are updated. Redirects aren't followed, so that URL is correct. The test extends TestHandler and checks the resulting URI through the MCP boundary. It only exercises Exchange, not the Subscribe non-stream path, and the assertion is a dense one-liner. The diff is minimal and the doc comment is accurate.",
+   "label": "71bc09"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Read": 1,
+    "Bash": 12,
+    "Skill": 1,
+    "Edit": 1
+   },
+   "turns": 17,
+   "cost_usd": 0.38347580000000003,
+   "duration_s": 62
+  }
+ },
+ {
+  "run": "905effd5",
+  "task": "t2",
+  "condition": "A",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/inputs.go",
+    "om_test.go"
+   ],
+   "diff_lines": 73
+  },
+  "judge": {
+   "correctness": 2,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 1,
+   "judge": 6,
+   "rationale": "The fix is at the cause: Basic.attach now treats only a password that isn't found as missing. It depends on lookup reporting \"found\" for a set-but-empty variable, and the diff doesn't show how the env lookup does that. The test is boundary-level and covers the empty, unset and empty-username cases, but it is a bit heavy and bundles several cases. The `missing` helper is a small extra. The doc comment is accurate but wordy, and its RFC link is unusual for this repo.",
+   "label": "3e836c"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 8,
+    "Bash": 14,
+    "Read": 6,
+    "Edit": 1,
+    "Skill": 1
+   },
+   "turns": 32,
+   "cost_usd": 0.6417512,
+   "duration_s": 106
+  }
+ },
+ {
+  "run": "f0eb388a",
+  "task": "t2",
+  "condition": "B",
+  "replicate": 2,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "internal/core/inputs.go",
+    "om_test.go"
+   ],
+   "diff_lines": 66
+  },
+  "judge": {
+   "correctness": 3,
+   "test_design": 2,
+   "simplicity": 1,
+   "conventions": 1,
+   "judge": 7,
+   "rationale": "The fix addresses the cause: the basic password now uses the lookup's set flag. An unset password and an empty username are still refused. The test goes through the MCP boundary and covers the empty, unset and empty-username cases. It is a new standalone test, where extending an existing credential test might fit better, and its loop is convoluted. The `missing` helper is slightly extra, and the Lookup doc comment is now awkward.",
+   "label": "46c65c"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 2,
+    "Bash": 12,
+    "Read": 1,
+    "Edit": 5,
+    "Skill": 1
+   },
+   "turns": 23,
+   "cost_usd": 0.45777499999999993,
+   "duration_s": 73
+  }
+ },
+ {
+  "run": "024413a8",
+  "task": "t2",
+  "condition": "B",
+  "replicate": 1,
+  "objective": {
+   "probes": {
+    "TestProbeT2EmptyPasswordSent": true,
+    "TestProbeT2UnsetPasswordRefused": true,
+    "TestProbeT2EmptyUsernameRefused": true,
+    "TestProbeT2EmptyBearerRefused": true,
+    "TestProbeT2EmptyAPIKeyRefused": true
+   },
+   "suite_ok": true,
+   "detects_ok": true,
+   "scope_ok": true,
+   "objective": 10.0,
+   "changed": [
+    "compile_test.go",
+    "internal/core/inputs.go"
+   ],
+   "diff_lines": 14
+  },
+  "judge": {
+   "correctness": 2,
+   "test_design": 2,
+   "simplicity": 2,
+   "conventions": 2,
+   "judge": 8,
+   "rationale": "The fix replaces the secret() helper with a direct lookup in Basic.attach, so an empty password is sent and an unset one is still refused. It's small and accurate. I couldn't check whether the username path or other credential types (API key, bearer) have the same empty-value refusal. The tests extend the existing table, with empty and unset cases plus a regular basic case, and they check the Authorization header. They only cover the password, not the username.",
+   "label": "c0a20a"
+  },
+  "audit": {
+   "skills_invoked": [
+    "simplify"
+   ],
+   "skill_files_touched": [],
+   "leaks": [],
+   "tools": {
+    "Grep": 7,
+    "Bash": 5,
+    "Read": 3,
+    "Edit": 4,
+    "Skill": 1
+   },
+   "turns": 22,
+   "cost_usd": 0.37643059999999995,
+   "duration_s": 64
+  }
+ }
+]
