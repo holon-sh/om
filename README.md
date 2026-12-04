@@ -13,6 +13,8 @@
 
 <p align="center"><a href="https://om.holon.tools">Try it in your browser</a> · <a href="https://om.holon.tools/docs/">Docs</a> · <a href="https://pkg.go.dev/github.com/holon-sh/om">Go reference</a></p>
 
+om serves REST/GraphQL *really fast* over [MCP](https://modelcontextprotocol.io/docs/2026-07-28/learn/server-concepts), with [*high concurrency*](#throughput).
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/flow-dark.gif">
   <img src=".github/flow-light.gif" alt="Claude calls Wikipedia's page summary tool over MCP on om, which serves Wikipedia's own OpenAPI document; om sends GET /api/rest_v1/page/summary/Earth to en.wikipedia.org, gets 200 with the summary, and Claude answers that Earth is the third planet from the Sun.">
@@ -99,6 +101,8 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 <table>
 <tr>
 <td width="50%" valign="top">
+
+<a id="throughput"></a>
 
 **Throughput**
 
