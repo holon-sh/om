@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   workflow_call:
 permissions:
   contents: read
@@ -14,5 +15,33 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "Run gofmt -w on these files."; exit 1; }
+      - run: go mod tidy -diff
       - run: go vet ./...
       - run: go test -race ./...
+  tests-detect-change:
+    if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'no-behavior-change')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sh .github/scripts/tests-detect-change.sh origin/${{ github.base_ref }}
+  pull-request-description:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if printf '%s\n' "$BODY" | grep -inE '^#+ *(validation|testing|tests|verification|test plan)\b'; then
+            echo "Report the checks you ran in the review conversation, not as a section of the description."
+            exit 1
+          fi
+          if printf '%s\n' "$BODY" | grep -nE '(/home/|/Users/|/root/|[A-Z]:\\Users\\)'; then
+            echo "The description names a local machine path."
+            exit 1
+          fi
