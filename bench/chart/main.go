@@ -2,7 +2,7 @@
 // It prints the medians and ranges of every measure.
 //
 // Bar charts draw as om.holon.tools draws them; Peak memory and CPU cores draw as row-by-row zoom-out unit grids
-// (1 square = 1 MB and 1 square = 1 CPU core) forming one square with a synchronized side legend. Without animation,
+// (1 square = 128 MB and 1 square = 1 CPU core) forming one square with a synchronized side legend. Without animation,
 // as when a reader prefers reduced motion (https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion), every
 // chart is shown whole.
 package main
@@ -193,22 +193,27 @@ func main() {
 		var entries []gridEntry
 		total := 0
 		for i, r := range memRows {
-			cells := max(1, int(math.Round(r.value)))
+			blocks := r.value / 128.0
+			cells := int(math.Round(blocks))
+			var frac float64
+			if blocks < 1 {
+				cells, frac = 1, blocks
+			}
 			total += cells
 			d := 6.30
 			if i < len(delays) {
 				d = delays[i]
 			}
-			entries = append(entries, gridEntry{name: r.name, label: formatMemory(r.value), cells: cells, delay: d})
+			entries = append(entries, gridEntry{name: r.name, label: formatMemory(r.value), cells: cells, frac: frac, delay: d})
 		}
 		gridN := int(math.Ceil(math.Sqrt(float64(total))))
 		writeGridChart(gridSpec{
 			file:     "benchmark-memory",
 			gridN:    gridN,
-			pitch:    2.0,
-			cell:     1.45,
+			pitch:    20.0,
+			cell:     15.5,
 			duration: 8.5,
-			camKeyfr: "0%,24%{transform:scale(4.2)}40%,60%{transform:scale(2.2)}78%,100%{transform:scale(1)}",
+			camKeyfr: "0%,24%{transform:scale(3.0)}40%,60%{transform:scale(1.7)}78%,100%{transform:scale(1)}",
 			entries:  entries,
 		})
 	}
@@ -262,12 +267,16 @@ func writeGridChart(g gridSpec) {
 		// Nested SVG clips the zoomed-in camera strictly inside the square frame
 		fmt.Fprintf(&svg, `<svg x="4" y="4" width="%.0f" height="%.0f" viewBox="0 0 %.1f %.1f" overflow="hidden">`+"\n", boxDisp, boxDisp, inner, inner)
 		svg.WriteString("<defs>\n")
+		rx := "0.2"
+		fracStroke := "0.25"
+		if g.cell >= 10 {
+			rx = fmt.Sprintf("%.2f", g.cell*0.14)
+			fracStroke = fmt.Sprintf("%.2f", g.cell*0.06)
+		} else if g.cell > 2.5 {
+			rx = "0.5"
+		}
 		for idx, e := range g.entries {
 			shade := shadeOf(t, e.name)
-			rx := "0.2"
-			if g.cell > 2.5 {
-				rx = "0.5"
-			}
 			fmt.Fprintf(&svg, `<pattern id="p%d" x="%.0f" y="%.0f" width="%.2f" height="%.2f" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="%.2f" height="%.2f" rx="%s" fill="%s"/></pattern>`+"\n",
 				idx, pad, pad, g.pitch, g.pitch, g.cell, g.cell, rx, shade[0])
 		}
@@ -293,8 +302,8 @@ func writeGridChart(g gridSpec) {
 				x := pad + float64(c)*g.pitch
 				y := pad + float64(r)*g.pitch
 				fw := max(0.8, e.frac*g.cell)
-				fmt.Fprintf(&svg, `<g class="pop" style="animation-delay:%ss"><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="0.25" fill="none" stroke="%s" stroke-width="0.25" opacity="0.6"/><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="0.2" fill="%s"/></g>`+"\n",
-					seconds(e.delay), x, y, g.cell, g.cell, shade[1], x, y, fw, g.cell, shade[0])
+				fmt.Fprintf(&svg, `<g class="pop" style="animation-delay:%ss"><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s" fill="none" stroke="%s" stroke-width="%s" opacity="0.65"/><rect x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%s" fill="%s"/></g>`+"\n",
+					seconds(e.delay), x, y, g.cell, g.cell, rx, shade[1], fracStroke, x, y, fw, g.cell, rx, shade[0])
 				continue
 			}
 			span := float64(g.gridN) * g.pitch

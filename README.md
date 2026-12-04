@@ -171,7 +171,7 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
   <img src=".github/benchmark-memory-light.svg" alt="Peak resident memory: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
 </picture>
 
-*1 square = 1 MB of peak RAM.*
+*1 square = 128 MB of peak RAM.*
 
 </td>
 </tr>
