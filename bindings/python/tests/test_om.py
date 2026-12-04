@@ -40,6 +40,7 @@ def test_openapi_compile_roundtrip_and_call() -> None:
         assert doc.title == "Widgets"
         assert doc.server == "https://override.example.test/api"
         assert "_constructor" in [t["name"] for t in doc.tools().tools]
+        assert [t["name"] for t in doc.iter_tools()] == [t["name"] for t in doc.tools().tools]
         assert doc.tool("_constructor") is not None
         assert doc.tool("missing") is None
 
@@ -228,6 +229,8 @@ def test_runtime_disk_cache_reuse_and_fallback(tmp_path: Path) -> None:
     for cfg in (cache_dir, cache_dir, False, blocker):
         rt = Runtime(cache_dir=cfg)
         with om.compile_openapi(WIDGETS_YAML, runtime=rt).document as doc:
+            assert doc.title == "Widgets"
+        with om.compile_openapi(WIDGETS_YAML, runtime=rt.spawn()).document as doc:
             assert doc.title == "Widgets"
 
 

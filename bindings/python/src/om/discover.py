@@ -1,4 +1,5 @@
-import base64
+from __future__ import annotations
+
 from dataclasses import dataclass
 
 from ._runtime import AsyncTransport, Runtime, Transport, default_runtime
@@ -49,8 +50,8 @@ def get(
 ) -> tuple[bytes, str]:
     """Fetch an OpenAPI description at target and return (data, final_url)."""
     rt = runtime or default_runtime()
-    res = rt.call({"op": "discover_get", "target": target}, transport=transport)
-    return base64.b64decode(res["data"]), res["url"]
+    res, body = rt.call_frame({"op": "discover_get", "target": target}, transport=transport)
+    return body, res["url"]
 
 
 async def get_async(
@@ -61,5 +62,5 @@ async def get_async(
 ) -> tuple[bytes, str]:
     """Asynchronously fetch an OpenAPI description at target and return (data, final_url)."""
     rt = runtime or default_runtime()
-    res = await rt.call_async({"op": "discover_get", "target": target}, transport=transport)
-    return base64.b64decode(res["data"]), res["url"]
+    res, body = await rt.call_frame_async({"op": "discover_get", "target": target}, transport=transport)
+    return body, res["url"]

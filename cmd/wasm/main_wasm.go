@@ -2,15 +2,10 @@
 
 package main
 
-import (
-	"sync"
-	"unsafe"
-)
+import "unsafe"
 
 var (
 	engine = NewEngine()
-
-	pinMu  sync.Mutex
 	pinned = map[uint32][]byte{}
 )
 
@@ -21,25 +16,21 @@ func omAlloc(size uint32) uint32 {
 	}
 	buf := make([]byte, size)
 	ptr := uint32(uintptr(unsafe.Pointer(&buf[0])))
-	pinMu.Lock()
 	pinned[ptr] = buf
-	pinMu.Unlock()
 	return ptr
 }
 
 //go:wasmexport om_free
 func omFree(ptr uint32) {
-	if ptr == 0 {
-		return
-	}
-	pinMu.Lock()
 	delete(pinned, ptr)
-	pinMu.Unlock()
 }
 
 func readInput(ptr, length uint32) []byte {
 	if length == 0 || ptr == 0 {
 		return nil
+	}
+	if buf, ok := pinned[ptr]; ok && uint32(len(buf)) >= length {
+		return buf[:length]
 	}
 	src := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(ptr))), length)
 	cp := make([]byte, length)
@@ -52,9 +43,7 @@ func writeOutput(data []byte) uint64 {
 		return 0
 	}
 	ptr := uint32(uintptr(unsafe.Pointer(&data[0])))
-	pinMu.Lock()
 	pinned[ptr] = data
-	pinMu.Unlock()
 	return (uint64(ptr) << 32) | uint64(len(data))
 }
 
