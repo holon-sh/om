@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-import base64
+import asyncio
+import json
 import weakref
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -63,6 +64,8 @@ __all__ = [
     "introspect",
     "introspect_async",
 ]
+
+_EPHEMERAL_COMPILE_BYTES = 512 * 1024
 
 
 @dataclass(frozen=True)
@@ -132,9 +135,12 @@ class MCPResponse:
     body: bytes
 
 
-def _b64(value: bytes | bytearray | str) -> str:
-    raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
-    return base64.b64encode(raw).decode("ascii")
+def _as_bytes(value: bytes | bytearray | str) -> bytes:
+    return value.encode("utf-8") if isinstance(value, str) else bytes(value)
+
+
+def _as_str(value: bytes | bytearray | str) -> str:
+    return value if isinstance(value, str) else bytes(value).decode("utf-8")
 
 
 def _pick_inputs(names: Sequence[str], inputs: Mapping[str, str] | None) -> dict[str, str]:
@@ -149,15 +155,10 @@ def _om_inputs(inputs: Mapping[str, str] | None) -> dict[str, str]:
     return {k: str(v) for k, v in inputs.items() if k.startswith("OM_")}
 
 
-def _normalize_headers(
-    headers: Mapping[str, str | Sequence[str]] | None,
-) -> dict[str, list[str]]:
+def _normalize_headers(headers: Mapping[str, str | Sequence[str]] | None) -> dict[str, list[str]]:
     if not headers:
         return {}
-    return {
-        k: [v] if isinstance(v, str) else [str(item) for item in v]
-        for k, v in headers.items()
-    }
+    return {k: [v] if isinstance(v, str) else [str(item) for item in v] for k, v in headers.items()}
 
 
 def _close_handle(runtime: Runtime, handle: int) -> None:
@@ -212,13 +213,11 @@ class Document:
     ) -> Document:
         """Load a serialized Document JSON model, optionally overriding its server URL."""
         rt = runtime or default_runtime()
-        payload: dict[str, Any] = {
-            "op": "load_document",
-            "model": _b64(model) if isinstance(model, (bytes, bytearray, str)) else dict(model),
-        }
+        payload: dict[str, Any] = {"op": "load_document"}
         if server is not None:
             payload["server"] = server
-        return cls._from_meta(rt, rt.call(payload))
+        raw = json.dumps(dict(model)).encode("utf-8") if isinstance(model, Mapping) else _as_bytes(model)
+        return cls._from_meta(rt, rt.call(payload, body=raw))
 
     def close(self) -> None:
         self._finalizer()
@@ -230,8 +229,8 @@ class Document:
         self.close()
 
     def to_json(self) -> bytes:
-        res = self._runtime.call({"op": "document_json", "document": self._handle})
-        return base64.b64decode(res["model"])
+        _, body = self._runtime.call_frame({"op": "document_json", "document": self._handle})
+        return body
 
     def tools(self, cursor: str = "") -> ToolsPage:
         payload: dict[str, Any] = {"op": "document_tools", "document": self._handle}
@@ -243,6 +242,14 @@ class Document:
             next_cursor=res.get("nextCursor") or None,
             cache_scope=res.get("cacheScope") or None,
         )
+
+    def iter_tools(self) -> Iterator[dict[str, Any]]:
+        """Yield every tool in the document across all pages."""
+        cursor: str | None = ""
+        while cursor is not None:
+            page = self.tools(cursor)
+            yield from page.tools
+            cursor = page.next_cursor
 
     def tool(self, name: str) -> dict[str, Any] | None:
         res = self._runtime.call({"op": "document_tool", "document": self._handle, "name": name})
@@ -289,7 +296,6 @@ class Document:
         method: str,
         path: str,
         headers: Mapping[str, str | Sequence[str]] | None,
-        body: bytes,
         inputs: Mapping[str, str] | None,
         *,
         stream: bool = False,
@@ -302,19 +308,13 @@ class Document:
             "headers": _normalize_headers(headers),
             "inputs": _pick_inputs([i.name for i in self.inputs], inputs),
         }
-        if body:
-            payload["body"] = _b64(body)
         if stream:
             payload["stream"] = True
         return payload
 
     @staticmethod
-    def _parse_mcp(res: dict[str, Any]) -> MCPResponse:
-        return MCPResponse(
-            status=int(res["status"]),
-            headers=res.get("headers") or {},
-            body=base64.b64decode(res["body"]) if res.get("body") else b"",
-        )
+    def _parse_mcp(res: dict[str, Any], body: bytes) -> MCPResponse:
+        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=body)
 
     def handle_mcp(
         self,
@@ -326,10 +326,10 @@ class Document:
         inputs: Mapping[str, str] | None = None,
         transport: Transport | None = None,
     ) -> MCPResponse:
-        res = self._runtime.call(
-            self._mcp_payload(method, path, headers, body, inputs), transport=transport
+        res, resp_body = self._runtime.call_frame(
+            self._mcp_payload(method, path, headers, inputs), body=body, transport=transport
         )
-        return self._parse_mcp(res)
+        return self._parse_mcp(res, resp_body)
 
     async def handle_mcp_async(
         self,
@@ -341,10 +341,10 @@ class Document:
         inputs: Mapping[str, str] | None = None,
         transport: AsyncTransport | None = None,
     ) -> MCPResponse:
-        res = await self._runtime.call_async(
-            self._mcp_payload(method, path, headers, body, inputs), transport=transport
+        res, resp_body = await self._runtime.call_frame_async(
+            self._mcp_payload(method, path, headers, inputs), body=body, transport=transport
         )
-        return self._parse_mcp(res)
+        return self._parse_mcp(res, resp_body)
 
     def handle_mcp_stream(
         self,
@@ -357,8 +357,7 @@ class Document:
         transport: StreamTransport | None = None,
     ) -> MCPStream:
         return self._runtime.stream(
-            self._mcp_payload(method, path, headers, body, inputs, stream=True),
-            transport=transport,
+            self._mcp_payload(method, path, headers, inputs, stream=True), body=body, transport=transport
         )
 
     async def handle_mcp_stream_async(
@@ -372,8 +371,7 @@ class Document:
         transport: AsyncStreamTransport | None = None,
     ) -> AsyncMCPStream:
         return await self._runtime.stream_async(
-            self._mcp_payload(method, path, headers, body, inputs, stream=True),
-            transport=transport,
+            self._mcp_payload(method, path, headers, inputs, stream=True), body=body, transport=transport
         )
 
 
@@ -383,13 +381,8 @@ class Compiled:
     omitted: list[Omission]
 
 
-def _compile_openapi_payload(
-    data: bytes | bytearray | str,
-    location: str | None,
-    *,
-    fetch: bool,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {"op": "compile_openapi", "data": _b64(data)}
+def _compile_openapi_payload(location: str | None, *, fetch: bool) -> dict[str, Any]:
+    payload: dict[str, Any] = {"op": "compile_openapi"}
     if location is not None:
         payload["location"] = location
     if fetch:
@@ -397,11 +390,12 @@ def _compile_openapi_payload(
     return payload
 
 
+def _parse_omissions(res: dict[str, Any]) -> list[Omission]:
+    return [Omission(o["operation"], o["reason"]) for o in (res.get("omitted") or ())]
+
+
 def _parse_compiled(rt: Runtime, res: dict[str, Any]) -> Compiled:
-    return Compiled(
-        document=Document._from_meta(rt, res),
-        omitted=[Omission(o["operation"], o["reason"]) for o in (res.get("omitted") or ())],
-    )
+    return Compiled(document=Document._from_meta(rt, res), omitted=_parse_omissions(res))
 
 
 def compile_openapi(
@@ -411,9 +405,15 @@ def compile_openapi(
     transport: Transport | None = None,
     runtime: Runtime | None = None,
 ) -> Compiled:
+    raw = _as_bytes(data)
     rt = runtime or default_runtime()
-    payload = _compile_openapi_payload(data, location, fetch=transport is not None)
-    return _parse_compiled(rt, rt.call(payload, transport=transport))
+    payload = _compile_openapi_payload(location, fetch=transport is not None)
+    if runtime is None and len(raw) >= _EPHEMERAL_COMPILE_BYTES:
+        tmp = rt.spawn()
+        res = tmp.call(payload, body=raw, transport=transport)
+        _, model = tmp.call_frame({"op": "document_json", "document": int(res["document"])})
+        return Compiled(document=Document.from_json(model, runtime=rt), omitted=_parse_omissions(res))
+    return _parse_compiled(rt, rt.call(payload, body=raw, transport=transport))
 
 
 async def compile_openapi_async(
@@ -423,9 +423,16 @@ async def compile_openapi_async(
     transport: AsyncTransport | None = None,
     runtime: Runtime | None = None,
 ) -> Compiled:
+    raw = _as_bytes(data)
     rt = runtime or default_runtime()
-    payload = _compile_openapi_payload(data, location, fetch=transport is not None)
-    return _parse_compiled(rt, await rt.call_async(payload, transport=transport))
+    payload = _compile_openapi_payload(location, fetch=transport is not None)
+    if runtime is None and len(raw) >= _EPHEMERAL_COMPILE_BYTES:
+        tmp = await asyncio.to_thread(rt.spawn)
+        res = await tmp.call_async(payload, body=raw, transport=transport)
+        _, model = await tmp.call_frame_async({"op": "document_json", "document": int(res["document"])})
+        meta = await rt.call_async({"op": "load_document"}, body=model)
+        return Compiled(document=Document._from_meta(rt, meta), omitted=_parse_omissions(res))
+    return _parse_compiled(rt, await rt.call_async(payload, body=raw, transport=transport))
 
 
 def compile_graphql(
@@ -440,12 +447,11 @@ def compile_graphql(
     payload: dict[str, Any] = {
         "op": "compile_graphql",
         "endpoint": endpoint,
-        "schema": _b64(schema),
-        "operations": {name: _b64(doc) for name, doc in operations.items()},
+        "operations": {name: _as_str(doc) for name, doc in operations.items()},
     }
     if credential is not None:
         payload["credential"] = credential._to_wire()
-    return _parse_compiled(rt, rt.call(payload))
+    return _parse_compiled(rt, rt.call(payload, body=_as_bytes(schema)))
 
 
 def _introspect_payload(
@@ -453,11 +459,7 @@ def _introspect_payload(
     credential: Credential | None,
     inputs: Mapping[str, str] | None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
-        "op": "introspect",
-        "endpoint": endpoint,
-        "inputs": _om_inputs(inputs),
-    }
+    payload: dict[str, Any] = {"op": "introspect", "endpoint": endpoint, "inputs": _om_inputs(inputs)}
     if credential is not None:
         payload["credential"] = credential._to_wire()
     return payload
@@ -472,8 +474,8 @@ def introspect(
     runtime: Runtime | None = None,
 ) -> bytes:
     rt = runtime or default_runtime()
-    res = rt.call(_introspect_payload(endpoint, credential, inputs), transport=transport)
-    return base64.b64decode(res["schema"])
+    _, body = rt.call_frame(_introspect_payload(endpoint, credential, inputs), transport=transport)
+    return body
 
 
 async def introspect_async(
@@ -485,7 +487,5 @@ async def introspect_async(
     runtime: Runtime | None = None,
 ) -> bytes:
     rt = runtime or default_runtime()
-    res = await rt.call_async(
-        _introspect_payload(endpoint, credential, inputs), transport=transport
-    )
-    return base64.b64decode(res["schema"])
+    _, body = await rt.call_frame_async(_introspect_payload(endpoint, credential, inputs), transport=transport)
+    return body

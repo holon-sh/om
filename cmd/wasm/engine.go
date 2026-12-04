@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +18,8 @@ import (
 )
 
 // Engine hosts compiled Documents and suspended sans-I/O HTTP tasks behind a
-// single JSON step protocol shared by the WASM reactor and Go tests.
+// framed [uint32 LE metaLen][JSON meta][raw body] protocol shared by the WASM
+// reactor and Go tests.
 type Engine struct {
 	mu      sync.Mutex
 	nextDoc uint64
@@ -31,6 +33,25 @@ func NewEngine() *Engine {
 		docs:  map[uint64]*docEntry{},
 		tasks: map[uint64]*task{},
 	}
+}
+
+func encodeFrame(meta, data []byte) []byte {
+	out := make([]byte, 4+len(meta)+len(data))
+	binary.LittleEndian.PutUint32(out[:4], uint32(len(meta)))
+	copy(out[4:], meta)
+	copy(out[4+len(meta):], data)
+	return out
+}
+
+func decodeFrame(raw []byte) (meta, data []byte, err error) {
+	if len(raw) < 4 {
+		return nil, nil, errors.New("truncated frame")
+	}
+	n := int(binary.LittleEndian.Uint32(raw[:4]))
+	if n > len(raw)-4 {
+		return nil, nil, errors.New("frame header exceeds payload")
+	}
+	return raw[4 : 4+n], raw[4+n:], nil
 }
 
 type docEntry struct {
@@ -96,7 +117,6 @@ type httpRequestMsg struct {
 	Method  string              `json:"method"`
 	URL     string              `json:"url"`
 	Headers map[string][]string `json:"headers,omitempty"`
-	Body    []byte              `json:"body,omitempty"`
 	Stream  bool                `json:"stream,omitempty"`
 }
 
@@ -104,7 +124,7 @@ type resumeRequest struct {
 	Task    uint64              `json:"task"`
 	Status  int                 `json:"status,omitempty"`
 	Headers map[string][]string `json:"headers,omitempty"`
-	Body    []byte              `json:"body,omitempty"`
+	Body    []byte              `json:"-"`
 	More    bool                `json:"more,omitempty"`
 	Error   string              `json:"error,omitempty"`
 	Timeout bool                `json:"timeout,omitempty"`
@@ -117,7 +137,7 @@ type stepResponse struct {
 	Request *httpRequestMsg     `json:"request,omitempty"`
 	Status  int                 `json:"status,omitempty"`
 	Headers map[string][]string `json:"headers,omitempty"`
-	Body    []byte              `json:"body,omitempty"`
+	Body    []byte              `json:"-"`
 	Result  any                 `json:"result,omitempty"`
 	Error   string              `json:"error,omitempty"`
 	Code    int64               `json:"code,omitempty"`
@@ -151,19 +171,19 @@ func decode[T any](raw []byte) (T, error) {
 }
 
 func marshalStep(step stepResponse) []byte {
-	out, err := json.Marshal(step)
+	meta, err := json.Marshal(step)
 	if err != nil {
 		fallback, _ := json.Marshal(stepResponse{State: "error", Error: err.Error()})
-		return fallback
+		return encodeFrame(fallback, nil)
 	}
-	return out
+	return encodeFrame(meta, step.Body)
 }
 
-func done(result any, err error) ([]byte, error) {
+func done(result any, body []byte, err error) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return marshalStep(stepResponse{State: "done", Result: result}), nil
+	return marshalStep(stepResponse{State: "done", Result: result, Body: body}), nil
 }
 
 func errorStep(err error) []byte {
@@ -231,10 +251,10 @@ func (e *Engine) wrapCompiled(compiled om.Compiled) compiledResult {
 	return compiledResult{docMeta: e.addDoc(compiled.Document), Omitted: omitted}
 }
 
-func parseTarget(raw []byte) (discover.Target, error) {
+func parseTarget(meta []byte) (discover.Target, error) {
 	p, err := decode[struct {
 		Target string `json:"target"`
-	}](raw)
+	}](meta)
 	if err != nil {
 		return discover.Target{}, err
 	}
@@ -244,17 +264,21 @@ func parseTarget(raw []byte) (discover.Target, error) {
 // Call executes an operation, returning a "done"/"error" step immediately for
 // pure operations or a suspended step when an I/O operation needs the host.
 func (e *Engine) Call(raw []byte) []byte {
-	step, err := e.dispatch(raw)
+	meta, data, err := decodeFrame(raw)
+	if err != nil {
+		return errorStep(err)
+	}
+	step, err := e.dispatch(meta, data)
 	if err != nil {
 		return errorStep(err)
 	}
 	return step
 }
 
-func (e *Engine) dispatch(raw []byte) ([]byte, error) {
+func (e *Engine) dispatch(meta, data []byte) ([]byte, error) {
 	env, err := decode[struct {
 		Op string `json:"op"`
-	}](raw)
+	}](meta)
 	if err != nil {
 		return nil, err
 	}
@@ -262,10 +286,9 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 	switch env.Op {
 	case "compile_openapi":
 		p, err := decode[struct {
-			Data     []byte `json:"data"`
 			Location string `json:"location"`
 			Fetch    bool   `json:"fetch"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -276,27 +299,26 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			}
 		}
 		if !p.Fetch {
-			compiled, err := om.Compile(context.Background(), om.OpenAPI{Data: p.Data, Location: loc})
+			compiled, err := om.Compile(context.Background(), om.OpenAPI{Data: data, Location: loc})
 			if err != nil {
 				return nil, err
 			}
-			return done(e.wrapCompiled(compiled), nil)
+			return done(e.wrapCompiled(compiled), nil, nil)
 		}
-		return e.startTask(nil, func(ctx context.Context, _ *task) (any, error) {
-			compiled, err := om.Compile(ctx, om.OpenAPI{Data: p.Data, Location: loc, Transport: contextTransport{}})
+		return e.startTask(nil, func(ctx context.Context, _ *task) (any, []byte, error) {
+			compiled, err := om.Compile(ctx, om.OpenAPI{Data: data, Location: loc, Transport: contextTransport{}})
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return e.wrapCompiled(compiled), nil
+			return e.wrapCompiled(compiled), nil, nil
 		}), nil
 
 	case "compile_graphql":
 		p, err := decode[struct {
 			Endpoint   string            `json:"endpoint"`
-			Schema     []byte            `json:"schema"`
-			Operations map[string][]byte `json:"operations"`
+			Operations map[string]string `json:"operations"`
 			Credential *credentialSpec   `json:"credential"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -304,41 +326,38 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		ops := make(map[string][]byte, len(p.Operations))
+		for k, v := range p.Operations {
+			ops[k] = []byte(v)
+		}
 		compiled, err := om.Compile(context.Background(), om.GraphQL{
-			Endpoint: p.Endpoint, Schema: p.Schema, Operations: p.Operations, Credential: cred,
+			Endpoint: p.Endpoint, Schema: data, Operations: ops, Credential: cred,
 		})
 		if err != nil {
 			return nil, err
 		}
-		return done(e.wrapCompiled(compiled), nil)
+		return done(e.wrapCompiled(compiled), nil, nil)
 
 	case "load_document":
 		p, err := decode[struct {
-			Model  json.RawMessage `json:"model"`
-			Server string          `json:"server"`
-		}](raw)
+			Server string `json:"server"`
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
-		rawModel := bytes.TrimSpace(p.Model)
-		if len(rawModel) > 0 && rawModel[0] == '"' {
-			if err := json.Unmarshal(rawModel, &rawModel); err != nil {
-				return nil, err
-			}
-		}
 		var doc om.Document
-		if err := json.Unmarshal(rawModel, &doc); err != nil {
+		if err := json.Unmarshal(data, &doc); err != nil {
 			return nil, err
 		}
 		if p.Server != "" {
 			doc.Server = p.Server
 		}
-		return done(e.addDoc(doc), nil)
+		return done(e.addDoc(doc), nil, nil)
 
 	case "document_json":
 		p, err := decode[struct {
 			Document uint64 `json:"document"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -347,13 +366,13 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			return nil, err
 		}
 		model, err := json.Marshal(entry.doc)
-		return done(map[string][]byte{"model": model}, err)
+		return done(nil, model, err)
 
 	case "document_tools":
 		p, err := decode[struct {
 			Document uint64 `json:"document"`
 			Cursor   string `json:"cursor"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -361,13 +380,14 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return done(entry.doc.Tools(p.Cursor))
+		res, err := entry.doc.Tools(p.Cursor)
+		return done(res, nil, err)
 
 	case "document_tool":
 		p, err := decode[struct {
 			Document uint64 `json:"document"`
 			Name     string `json:"name"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -376,19 +396,19 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			return nil, err
 		}
 		tool, err := entry.doc.Tool(p.Name)
-		return done(map[string]any{"tool": tool}, err)
+		return done(map[string]any{"tool": tool}, nil, err)
 
 	case "close_document":
 		p, err := decode[struct {
 			Document uint64 `json:"document"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
 		e.mu.Lock()
 		delete(e.docs, p.Document)
 		e.mu.Unlock()
-		return done(map[string]any{}, nil)
+		return done(map[string]any{}, nil, nil)
 
 	case "call_tool":
 		p, err := decode[struct {
@@ -396,7 +416,7 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			Name      string            `json:"name"`
 			Arguments json.RawMessage   `json:"arguments"`
 			Inputs    map[string]string `json:"inputs"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -408,8 +428,9 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return e.startTask(p.Inputs, func(ctx context.Context, _ *task) (any, error) {
-			return caller.Call(ctx, p.Name, p.Arguments)
+		return e.startTask(p.Inputs, func(ctx context.Context, _ *task) (any, []byte, error) {
+			res, err := caller.Call(ctx, p.Name, p.Arguments)
+			return res, nil, err
 		}), nil
 
 	case "handle_mcp":
@@ -418,10 +439,9 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			Method   string              `json:"method"`
 			Path     string              `json:"path"`
 			Headers  map[string][]string `json:"headers"`
-			Body     []byte              `json:"body"`
 			Inputs   map[string]string   `json:"inputs"`
 			Stream   bool                `json:"stream"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -444,31 +464,30 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 		if path == "" {
 			path = "/mcp"
 		}
-		return e.startTask(p.Inputs, func(ctx context.Context, t *task) (any, error) {
+		return e.startTask(p.Inputs, func(ctx context.Context, t *task) (any, []byte, error) {
 			var body io.Reader
-			if len(p.Body) > 0 {
-				body = bytes.NewReader(p.Body)
+			if len(data) > 0 {
+				body = bytes.NewReader(data)
 			}
 			httpReq, err := http.NewRequestWithContext(ctx, method, path, body)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			httpReq.Header = hdr
 			if p.Stream {
 				w := &streamingResponseWriter{responseBuffer: newResponseBuffer(), ctx: ctx, task: t}
 				handler.ServeHTTP(w, httpReq)
 				if err := w.FlushError(); err != nil && !errors.Is(err, context.Canceled) {
-					return nil, err
+					return nil, nil, err
 				}
-				return map[string]any{}, nil
+				return map[string]any{}, nil, nil
 			}
 			rec := newResponseBuffer()
 			handler.ServeHTTP(&rec, httpReq)
 			return map[string]any{
 				"status":  rec.status,
 				"headers": map[string][]string(rec.header),
-				"body":    rec.body.Bytes(),
-			}, nil
+			}, rec.body.Bytes(), nil
 		}), nil
 
 	case "introspect":
@@ -476,7 +495,7 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 			Endpoint   string            `json:"endpoint"`
 			Credential *credentialSpec   `json:"credential"`
 			Inputs     map[string]string `json:"inputs"`
-		}](raw)
+		}](meta)
 		if err != nil {
 			return nil, err
 		}
@@ -484,20 +503,17 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		return e.startTask(p.Inputs, func(ctx context.Context, _ *task) (any, error) {
+		return e.startTask(p.Inputs, func(ctx context.Context, _ *task) (any, []byte, error) {
 			schema, err := om.Introspect(ctx, p.Endpoint, cred, contextLookup, contextTransport{})
-			if err != nil {
-				return nil, err
-			}
-			return map[string][]byte{"schema": schema}, nil
+			return nil, schema, err
 		}), nil
 
 	case "discover_offers":
-		target, err := parseTarget(raw)
+		target, err := parseTarget(meta)
 		if err != nil {
 			return nil, err
 		}
-		return e.startTask(nil, func(ctx context.Context, _ *task) (any, error) {
+		return e.startTask(nil, func(ctx context.Context, _ *task) (any, []byte, error) {
 			offers := discover.Offers(ctx, contextTransport{}, target)
 			out := make([]map[string]string, len(offers))
 			for i, o := range offers {
@@ -510,20 +526,20 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 				}
 				out[i] = item
 			}
-			return map[string]any{"offers": out}, nil
+			return map[string]any{"offers": out}, nil, nil
 		}), nil
 
 	case "discover_get":
-		target, err := parseTarget(raw)
+		target, err := parseTarget(meta)
 		if err != nil {
 			return nil, err
 		}
-		return e.startTask(nil, func(ctx context.Context, _ *task) (any, error) {
-			data, at, err := discover.Get(ctx, contextTransport{}, target)
+		return e.startTask(nil, func(ctx context.Context, _ *task) (any, []byte, error) {
+			spec, at, err := discover.Get(ctx, contextTransport{}, target)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return map[string]any{"data": data, "url": at.String()}, nil
+			return map[string]any{"url": at.String()}, spec, nil
 		}), nil
 
 	default:
@@ -535,6 +551,7 @@ func (e *Engine) dispatch(raw []byte) ([]byte, error) {
 
 type taskOutcome struct {
 	result any
+	body   []byte
 	err    error
 }
 
@@ -608,10 +625,9 @@ func (t *task) roundTrip(req *http.Request) (*http.Response, error) {
 		Method:  req.Method,
 		URL:     req.URL.String(),
 		Headers: cloneHeaders(req.Header),
-		Body:    body,
 		Stream:  req.Header.Get("Accept") == "text/event-stream",
 	}
-	resp, ok := t.yield(req.Context(), stepResponse{State: "http", Request: &msg})
+	resp, ok := t.yield(req.Context(), stepResponse{State: "http", Request: &msg, Body: body})
 	if err := resumeError(req.Context(), resp, ok); err != nil {
 		return nil, err
 	}
@@ -671,7 +687,7 @@ func (b *streamBody) Close() error {
 	return nil
 }
 
-func (e *Engine) startTask(inputs map[string]string, fn func(context.Context, *task) (any, error)) []byte {
+func (e *Engine) startTask(inputs map[string]string, fn func(context.Context, *task) (any, []byte, error)) []byte {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &task{
 		ctx:    ctx,
@@ -691,18 +707,23 @@ func (e *Engine) startTask(inputs map[string]string, fn func(context.Context, *t
 		if inputs != nil {
 			runCtx = context.WithValue(runCtx, inputsKey{}, inputs)
 		}
-		res, err := fn(runCtx, t)
-		t.doneCh <- taskOutcome{result: res, err: err}
+		res, body, err := fn(runCtx, t)
+		t.doneCh <- taskOutcome{result: res, body: body, err: err}
 	}()
 	return e.awaitStep(id, t)
 }
 
 // Resume supplies a host HTTP response, stream chunk, ack, error, or cancellation for a suspended task.
 func (e *Engine) Resume(raw []byte) []byte {
-	req, err := decode[resumeRequest](raw)
+	meta, data, err := decodeFrame(raw)
 	if err != nil {
 		return errorStep(err)
 	}
+	req, err := decode[resumeRequest](meta)
+	if err != nil {
+		return errorStep(err)
+	}
+	req.Body = data
 	e.mu.Lock()
 	t, ok := e.tasks[req.Task]
 	var reply chan resumeRequest
@@ -749,7 +770,7 @@ func (e *Engine) awaitStep(id uint64, t *task) []byte {
 		if out.err != nil {
 			return errorStep(out.err)
 		}
-		return marshalStep(stepResponse{State: "done", Result: out.result})
+		return marshalStep(stepResponse{State: "done", Result: out.result, Body: out.body})
 	}
 }
 

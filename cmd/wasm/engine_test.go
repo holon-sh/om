@@ -7,30 +7,36 @@ import (
 	"testing"
 )
 
-func callStep(t *testing.T, e *Engine, req any) stepResponse {
+func decodeStep(t *testing.T, raw []byte) stepResponse {
 	t.Helper()
-	raw, err := json.Marshal(req)
+	meta, body, err := decodeFrame(raw)
+	if err != nil {
+		t.Fatalf("decode frame: %v", err)
+	}
+	var step stepResponse
+	if err := json.Unmarshal(meta, &step); err != nil {
+		t.Fatalf("decode step: %v", err)
+	}
+	step.Body = body
+	return step
+}
+
+func callStep(t *testing.T, e *Engine, req any, body []byte) stepResponse {
+	t.Helper()
+	meta, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var step stepResponse
-	if err := json.Unmarshal(e.Call(raw), &step); err != nil {
-		t.Fatalf("decode step: %v", err)
-	}
-	return step
+	return decodeStep(t, e.Call(encodeFrame(meta, body)))
 }
 
 func resumeStep(t *testing.T, e *Engine, req resumeRequest) stepResponse {
 	t.Helper()
-	raw, err := json.Marshal(req)
+	meta, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var step stepResponse
-	if err := json.Unmarshal(e.Resume(raw), &step); err != nil {
-		t.Fatalf("decode resume step: %v", err)
-	}
-	return step
+	return decodeStep(t, e.Resume(encodeFrame(meta, req.Body)))
 }
 
 func TestABIDocumentLifecycleAndCall(t *testing.T) {
@@ -40,19 +46,19 @@ func TestABIDocumentLifecycleAndCall(t *testing.T) {
 	}
 	e := NewEngine()
 
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi", "data": fixture})
+	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, fixture)
 	if compiled.State != "done" {
 		t.Fatalf("compile_openapi: %+v", compiled)
 	}
 	origID := uint64(compiled.Result.(map[string]any)["document"].(float64))
 
-	dumped := callStep(t, e, map[string]any{"op": "document_json", "document": origID})
-	if dumped.State != "done" {
+	dumped := callStep(t, e, map[string]any{"op": "document_json", "document": origID}, nil)
+	if dumped.State != "done" || len(dumped.Body) == 0 {
 		t.Fatalf("document_json: %+v", dumped)
 	}
 	reloaded := callStep(t, e, map[string]any{
-		"op": "load_document", "model": dumped.Result.(map[string]any)["model"], "server": "https://override.example.test/api",
-	})
+		"op": "load_document", "server": "https://override.example.test/api",
+	}, dumped.Body)
 	if reloaded.State != "done" {
 		t.Fatalf("load_document: %+v", reloaded)
 	}
@@ -61,7 +67,7 @@ func TestABIDocumentLifecycleAndCall(t *testing.T) {
 	step := callStep(t, e, map[string]any{
 		"op": "call_tool", "document": docID, "name": "_constructor",
 		"arguments": map[string]any{"id": "abc"}, "inputs": map[string]string{"OM_WIDGET_KEY": "k"},
-	})
+	}, nil)
 	if step.State != "http" || step.Request == nil || step.Request.URL != "https://override.example.test/api/widgets/abc" {
 		t.Fatalf("expected http step to overridden server, got %+v", step)
 	}
@@ -71,17 +77,17 @@ func TestABIDocumentLifecycleAndCall(t *testing.T) {
 		t.Fatalf("expected done after resume, got %+v", done)
 	}
 
-	if closed := callStep(t, e, map[string]any{"op": "close_document", "document": docID}); closed.State != "done" {
+	if closed := callStep(t, e, map[string]any{"op": "close_document", "document": docID}, nil); closed.State != "done" {
 		t.Fatalf("close_document: %+v", closed)
 	}
-	if after := callStep(t, e, map[string]any{"op": "document_tools", "document": docID}); after.State != "error" {
+	if after := callStep(t, e, map[string]any{"op": "document_tools", "document": docID}, nil); after.State != "error" {
 		t.Fatalf("expected error after close_document, got %+v", after)
 	}
 }
 
 func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 	e := NewEngine()
-	step := callStep(t, e, map[string]any{"op": "discover_get", "target": "https://api.example.test/openapi.yaml"})
+	step := callStep(t, e, map[string]any{"op": "discover_get", "target": "https://api.example.test/openapi.yaml"}, nil)
 	if step.State != "http" || step.Task == 0 {
 		t.Fatalf("expected http step, got %+v", step)
 	}
@@ -96,7 +102,7 @@ func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 func TestABIHandleMCPStreamingEvents(t *testing.T) {
 	spec := []byte(`{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}`)
 	e := NewEngine()
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi", "data": spec})
+	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, spec)
 	if compiled.State != "done" {
 		t.Fatalf("compile_openapi: %+v", compiled)
 	}
@@ -113,8 +119,8 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 
 	// Non-streaming handle_mcp refuses events/stream immediately.
 	if refused := callStep(t, e, map[string]any{
-		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers, "body": streamBody,
-	}); refused.State != "error" {
+		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers,
+	}, streamBody); refused.State != "error" {
 		t.Fatalf("expected error for non-streaming events/stream, got %+v", refused)
 	}
 
@@ -126,8 +132,8 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 
 	step := callStep(t, e, map[string]any{
 		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp",
-		"headers": headers, "body": streamBody, "stream": true,
-	})
+		"headers": headers, "stream": true,
+	}, streamBody)
 	for step.State != "done" {
 		switch step.State {
 		case "http":
