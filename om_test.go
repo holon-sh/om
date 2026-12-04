@@ -1158,3 +1158,44 @@ func TestECMA262PatternValidation(t *testing.T) {
 		t.Fatalf("disallowed lookahead property accepted: %+v, %v", result, err)
 	}
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestCaller(t *testing.T) {
+	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
+		t.Fatal("zero Document returned a Caller")
+	}
+	fixture, err := os.ReadFile("testdata/widgets.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.URL.String() != "https://us.example.test/v1/widgets/abc" || r.Header.Get("X-Widget-Key") != "test-key" {
+			t.Fatalf("unexpected request: %s %v", r.URL, r.Header)
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(`"widget"`)),
+			Request:    r,
+		}, nil
+	})
+	caller, err := compiled.Document.Caller(lookup, transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := caller.Call(t.Context(), "_constructor", json.RawMessage(`{"id":"abc"}`))
+	if err != nil || result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != `"widget"` {
+		t.Fatalf("Call: result=%+v err=%v", result, err)
+	}
+	if _, err := caller.Call(t.Context(), "missing", nil); err == nil {
+		t.Fatal("Call accepted an unknown tool")
+	}
+}

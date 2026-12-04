@@ -239,6 +239,18 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 	return d.catalog.Tool(name)
 }
 
+// Caller invokes a Document's tools directly, without MCP HTTP framing.
+type Caller = core.Caller
+
+// Caller checks the document and returns a [Caller] that invokes operations directly. lookup supplies an input's value
+// by name, and whether it is set, as an HTTP basic password may be empty; transport carries the upstream requests.
+func (d Document) Caller(lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) (*Caller, error) {
+	if _, err := d.served(); err != nil {
+		return nil, err
+	}
+	return d.catalog.Caller(core.NewUpstream(d.Server, d.Inputs, lookup, transport))
+}
+
 // Handler serves the document's operations as [MCP 2026-07-28] tools over Streamable HTTP, statelessly. lookup supplies
 // an input's value by name, and whether it is set, as an HTTP basic password may be empty; transport carries the
 // upstream requests. It refuses a model it cannot serve with an error, never a panic.
