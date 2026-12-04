@@ -1,0 +1,382 @@
+import asyncio
+import json
+from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
+
+import pytest
+
+import om
+from om import (
+    AsyncHttpStream,
+    BearerToken,
+    Document,
+    HttpRequest,
+    HttpResponse,
+    HttpStream,
+    OMError,
+    Runtime,
+    discover,
+    httpx_async_stream_transport,
+    httpx_async_transport,
+    httpx_stream_transport,
+    httpx_transport,
+)
+
+ROOT = Path(__file__).resolve().parents[3]
+WIDGETS_YAML = (ROOT / "testdata" / "widgets.yaml").read_bytes()
+
+
+def test_openapi_compile_roundtrip_and_call() -> None:
+    seen: list[HttpRequest] = []
+
+    def mock_transport(req: HttpRequest) -> HttpResponse:
+        seen.append(req)
+        return HttpResponse(200, {"Content-Type": ["application/json"]}, b'"widget-ok"')
+
+    with om.compile_openapi(WIDGETS_YAML).document as doc:
+        model = doc.to_json()
+
+    with Document.from_json(model, server="https://override.example.test/api") as doc:
+        assert doc.title == "Widgets"
+        assert doc.server == "https://override.example.test/api"
+        assert "_constructor" in [t["name"] for t in doc.tools().tools]
+        assert doc.tool("_constructor") is not None
+        assert doc.tool("missing") is None
+
+        with pytest.raises(OMError) as exc:
+            doc.tools(cursor="bad")
+        assert exc.value.code == -32602
+
+        result = doc.call_tool(
+            "_constructor",
+            {"id": "a/b"},
+            inputs={"OM_WIDGET_KEY": "secret"},
+            transport=mock_transport,
+        )
+        assert not result.get("isError")
+        assert result["content"] == [{"type": "text", "text": '"widget-ok"'}]
+        assert seen[0].url == "https://override.example.test/api/widgets/a%2Fb"
+        assert seen[0].headers["X-Widget-Key"] == ["secret"]
+
+        def timeout_transport(_: HttpRequest) -> HttpResponse:
+            raise TimeoutError("timed out")
+
+        timed_out = doc.call_tool(
+            "_constructor",
+            {"id": "abc"},
+            inputs={"OM_WIDGET_KEY": "secret"},
+            transport=timeout_transport,
+        )
+        assert timed_out["isError"] is True
+
+
+def test_call_tool_async_and_handle_mcp_async() -> None:
+    async def run() -> None:
+        async def mock_async(_: HttpRequest) -> HttpResponse:
+            return HttpResponse(200, {"Content-Type": ["application/json"]}, b'"async-ok"')
+
+        with om.compile_openapi(WIDGETS_YAML).document as doc:
+            result = await doc.call_tool_async(
+                "_constructor", {"id": "abc"}, inputs={"OM_WIDGET_KEY": "secret"}, transport=mock_async
+            )
+            assert not result.get("isError")
+            assert result["content"] == [{"type": "text", "text": '"async-ok"'}]
+
+            body = json.dumps(
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "_meta": {
+                            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                            "io.modelcontextprotocol/clientCapabilities": {},
+                        },
+                        "name": "_constructor",
+                        "arguments": {"id": "abc"},
+                    },
+                }
+            ).encode()
+            resp = await doc.handle_mcp_async(
+                "POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                    "MCP-Protocol-Version": "2026-07-28",
+                    "Mcp-Method": "tools/call",
+                    "Mcp-Name": "_constructor",
+                },
+                body=body,
+                inputs={"OM_WIDGET_KEY": "secret"},
+                transport=mock_async,
+            )
+            assert resp.status == 200
+            assert json.loads(resp.body)["result"]["content"] == [{"type": "text", "text": '"async-ok"'}]
+
+    asyncio.run(run())
+
+
+def test_graphql_introspect_compile_and_call() -> None:
+    schema_payload = json.dumps(
+        {
+            "data": {
+                "__schema": {
+                    "queryType": {"name": "Query"},
+                    "types": [
+                        {
+                            "kind": "OBJECT",
+                            "name": "Query",
+                            "fields": [{"name": "hello", "args": [], "type": {"kind": "SCALAR", "name": "String"}}],
+                        },
+                        {"kind": "SCALAR", "name": "String"},
+                    ],
+                }
+            }
+        }
+    ).encode()
+
+    def mock_graphql(req: HttpRequest) -> HttpResponse:
+        assert req.headers["Authorization"] == ["Bearer tok"]
+        body = (req.body or b"").decode()
+        if "IntrospectionFields" in body:
+            return HttpResponse(200, {"Content-Type": ["application/json"]}, b'{"data":{"__schema":{"types":[]}}}')
+        if "IntrospectionQuery" in body:
+            return HttpResponse(200, {"Content-Type": ["application/json"]}, schema_payload)
+        return HttpResponse(200, {"Content-Type": ["application/json"]}, b'{"data":{"hello":"hi"}}')
+
+    schema = om.introspect(
+        "https://api.example.test/graphql",
+        credential=BearerToken(),
+        inputs={"OM_TOKEN": "tok"},
+        transport=mock_graphql,
+    )
+    compiled = om.compile_graphql(
+        "https://api.example.test/graphql",
+        schema,
+        {"hello.graphql": "query Hello { hello }"},
+        credential=BearerToken(),
+    )
+    with compiled.document as doc:
+        result = doc.call_tool("Hello", inputs={"OM_TOKEN": "tok"}, transport=mock_graphql)
+        assert not result.get("isError")
+        assert result["structuredContent"] == {"data": {"hello": "hi"}}
+
+
+def test_discover_sync_and_async() -> None:
+    def mock_discovery(req: HttpRequest) -> HttpResponse:
+        if req.url == "https://api.example.test":
+            return HttpResponse(200, {"Link": ['</openapi.yaml>; rel="service-desc"']}, b"")
+        if req.url == "https://api.example.test/openapi.yaml":
+            return HttpResponse(200, {"Content-Type": ["application/openapi+yaml"]}, WIDGETS_YAML)
+        return HttpResponse(404, {})
+
+    found = discover.offers("https://api.example.test", transport=mock_discovery)
+    assert [o.url for o in found] == ["https://api.example.test/openapi.yaml"]
+    expected = (WIDGETS_YAML, "https://api.example.test/openapi.yaml")
+    assert discover.get(found[0].url, transport=mock_discovery) == expected
+
+    async def run_async() -> None:
+        async def async_mock(req: HttpRequest) -> HttpResponse:
+            return mock_discovery(req)
+
+        assert await discover.offers_async("https://api.example.test", transport=async_mock) == found
+        assert await discover.get_async(found[0].url, transport=async_mock) == expected
+
+    asyncio.run(run_async())
+
+
+def test_compile_openapi_external_ref_transport() -> None:
+    spec = (
+        'openapi: "3.1.0"\ninfo: {title: Pets, version: "1.0"}\nservers: [{url: "https://api.example.test"}]\n'
+        'paths:\n  /pets/{id}:\n    get:\n      operationId: getPet\n'
+        '      parameters: [{$ref: "https://api.example.test/schemas/params.yaml#/id"}]\n'
+        '      responses: {"200": {description: ok, content: {application/json: {schema: {type: string}}}}}\n'
+    )
+    external_params = b"id: {name: id, in: path, required: true, schema: {type: integer}}\n"
+    seen: list[str] = []
+
+    def mock_transport(req: HttpRequest) -> HttpResponse:
+        seen.append(req.url)
+        if req.url == "https://api.example.test/schemas/params.yaml":
+            return HttpResponse(200, {"Content-Type": ["application/yaml"]}, external_params)
+        return HttpResponse(404, {})
+
+    with pytest.raises(OMError):
+        om.compile_openapi(spec)
+
+    with om.compile_openapi(spec, transport=mock_transport).document as doc:
+        tool = doc.tool("getPet")
+        assert tool is not None
+        assert tool["inputSchema"]["properties"]["id"]["type"] == "integer"
+
+    async def run_async() -> None:
+        async def async_transport(req: HttpRequest) -> HttpResponse:
+            return mock_transport(req)
+
+        with (await om.compile_openapi_async(spec, transport=async_transport)).document as doc:
+            assert doc.tool("getPet") is not None
+
+    asyncio.run(run_async())
+    assert seen == ["https://api.example.test/schemas/params.yaml"] * 2
+
+
+def test_runtime_disk_cache_reuse_and_fallback(tmp_path: Path) -> None:
+    cache_dir = tmp_path / "cache"
+    blocker = tmp_path / "not-a-dir"
+    blocker.write_bytes(b"x")
+
+    for cfg in (cache_dir, cache_dir, False, blocker):
+        rt = Runtime(cache_dir=cfg)
+        with om.compile_openapi(WIDGETS_YAML, runtime=rt).document as doc:
+            assert doc.title == "Widgets"
+
+
+def test_httpx_transport_adapters() -> None:
+    calls: list[tuple[str, str, list[tuple[str, str]], bytes | None, bool]] = []
+    closed_count = 0
+
+    class FakeResp:
+        status_code = 200
+        content = b"ok"
+
+        class headers:
+            @staticmethod
+            def multi_items() -> list[tuple[str, str]]:
+                return [("Set-Cookie", "a=1"), ("Set-Cookie", "b=2")]
+
+        def iter_bytes(self) -> Iterator[bytes]:
+            yield from (b"c1", b"c2")
+
+        async def aiter_bytes(self) -> AsyncIterator[bytes]:
+            for c in (b"a1", b"a2"):
+                yield c
+
+    class FakeCM:
+        def __enter__(self) -> FakeResp:
+            return FakeResp()
+
+        def __exit__(self, *_: object) -> None:
+            nonlocal closed_count
+            closed_count += 1
+
+        async def __aenter__(self) -> FakeResp:
+            return FakeResp()
+
+        async def __aexit__(self, *_: object) -> None:
+            nonlocal closed_count
+            closed_count += 1
+
+    def record(
+        method: str, url: str, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool
+    ) -> FakeResp:
+        calls.append((method, url, headers, content, follow_redirects))
+        return FakeResp()
+
+    class FakeClient:
+        def request(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeResp:
+            return record(m, u, headers, content, follow_redirects)
+
+        def stream(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeCM:
+            record(m, u, headers, content, follow_redirects)
+            return FakeCM()
+
+    class FakeAsyncClient:
+        async def request(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeResp:
+            return record(m, u, headers, content, follow_redirects)
+
+        def stream(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeCM:
+            record(m, u, headers, content, follow_redirects)
+            return FakeCM()
+
+    req = HttpRequest("POST", "https://api.example.test/x", {"X-Tag": ["one", "two"]}, b"payload")
+    resp = httpx_transport(FakeClient())(req)
+    assert resp == HttpResponse(200, {"Set-Cookie": ["a=1", "b=2"]}, b"ok")
+
+    stream = httpx_stream_transport(FakeClient())(req)
+    assert list(stream.chunks) == [b"c1", b"c2"]
+    stream.close()
+    stream.close()
+
+    async def run_async() -> None:
+        assert await httpx_async_transport(FakeAsyncClient())(req) == resp
+        astream = await httpx_async_stream_transport(FakeAsyncClient())(req)
+        assert [c async for c in astream.chunks] == [b"a1", b"a2"]
+        await astream.aclose()
+        await astream.aclose()
+
+    asyncio.run(run_async())
+    expected_call = ("POST", "https://api.example.test/x", [("X-Tag", "one"), ("X-Tag", "two")], b"payload", False)
+    assert calls == [expected_call] * 4
+    assert closed_count == 2
+
+
+def test_handle_mcp_stream_sse_sync_and_async() -> None:
+    sse_spec = (
+        '{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],'
+        '"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},'
+        '"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":'
+        '{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}'
+    )
+    req_body = (
+        b'{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":'
+        b'{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},'
+        b'"name":"updates","arguments":{}}}'
+    )
+    req_headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "events/stream",
+        "Mcp-Name": "updates",
+    }
+
+    with om.compile_openapi(sse_spec).document as doc:
+        with pytest.raises(OMError):
+            doc.handle_mcp("POST", headers=req_headers, body=req_body)
+
+        closed = False
+
+        def sync_stream_transport(req: HttpRequest) -> HttpStream:
+            assert req.stream is True
+
+            def gen() -> Iterator[bytes]:
+                yield b'id: 1\ndata: {"v":"ev1"}\n\n'
+                yield b'id: 2\ndata: {"v":"ev2"}\n\n'
+
+            def close() -> None:
+                nonlocal closed
+                closed = True
+
+            return HttpStream(200, {"Content-Type": ["text/event-stream"]}, gen(), close)
+
+        seen_sync: list[bytes] = []
+        with doc.handle_mcp_stream("POST", headers=req_headers, body=req_body, transport=sync_stream_transport) as stream:
+            assert stream.status == 200
+            for chunk in stream:
+                seen_sync.append(chunk)
+                if b"ev1" in chunk:
+                    break
+        assert closed is True
+        assert b"ev1" in b"".join(seen_sync)
+
+        async def run_async() -> None:
+            aclosed = False
+
+            async def async_stream_transport(_: HttpRequest) -> AsyncHttpStream:
+                async def agen() -> AsyncIterator[bytes]:
+                    yield b'id: 7\ndata: {"v":"ev7"}\n\n'
+
+                async def aclose() -> None:
+                    nonlocal aclosed
+                    aclosed = True
+
+                return AsyncHttpStream(200, {"Content-Type": ["text/event-stream"]}, agen(), aclose)
+
+            async with await doc.handle_mcp_stream_async(
+                "POST", headers=req_headers, body=req_body, transport=async_stream_transport
+            ) as stream:
+                chunks = [chunk async for chunk in stream]
+            assert aclosed is True
+            assert b"ev7" in b"".join(chunks)
+
+        asyncio.run(run_async())

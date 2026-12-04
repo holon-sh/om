@@ -92,6 +92,19 @@ handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
 http.Handle("/mcp", handler)
 ```
 
+## Python & WebAssembly
+
+`om` also compiles to a portable WASI WebAssembly reactor (`./scripts/build-wasm.sh` -> `./cmd/wasm`), with in-process Python bindings in [`bindings/python/`](bindings/python/README.md):
+
+```python
+import os
+import om
+
+compiled = om.compile_openapi(data)
+with compiled.document as doc:
+    result = doc.call_tool("list_widgets", {"limit": 10}, inputs=os.environ)
+```
+
 ## Benchmarks
 
 Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/636b54c4a1a214229659b4244caff49a31d2cb4b/openapi/spec3.json) with the API answering locally. [Full tables and methodology.](bench)
