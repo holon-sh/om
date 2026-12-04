@@ -2,7 +2,7 @@
 
 <h1 align="center">om</h1>
 
-<p align="center"><code>om</code> serves a REST/GraphQL API as an <a href="https://modelcontextprotocol.io/docs/learn/server-concepts">MCP server</a>.</p>
+<p align="center"><code>om</code> serves REST/GraphQL <em>really fast</em> over <a href="https://modelcontextprotocol.io/docs/2026-07-28/learn/server-concepts">MCP</a>, with <a href="#throughput"><em>high concurrency</em></a>.</p>
 
 <p align="center">
 <a href="https://github.com/holon-sh/om/actions/workflows/ci.yml"><img src="https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -100,6 +100,8 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 <tr>
 <td width="50%" valign="top">
 
+<a id="throughput"></a>
+
 **Throughput**
 
 <picture>
@@ -138,20 +140,6 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 </td>
 <td width="50%" valign="top">
 
-**Context size**
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-context-dark.svg">
-  <img src=".github/benchmark-context-light.svg" alt="Context tokens to list Stripe's tools: holon-sh/om 291 tokens, matthewhand/mcp-openapi-proxy 90.9k tokens, ivo-toby/mcp-openapi-server 463k tokens, PrefectHQ/fastmcp 87.5M tokens, awslabs/mcp 87.9M tokens.">
-</picture>
-
-*Tokens an agent reads to see Stripe's 610 tools, by OpenAI's [o200k_base encoding](https://github.com/openai/tiktoken).*
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
 **Startup time**
 
 <picture>
@@ -162,7 +150,6 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 *Time to start on Stripe's document and list its tools.*
 
 </td>
-<td width="50%" valign="top"></td>
 </tr>
 </table>
 
