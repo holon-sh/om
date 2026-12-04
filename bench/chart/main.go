@@ -63,6 +63,7 @@ type chartSpec struct {
 	pace    float64 // seconds per unit; 0 means 2.5s for the full scale
 	stacked bool    // place each server name above its bar for half-width two-column charts
 	static  bool    // draw bars and figures whole without animation
+	right   int     // optional right label margin override
 	format  func(float64) string
 }
 
@@ -149,6 +150,8 @@ func main() {
 	barCharts := []chartSpec{
 		{file: "benchmark", rows: makeRows(0, false), cut: 5.0, pace: 1.0, format: formatTime},
 		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, static: true, format: formatRate},
+		{file: "benchmark-cpu-bars", rows: makeRows(2, true), stacked: true, right: 156, format: formatCPU},
+		{file: "benchmark-memory-bars", rows: makeRows(3, false), cut: 1024, stacked: true, format: formatMemory},
 		{
 			file:    "benchmark-context",
 			cut:     1e6,
@@ -374,6 +377,9 @@ func writeBarChart(c chartSpec) {
 		width, left, right = 420, 4, 128
 		top, rowH, barH = 10, 48, 18
 	}
+	if c.right > 0 {
+		right = c.right
+	}
 	plot := width - left - right
 
 	scale := c.cut
@@ -561,6 +567,10 @@ func formatTime(ms float64) string {
 
 func formatRate(v float64) string {
 	return commas(int64(math.Round(v))) + "/s"
+}
+
+func formatCPU(v float64) string {
+	return commas(int64(math.Round(v))) + " calls/CPU-sec"
 }
 
 func formatCores(v float64) string {

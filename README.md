@@ -112,6 +112,32 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 </td>
 <td width="50%" valign="top">
 
+**Context size**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-context-dark.svg">
+  <img src=".github/benchmark-context-light.svg" alt="Context tokens to list Stripe's tools: holon-sh/om 291 tokens, matthewhand/mcp-openapi-proxy 90.9k tokens, ivo-toby/mcp-openapi-server 463k tokens, PrefectHQ/fastmcp 87.5M tokens, awslabs/mcp 87.9M tokens.">
+</picture>
+
+*Tokens an agent reads to see Stripe's 610 tools, by OpenAI's [o200k_base encoding](https://github.com/openai/tiktoken).*
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+**CPU efficiency**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-cpu-bars-dark.svg">
+  <img src=".github/benchmark-cpu-bars-light.svg" alt="Tool calls a second of CPU time on one core: holon-sh/om 14,921 calls/CPU-sec, ivo-toby/mcp-openapi-server 10,684 calls/CPU-sec, matthewhand/mcp-openapi-proxy 1,120 calls/CPU-sec, PrefectHQ/fastmcp 1,062 calls/CPU-sec, awslabs/mcp 2 calls/CPU-sec.">
+</picture>
+
+*Tool calls a second of CPU time on one core. More is better.*
+
+</td>
+<td width="50%" valign="top">
+
 **CPU cores for 10,000 calls/s**
 
 <picture>
@@ -129,23 +155,23 @@ Measured on [Stripe's OpenAPI document](https://github.com/stripe/openapi/blob/6
 **Peak memory**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-memory-dark.svg">
-  <img src=".github/benchmark-memory-light.svg" alt="Peak resident memory during a 5s run with 1 core: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-memory-bars-dark.svg">
+  <img src=".github/benchmark-memory-bars-light.svg" alt="Peak resident memory: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
 </picture>
 
-*1 square = 1 MB of peak RAM during a 5s run with 1 core.*
+*Peak resident memory on Stripe's document.*
 
 </td>
 <td width="50%" valign="top">
 
-**Context size**
+**Peak memory**
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-context-dark.svg">
-  <img src=".github/benchmark-context-light.svg" alt="Context tokens to list Stripe's tools: holon-sh/om 291 tokens, matthewhand/mcp-openapi-proxy 90.9k tokens, ivo-toby/mcp-openapi-server 463k tokens, PrefectHQ/fastmcp 87.5M tokens, awslabs/mcp 87.9M tokens.">
+  <source media="(prefers-color-scheme: dark)" srcset=".github/benchmark-memory-dark.svg">
+  <img src=".github/benchmark-memory-light.svg" alt="Peak resident memory: matthewhand/mcp-openapi-proxy 111 MB, holon-sh/om 152 MB, ivo-toby/mcp-openapi-server 359 MB, awslabs/mcp 4.91 GB, PrefectHQ/fastmcp 4.98 GB.">
 </picture>
 
-*Tokens an agent reads to see Stripe's 610 tools, by OpenAI's [o200k_base encoding](https://github.com/openai/tiktoken).*
+*1 square = 1 MB of peak RAM.*
 
 </td>
 </tr>
