@@ -2,7 +2,7 @@
 
 <h1 align="center">om</h1>
 
-<p align="center"><code>om</code> serves a REST/GraphQL API as an <a href="https://modelcontextprotocol.io/docs/learn/server-concepts">MCP server</a>.</p>
+<p align="center"><code>om</code> serves REST/GraphQL <em>really fast</em> over <a href="https://modelcontextprotocol.io/docs/2026-07-28/learn/server-concepts">MCP</a>, with <a href="#throughput"><em>high concurrency</em></a>.</p>
 
 <p align="center">
 <a href="https://github.com/holon-sh/om/actions/workflows/ci.yml"><img src="https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
@@ -12,8 +12,6 @@
 </p>
 
 <p align="center"><a href="https://om.holon.tools">Try it in your browser</a> · <a href="https://om.holon.tools/docs/">Docs</a> · <a href="https://pkg.go.dev/github.com/holon-sh/om">Go reference</a></p>
-
-om serves REST/GraphQL *really fast* over [MCP](https://modelcontextprotocol.io/docs/2026-07-28/learn/server-concepts), with [*high concurrency*](#throughput).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/flow-dark.gif">
