@@ -419,10 +419,10 @@ func issuer(location string) (string, bool) {
 }
 
 // resultSchema is the type of an operation's result: the union of the application/json schemas of its [2xx responses],
-// and of the string schemas of the text media types they list beside JSON, whose answer the result carries as a string,
-// with null when one has no content, since om's result then has no text. It is nil for [HEAD], whose responses have
-// no body, when no 2xx response carries JSON, when one carries only other media types, and when a schema is a
-// boolean. texts are the text media types in the union.
+// with null when one has no content, since om's result then has no text, and with a string when they list a text
+// media type beside JSON that every 2xx response lists with a string schema. Such a media type is one of texts, and
+// its answer is that string. It is nil for [HEAD], whose responses have no body, when no 2xx response carries JSON,
+// when one carries only other media types, and when a schema is a boolean.
 //
 // [2xx responses]: https://spec.openapis.org/oas/v3.2.0.html#responses-object
 // [HEAD]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2
@@ -431,7 +431,14 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		return nil, nil, nil
 	}
 	var union []map[string]any
+	add := func(schema map[string]any) {
+		if !slices.ContainsFunc(union, func(known map[string]any) bool { return reflect.DeepEqual(known, schema) }) {
+			union = append(union, schema)
+		}
+	}
 	nullable, untyped := false, false
+	// text is whether each text media type a 2xx response lists has a string schema in every one that lists it.
+	text := map[rest.Location]bool{}
 	responses := op.Responses.Map()
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
@@ -441,36 +448,40 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		case len(content) == 0:
 			nullable = true
 			continue
-		case content[string(rest.JSON)] == nil:
+		}
+		for key, representation := range content {
+			media, _, _ := mime.ParseMediaType(key)
+			if in := rest.Location(media); rest.Textual(in) && rest.Concrete(in) {
+				_, seen := text[in]
+				text[in] = (!seen || text[in]) && representation.Schema != nil && representation.Schema.Value.Type.Is("string")
+			}
+		}
+		if content[string(rest.JSON)] == nil {
 			untyped = true
 			continue
 		}
-		for _, key := range slices.Sorted(maps.Keys(content)) {
-			media, _, _ := mime.ParseMediaType(key)
-			in, representation := rest.Location(media), content[key]
-			text := rest.Textual(in) && representation.Schema != nil && representation.Schema.Value.Type.Is("string")
-			if key != string(rest.JSON) && !text {
-				continue
-			}
-			converted, err := builder.convert(representation.Schema)
-			if err != nil {
-				return nil, nil, fmt.Errorf("response %s: %w", status, err)
-			}
-			schema, object := converted.(map[string]any)
-			if !object {
-				untyped = true
-				continue
-			}
-			if text && !slices.Contains(texts, in) {
-				texts = append(texts, in)
-			}
-			if !slices.ContainsFunc(union, func(known map[string]any) bool { return reflect.DeepEqual(known, schema) }) {
-				union = append(union, schema)
-			}
+		converted, err := builder.convert(content[string(rest.JSON)].Schema)
+		if err != nil {
+			return nil, nil, fmt.Errorf("response %s: %w", status, err)
 		}
+		schema, object := converted.(map[string]any)
+		if !object {
+			untyped = true
+			continue
+		}
+		add(schema)
 	}
 	if untyped || len(union) == 0 {
 		return nil, nil, nil
+	}
+	for in, isString := range text {
+		if isString {
+			texts = append(texts, in)
+		}
+	}
+	slices.Sort(texts)
+	if len(texts) != 0 {
+		add(map[string]any{"type": "string"})
 	}
 	if nullable {
 		union = append(union, map[string]any{"type": "null"})
