@@ -550,7 +550,7 @@ paths:
     get:
       operationId: listPets
       responses:
-        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}, text/plain: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
         '206': {description: as they change, content: {text/event-stream: {}}}
         '404': {description: missing, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     head:
@@ -583,6 +583,12 @@ paths:
       responses:
         '200': {description: photo, content: {image/png: {}}}
         '203': {description: cached, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+  /pets/{id}/page:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getPetPage
+      responses:
+        '200': {description: page, content: {'text/html; charset=utf-8': {schema: {type: string}}, application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
 components:
   schemas:
     Pet: {type: object, required: [name, secret], properties: {name: {type: string}, secret: {type: string, writeOnly: true}, owner: {$ref: '#/components/schemas/Owner'}}}
@@ -616,7 +622,8 @@ components:
   "listPets": {"type": "array", "items": {"$ref": "#/$defs/Pet"}, "$defs": {%[1]s}},
   "createPet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"$ref": "#/$defs/Job"}], "$defs": {%[1]s,
     "Job": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
-  "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}}
+  "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}},
+  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string"}], "$defs": {%[1]s}}
 }`, pet)), &want); err != nil {
 		t.Fatal(err)
 	}

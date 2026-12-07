@@ -38,6 +38,9 @@ func TestHandler(t *testing.T) {
 			http.Redirect(w, r, "/v1/widgets/elsewhere", http.StatusFound)
 		case strings.HasSuffix(r.URL.Path, "/huge"):
 			fmt.Fprint(w, "1e9000000")
+		case strings.HasSuffix(r.URL.Path, "/page"):
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprint(w, "<p>widget</p>")
 		case strings.HasPrefix(r.UserAgent(), "binary"):
 			w.Header()["Content-Type"] = strings.Fields(r.UserAgent())[1:]
 			w.Write([]byte{0x89, 'P', 'N', 'G', 0xff})
@@ -58,6 +61,8 @@ func TestHandler(t *testing.T) {
 `), []byte("  - url: '{server}/{version}'\n    variables:\n      server: {default: 'http://localhost'}\n      version: {default: v1}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte(`'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}`),
 		[]byte(`'{server}/v2', variables: {server: {default: 'http://localhost'}}`), 1)
+	fixture = bytes.Replace(fixture, []byte("              schema: {minimum: 0}\n"),
+		[]byte("              schema: {minimum: 0}\n            'text/html; charset=utf-8': {schema: {type: string}}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
@@ -219,6 +224,12 @@ func TestHandler(t *testing.T) {
 	default:
 		t.Fatal("successful tool call made no upstream request")
 	}
+	// A server may answer in a media type its description lists other than the one asked for:
+	// https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1
+	if result := callWidget("page", 1); result.IsError || result.StructuredContent == nil || fmt.Sprint(result.StructuredContent) != "<p>widget</p>" {
+		t.Fatalf("an HTML answer the description lists: %+v", result.Content[0])
+	}
+	<-upstreamCalls
 	if result := callWidget("A1", 2); !result.IsError || len(upstreamCalls) != 0 {
 		t.Fatalf("pattern violation reached the upstream: %+v", result)
 	}
