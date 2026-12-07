@@ -588,7 +588,7 @@ paths:
     get:
       operationId: getPetPage
       responses:
-        '200': {description: page, content: {'text/html; charset=utf-8': {schema: {type: string}}, application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200': {description: page, content: {'text/html; charset=utf-8': {schema: {type: string, minLength: 1}}, text/csv: {schema: {$id: 'https://pets.example.test/csv', type: string}}, application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
 components:
   schemas:
     Pet: {type: object, required: [name, secret], properties: {name: {type: string}, secret: {type: string, writeOnly: true}, owner: {$ref: '#/components/schemas/Owner'}}}
@@ -623,7 +623,7 @@ components:
   "createPet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"$ref": "#/$defs/Job"}], "$defs": {%[1]s,
     "Job": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
   "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}},
-  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string"}], "$defs": {%[1]s}}
+  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string", "minLength": 1}], "$defs": {%[1]s}}
 }`, pet)), &want); err != nil {
 		t.Fatal(err)
 	}

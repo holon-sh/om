@@ -419,10 +419,10 @@ func issuer(location string) (string, bool) {
 }
 
 // resultSchema is the type of an operation's result: the union of the application/json schemas of its [2xx responses],
-// with null when one has no content, since om's result then has no text, and with a string when they list a text
-// media type beside JSON that every 2xx response lists with a string schema. Such a media type is one of texts, and
-// its answer is that string. It is nil for [HEAD], whose responses have no body, when no 2xx response carries JSON,
-// when one carries only other media types, and when a schema is a boolean.
+// with null when one has no content, since om's result then has no text, and with the string schemas of each concrete
+// text media type that every 2xx response listing it describes as a string om can convert. Such a media type is one of
+// texts, and its answer is that string. It is nil for [HEAD], whose responses have no body, when no 2xx response
+// carries JSON, when one carries only other media types, and when a schema is a boolean.
 //
 // [2xx responses]: https://spec.openapis.org/oas/v3.2.0.html#responses-object
 // [HEAD]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2
@@ -437,8 +437,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		}
 	}
 	nullable, untyped := false, false
-	// text is whether each text media type a 2xx response lists has a string schema in every one that lists it.
-	text := map[rest.Location]bool{}
+	described, excluded := map[rest.Location][]map[string]any{}, map[rest.Location]bool{}
 	responses := op.Responses.Map()
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
@@ -449,12 +448,23 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 			nullable = true
 			continue
 		}
-		for key, representation := range content {
+		for _, key := range slices.Sorted(maps.Keys(content)) {
 			media, _, _ := mime.ParseMediaType(key)
-			if in := rest.Location(media); rest.Textual(in) && rest.Concrete(in) {
-				_, seen := text[in]
-				text[in] = (!seen || text[in]) && representation.Schema != nil && representation.Schema.Value.Type.Is("string")
+			in, schema := rest.Location(media), content[key].Schema
+			if !rest.Textual(in) || !rest.Concrete(in) {
+				continue
 			}
+			var text map[string]any
+			if schema != nil && schema.Value.Type.Is("string") {
+				if converted, err := builder.convert(schema); err == nil {
+					text, _ = converted.(map[string]any)
+				}
+			}
+			if text == nil {
+				excluded[in] = true
+				continue
+			}
+			described[in] = append(described[in], text)
 		}
 		if content[string(rest.JSON)] == nil {
 			untyped = true
@@ -474,14 +484,13 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 	if untyped || len(union) == 0 {
 		return nil, nil, nil
 	}
-	for in, isString := range text {
-		if isString {
+	for _, in := range slices.Sorted(maps.Keys(described)) {
+		if !excluded[in] {
 			texts = append(texts, in)
+			for _, schema := range described[in] {
+				add(schema)
+			}
 		}
-	}
-	slices.Sort(texts)
-	if len(texts) != 0 {
-		add(map[string]any{"type": "string"})
 	}
 	if nullable {
 		union = append(union, map[string]any{"type": "null"})
