@@ -238,7 +238,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	paths := map[string]string{}
 	r := core.Request{Server: o.Server, Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
-		r.Header.Set("Accept", "application/json")
+		r.Header.Set("Accept", string(JSON))
 	}
 	for _, parameter := range o.Parameters {
 		field, given := fields[parameter.Name]
@@ -310,11 +310,11 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 		if err != nil {
 			return core.Outcome{}, err
 		}
-		outcome.Structured = json.RawMessage(cmp.Or(text, "null"))
 		if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); slices.Contains(o.Text, Location(media)) {
 			outcome.Structured, err = json.Marshal(text)
+			return outcome, err
 		}
-		return outcome, err
+		outcome.Structured = json.RawMessage(cmp.Or(text, "null"))
 	}
 	return outcome, nil
 }

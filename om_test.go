@@ -224,10 +224,8 @@ func TestHandler(t *testing.T) {
 	default:
 		t.Fatal("successful tool call made no upstream request")
 	}
-	// A server may answer in a media type its description lists other than the one asked for:
-	// https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1
-	if result := callWidget("page", 1); result.IsError || result.StructuredContent == nil || fmt.Sprint(result.StructuredContent) != "<p>widget</p>" {
-		t.Fatalf("an HTML answer the description lists: %+v", result.Content[0])
+	if result := callWidget("page", 1); result.IsError || result.StructuredContent != "<p>widget</p>" {
+		t.Fatalf("an HTML answer the description lists: %+v", result)
 	}
 	<-upstreamCalls
 	if result := callWidget("A1", 2); !result.IsError || len(upstreamCalls) != 0 {

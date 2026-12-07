@@ -441,17 +441,18 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		case len(content) == 0:
 			nullable = true
 			continue
-		case content["application/json"] == nil:
+		case content[string(rest.JSON)] == nil:
 			untyped = true
 			continue
 		}
 		for _, key := range slices.Sorted(maps.Keys(content)) {
 			media, _, _ := mime.ParseMediaType(key)
-			text := rest.Textual(rest.Location(media)) && content[key].Schema != nil && content[key].Schema.Value.Type.Is("string")
-			if key != "application/json" && !text {
+			in, representation := rest.Location(media), content[key]
+			text := rest.Textual(in) && representation.Schema != nil && representation.Schema.Value.Type.Is("string")
+			if key != string(rest.JSON) && !text {
 				continue
 			}
-			converted, err := builder.convert(content[key].Schema)
+			converted, err := builder.convert(representation.Schema)
 			if err != nil {
 				return nil, nil, fmt.Errorf("response %s: %w", status, err)
 			}
@@ -460,8 +461,8 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 				untyped = true
 				continue
 			}
-			if text && !slices.Contains(texts, rest.Location(media)) {
-				texts = append(texts, rest.Location(media))
+			if text && !slices.Contains(texts, in) {
+				texts = append(texts, in)
 			}
 			if !slices.ContainsFunc(union, func(known map[string]any) bool { return reflect.DeepEqual(known, schema) }) {
 				union = append(union, schema)
