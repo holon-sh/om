@@ -555,7 +555,7 @@ paths:
     get:
       operationId: listPets
       responses:
-        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}, text/plain: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
+        '200': {description: ok, content: {application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}}}
         '206': {description: as they change, content: {text/event-stream: {}}}
         '404': {description: missing, content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
     head:
@@ -565,8 +565,8 @@ paths:
     post:
       operationId: createPet
       responses:
-        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
-        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, text/plain: {schema: {type: string}}, text/csv: null}}
+        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, 'text/plain; charset=utf-8': {schema: {$ref: '#/components/schemas/Pet'}}}}
         '202': {description: queued, content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}}
   /pets/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]

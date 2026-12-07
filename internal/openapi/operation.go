@@ -451,13 +451,13 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		}
 		for _, key := range slices.Sorted(maps.Keys(content)) {
 			media, _, _ := mime.ParseMediaType(key)
-			in, schema := rest.Location(media), content[key].Schema
+			in, representation := rest.Location(media), content[key]
 			if !rest.Textual(in) || !rest.Concrete(in) {
 				continue
 			}
 			var text map[string]any
-			if schema != nil && schema.Value.Type.Is("string") {
-				if converted, err := builder.convert(schema); err == nil {
+			if representation != nil && representation.Schema != nil && representation.Schema.Value.Type.Is("string") {
+				if converted, err := builder.convert(representation.Schema); err == nil {
 					text, _ = converted.(map[string]any)
 				}
 			}
