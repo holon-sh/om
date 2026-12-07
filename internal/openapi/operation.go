@@ -65,7 +65,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	}
 	inputs = append(inputs, variables...)
 	tool := rest.Operation{
-		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: op.Description},
+		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: cmp.Or(op.Description, op.Summary)},
 		Server: server, Method: method, Path: path, Security: auth,
 	}
 	var args rest.Args

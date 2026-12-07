@@ -15,6 +15,7 @@ paths:
   /widgets:
     post:
       operationId: create-widget
+      summary: Create a widget
       requestBody:
         required: true
         content:

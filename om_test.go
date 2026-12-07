@@ -164,7 +164,8 @@ func TestHandler(t *testing.T) {
 		}
 		tools = append(tools, tool)
 	}
-	if len(tools) != 6 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
+	if len(tools) != 6 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint ||
+		tools[1].Description != "Create a widget" {
 		t.Fatalf("tools/list: %+v", tools)
 	}
 	schema, err := json.Marshal(tools[0].InputSchema)
