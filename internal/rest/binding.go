@@ -77,6 +77,9 @@ type Operation struct {
 	Parameters []Parameter   `json:"parameters,omitempty"`
 	Body       bool          `json:"body,omitempty"`
 	Security   core.Security `json:"security,omitempty"`
+	// Text are the concrete text media types a 2xx answer may be of in place of JSON, as a string its output schema
+	// allows.
+	Text []Location `json:"text,omitempty"`
 }
 
 type Parameter struct {
@@ -257,7 +260,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	paths := map[string]string{}
 	r := core.Request{Server: o.Server, Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
-		r.Header.Set("Accept", "application/json")
+		r.Header.Set("Accept", string(JSON))
 	}
 	for _, parameter := range o.Parameters {
 		field, given := fields[cmp.Or(parameter.Argument, parameter.Name)]
@@ -316,7 +319,9 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 }
 
 // Result treats any 2xx as success. The whole body is the text, and, when the operation has an output schema, the
-// structured result: the body parsed as JSON, or null when it is empty.
+// structured result: null when the body is empty, the body as a string when the response is of one of its Text media
+// types, and else the body parsed as JSON. A server may answer in another media type than the Accept header asks for:
+// https://www.rfc-editor.org/rfc/rfc9110.html#section-12.5.1
 func (o Operation) Result(response core.Response) (core.Outcome, error) {
 	if response.Status/100 != 2 {
 		return core.Outcome{}, response.Refusal()
@@ -326,6 +331,10 @@ func (o Operation) Result(response core.Response) (core.Outcome, error) {
 		text, err := response.Text()
 		if err != nil {
 			return core.Outcome{}, err
+		}
+		if media, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); text != "" && slices.Contains(o.Text, Location(media)) {
+			outcome.Structured, err = json.Marshal(text)
+			return outcome, err
 		}
 		outcome.Structured = json.RawMessage(cmp.Or(text, "null"))
 	}

@@ -565,8 +565,8 @@ paths:
     post:
       operationId: createPet
       responses:
-        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
-        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, text/plain: {schema: {type: string}}, text/csv: null}}
+        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, 'text/plain; charset=utf-8': {schema: {$ref: '#/components/schemas/Pet'}}}}
         '202': {description: queued, content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}}
   /pets/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]
@@ -588,6 +588,12 @@ paths:
       responses:
         '200': {description: photo, content: {image/png: {}}}
         '203': {description: cached, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+  /pets/{id}/page:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getPetPage
+      responses:
+        '200': {description: page, content: {'text/html; charset=utf-8': {schema: {type: string, minLength: 1}}, text/csv: {schema: {$id: 'https://pets.example.test/csv', type: string}}, application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
 components:
   schemas:
     Pet: {type: object, required: [name, secret], properties: {name: {type: string}, secret: {type: string, writeOnly: true}, owner: {$ref: '#/components/schemas/Owner'}}}
@@ -621,7 +627,8 @@ components:
   "listPets": {"type": "array", "items": {"$ref": "#/$defs/Pet"}, "$defs": {%[1]s}},
   "createPet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"$ref": "#/$defs/Job"}], "$defs": {%[1]s,
     "Job": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
-  "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}}
+  "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}},
+  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string", "minLength": 1}], "$defs": {%[1]s}}
 }`, pet)), &want); err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"mime"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -124,7 +125,8 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 			}
 		}
 	}
-	result, err := resultSchema(builder, method, op)
+	result, texts, err := resultSchema(builder, method, op)
+	tool.Text = texts
 	if err != nil {
 		return rest.Operation{}, nil, err
 	}
@@ -417,19 +419,26 @@ func issuer(location string) (string, bool) {
 	return origin + suffix, appended
 }
 
-// resultSchema is the type of an operation's result text parsed as JSON: the union of the
-// application/json schemas of its [2xx responses], with null when one has no content, since om's
-// result then has no text. It is nil for [HEAD], whose responses have no body, when no 2xx response
+// resultSchema is the type of an operation's result: the union of the application/json schemas of its [2xx responses],
+// with null when one has no content, since om's result then has no text, and with the string schemas of each concrete
+// text media type that every 2xx response listing it describes as a string om can convert. Such a media type is one of
+// texts, and its answer is that string. It is nil for [HEAD], whose responses have no body, when no 2xx response
 // carries JSON, when one carries only other media types, and when a schema is a boolean.
 //
 // [2xx responses]: https://spec.openapis.org/oas/v3.2.0.html#responses-object
 // [HEAD]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2
-func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) (map[string]any, error) {
+func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) (result map[string]any, texts []rest.Location, err error) {
 	if method == http.MethodHead {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var union []map[string]any
+	add := func(schema map[string]any) {
+		if !slices.ContainsFunc(union, func(known map[string]any) bool { return reflect.DeepEqual(known, schema) }) {
+			union = append(union, schema)
+		}
+	}
 	nullable, untyped := false, false
+	described, excluded := map[rest.Location][]map[string]any{}, map[rest.Location]bool{}
 	responses := op.Responses.Map()
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
@@ -439,31 +448,56 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		case len(content) == 0:
 			nullable = true
 			continue
-		case content["application/json"] == nil:
+		}
+		for _, key := range slices.Sorted(maps.Keys(content)) {
+			media, _, _ := mime.ParseMediaType(key)
+			in, representation := rest.Location(media), content[key]
+			if !rest.Textual(in) || !rest.Concrete(in) {
+				continue
+			}
+			var text map[string]any
+			if representation != nil && representation.Schema != nil && representation.Schema.Value.Type.Is("string") {
+				if converted, err := builder.convert(representation.Schema); err == nil {
+					text, _ = converted.(map[string]any)
+				}
+			}
+			if text == nil {
+				excluded[in] = true
+				continue
+			}
+			described[in] = append(described[in], text)
+		}
+		if content[string(rest.JSON)] == nil {
 			untyped = true
 			continue
 		}
-		converted, err := builder.convert(content["application/json"].Schema)
+		converted, err := builder.convert(content[string(rest.JSON)].Schema)
 		if err != nil {
-			return nil, fmt.Errorf("response %s: %w", status, err)
+			return nil, nil, fmt.Errorf("response %s: %w", status, err)
 		}
 		schema, object := converted.(map[string]any)
 		if !object {
 			untyped = true
 			continue
 		}
-		if !slices.ContainsFunc(union, func(known map[string]any) bool { return reflect.DeepEqual(known, schema) }) {
-			union = append(union, schema)
-		}
+		add(schema)
 	}
 	if untyped || len(union) == 0 {
-		return nil, nil
+		return nil, nil, nil
+	}
+	for _, in := range slices.Sorted(maps.Keys(described)) {
+		if !excluded[in] {
+			texts = append(texts, in)
+			for _, schema := range described[in] {
+				add(schema)
+			}
+		}
 	}
 	if nullable {
 		union = append(union, map[string]any{"type": "null"})
 	}
 	if len(union) > 1 {
-		return map[string]any{"anyOf": union}, nil
+		return map[string]any{"anyOf": union}, texts, nil
 	}
-	return union[0], nil
+	return union[0], texts, nil
 }
