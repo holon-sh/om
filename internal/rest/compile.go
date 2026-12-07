@@ -19,6 +19,7 @@ import (
 var (
 	Placeholder  = regexp.MustCompile(`\{([^{}]+)\}`)
 	toolNameChar = regexp.MustCompile(`[^A-Za-z0-9_.-]|^[.-]|[.-]$`)
+	argumentChar = regexp.MustCompile(`[^A-Za-z0-9_.-]`)
 )
 
 // ResolveServer turns raw into a URL template whose variables are inputs named OM_<VARIABLE>, looked up through lookup.
@@ -67,6 +68,18 @@ func ResolveServer(raw string, lookup func(string) (core.Input, bool), location 
 type Args struct {
 	properties map[string]any
 	required   []string
+}
+
+// Parameter adds the argument that carries the parameter name, sent in style: name with each character model APIs
+// refuse in a tool's property name as "_", within 64 bytes.
+func (a *Args) Parameter(name string, style Style, shape any, description string, required bool) (Parameter, error) {
+	argument := argumentChar.ReplaceAllString(name, "_")
+	argument = argument[:min(len(argument), 64)]
+	parameter := Parameter{Name: name, Style: style}
+	if argument != name {
+		parameter.Argument = argument
+	}
+	return parameter, a.Add(argument, shape, description, required)
 }
 
 func (a *Args) Add(name string, shape any, description string, required bool) error {

@@ -69,13 +69,15 @@ type protocol struct {
 	decode          func(json.RawMessage) ([]core.Operation, error)
 	decodeEvents    func(json.RawMessage) ([]core.Subscription, error)
 	servers         func(*core.Catalog) []string
+	// written is the format a compiled catalog is written in: the oldest that holds it.
+	written func(*core.Catalog) int
 }
 
 var (
 	openAPI = protocol{key: "openapi", name: "OpenAPI", version: rest.Format, oldest: rest.Oldest, decode: rest.Decode, decodeEvents: rest.DecodeEvents,
-		servers: rest.Servers}
+		servers: rest.Servers, written: rest.Written}
 	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
-		servers: func(*core.Catalog) []string { return nil }}
+		servers: func(*core.Catalog) []string { return nil }, written: func(*core.Catalog) int { return graphql.Format }}
 )
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only

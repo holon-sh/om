@@ -30,9 +30,28 @@ import (
 // Raise it when a model of the current format can no longer be served the way this package would serve it, including
 // when core's shared encoding of tools, inputs, credentials or definitions changes; every stored HTTP model then needs
 // compiling again, and no other protocol's model is affected.
-const Format = 3
+const Format = 4
 
 const Oldest = 2
+
+// Written is the oldest format that holds catalog: 4 when an argument that carries a parameter is not named after it, 3
+// when an operation or event type names a server of its own, and 2 otherwise.
+func Written(catalog *core.Catalog) int {
+	var parameters []Parameter
+	for _, o := range catalog.Operations {
+		parameters = append(parameters, o.(Operation).Parameters...)
+	}
+	for _, s := range catalog.Events {
+		parameters = append(parameters, s.(Subscription).Parameters...)
+	}
+	switch {
+	case slices.ContainsFunc(parameters, func(p Parameter) bool { return p.Argument != "" }):
+		return 4
+	case len(Servers(catalog)) != 0:
+		return 3
+	}
+	return Oldest
+}
 
 func Servers(catalog *core.Catalog) []string {
 	var servers []string
@@ -62,6 +81,8 @@ type Operation struct {
 
 type Parameter struct {
 	Name string `json:"name"`
+	// Argument is the tool argument that carries the parameter, when it is not Name.
+	Argument string `json:"argument,omitempty"`
 	Style
 	// Fields are the properties of a Form or Multipart form whose Encoding Object gives a style, as a query
 	// parameter's, or a content type, and the raw binary properties of a Multipart form, each in its part's media type.
@@ -239,7 +260,7 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 		r.Header.Set("Accept", "application/json")
 	}
 	for _, parameter := range o.Parameters {
-		field, given := fields[parameter.Name]
+		field, given := fields[cmp.Or(parameter.Argument, parameter.Name)]
 		if !given {
 			continue
 		}
