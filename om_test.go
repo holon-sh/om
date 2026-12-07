@@ -180,15 +180,12 @@ func TestHandler(t *testing.T) {
 	// Model APIs refuse a tool whose argument names do not match this, and some clients then drop the tool.
 	argumentName := regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 	for _, tool := range tools {
-		var input struct{ Properties map[string]any }
-		data, err := json.Marshal(tool.InputSchema)
-		if err == nil {
-			err = json.Unmarshal(data, &input)
+		input, _ := tool.InputSchema.(map[string]any)
+		properties, ok := input["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("tool %s has missing or malformed input schema properties: %v", tool.Name, tool.InputSchema)
 		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		for name := range input.Properties {
+		for name := range properties {
 			if !argumentName.MatchString(name) {
 				t.Fatalf("tool %s has an argument model APIs refuse: %q", tool.Name, name)
 			}
