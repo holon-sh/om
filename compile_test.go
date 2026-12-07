@@ -560,8 +560,8 @@ paths:
     post:
       operationId: createPet
       responses:
-        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
-        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200': {description: existing, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, text/plain: {schema: {type: string}}, text/csv: null}}
+        '201': {description: created, content: {application/json: {schema: {$ref: '#/components/schemas/Pet'}}, 'text/plain; charset=utf-8': {schema: {$ref: '#/components/schemas/Pet'}}}}
         '202': {description: queued, content: {application/json: {schema: {$ref: '#/components/schemas/Job'}}}}
   /pets/{id}:
     parameters: [{name: id, in: path, required: true, schema: {type: string}}]

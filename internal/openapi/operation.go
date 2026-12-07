@@ -437,8 +437,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		}
 	}
 	nullable, untyped := false, false
-	// text is whether each text media type a 2xx response lists has a string schema in every one that lists it.
-	text := map[rest.Location]bool{}
+	nonString := map[rest.Location]bool{}
 	responses := op.Responses.Map()
 	for _, status := range slices.Sorted(maps.Keys(responses)) {
 		content := responses[status].Value.Content
@@ -452,15 +451,15 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		for key, representation := range content {
 			media, _, _ := mime.ParseMediaType(key)
 			if in := rest.Location(media); rest.Textual(in) && rest.Concrete(in) {
-				_, seen := text[in]
-				text[in] = (!seen || text[in]) && representation.Schema != nil && representation.Schema.Value.Type.Is("string")
+				nonString[in] = nonString[in] || representation == nil || representation.Schema == nil || !representation.Schema.Value.Type.Is("string")
 			}
 		}
-		if content[string(rest.JSON)] == nil {
+		representation := content[string(rest.JSON)]
+		if representation == nil {
 			untyped = true
 			continue
 		}
-		converted, err := builder.convert(content[string(rest.JSON)].Schema)
+		converted, err := builder.convert(representation.Schema)
 		if err != nil {
 			return nil, nil, fmt.Errorf("response %s: %w", status, err)
 		}
@@ -474,8 +473,8 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 	if untyped || len(union) == 0 {
 		return nil, nil, nil
 	}
-	for in, isString := range text {
-		if isString {
+	for in, blocked := range nonString {
+		if !blocked {
 			texts = append(texts, in)
 		}
 	}
