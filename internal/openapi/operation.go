@@ -66,7 +66,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	}
 	inputs = append(inputs, variables...)
 	tool := rest.Operation{
-		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: op.Description},
+		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: cmp.Or(op.Description, op.Summary)},
 		Server: server, Method: method, Path: path, Security: auth,
 	}
 	var args rest.Args
@@ -82,10 +82,11 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		if err != nil {
 			return rest.Operation{}, nil, fmt.Errorf("parameter %q: %w", param.Name, err)
 		}
-		if err := args.Add(param.Name, shape, param.Description, param.Required); err != nil {
+		parameter, err := args.Parameter(param.Name, style, shape, param.Description, param.Required)
+		if err != nil {
 			return rest.Operation{}, nil, err
 		}
-		tool.Parameters = append(tool.Parameters, rest.Parameter{Name: param.Name, Style: style})
+		tool.Parameters = append(tool.Parameters, parameter)
 	}
 	// A GET or HEAD request body has no defined meaning, so a client SHOULD NOT send one unless the origin server has
 	// said it has a purpose. An optional body is left out; a required one is that statement, and is sent.

@@ -184,11 +184,9 @@ func (c *compiler) request(it item, scopes []scope) (rest.Operation, []core.Need
 	}
 	var args rest.Args
 	addParam := func(name string, in rest.Location, f field) error {
-		if err := args.Add(name, stringSchema(f.Value), string(f.Description), in == rest.Path); err != nil {
-			return err
-		}
-		op.Parameters = append(op.Parameters, rest.Parameter{Name: name, Style: rest.Style{In: in, Explode: in == rest.Query}})
-		return nil
+		parameter, err := args.Parameter(name, rest.Style{In: in, Explode: in == rest.Query}, stringSchema(f.Value), string(f.Description), in == rest.Path)
+		op.Parameters = append(op.Parameters, parameter)
+		return err
 	}
 	headers := map[string]field{}
 	for _, s := range append(slices.Clip(scopes), it.HTTP.scope) {
