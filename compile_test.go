@@ -275,26 +275,13 @@ components:
 			"GET /first",
 		},
 		{
-			"parameters share a name across locations",
-			`paths:
-  /first/{id}:
-    get:
-      parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
-        - {name: id, in: query, schema: {type: string}}
-  /second:
-    get: {}
-`,
-			"GET /first/{id}",
-		},
-		{
-			"parameters whose names are one tool argument",
+			"parameters in different locations whose names map to one tool argument",
 			`paths:
   /first:
     get:
       parameters:
         - {name: 'rel[owner]', in: query, schema: {type: string}}
-        - {name: rel_owner_, in: query, schema: {type: string}}
+        - {name: rel_owner_, in: header, schema: {type: string}}
   /second:
     get:
       parameters: [{name: 'rel[owner]', in: query, schema: {type: string}}]

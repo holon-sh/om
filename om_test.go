@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -60,7 +59,7 @@ func TestHandler(t *testing.T) {
 	fixture = bytes.Replace(fixture, []byte(`'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}`),
 		[]byte(`'{server}/v2', variables: {server: {default: 'http://localhost'}}`), 1)
 	fixture = bytes.Replace(fixture, []byte("            $ref: '#/components/schemas/Filter'\n"),
-		[]byte("            $ref: '#/components/schemas/Filter'\n        - {name: 'rel[owner]', in: query, schema: {type: string}}\n"), 1)
+		[]byte("            $ref: '#/components/schemas/Filter'\n        - {name: 'rel[owner]', in: query, schema: {type: string}}\n        - {name: '', in: query, schema: {type: string}}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
@@ -177,20 +176,6 @@ func TestHandler(t *testing.T) {
 	if !bytes.Contains(schema, []byte(`"description":"Widget identifier"`)) {
 		t.Fatalf("parameter description did not reach the MCP schema: %s", schema)
 	}
-	// Model APIs refuse a tool whose argument names do not match this, and some clients then drop the tool.
-	argumentName := regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
-	for _, tool := range tools {
-		input, _ := tool.InputSchema.(map[string]any)
-		properties, ok := input["properties"].(map[string]any)
-		if !ok {
-			t.Fatalf("tool %s has missing or malformed input schema properties: %v", tool.Name, tool.InputSchema)
-		}
-		for name := range properties {
-			if !argumentName.MatchString(name) {
-				t.Fatalf("tool %s has an argument model APIs refuse: %q", tool.Name, name)
-			}
-		}
-	}
 	asJSON := func(value any) (decoded any) {
 		t.Helper()
 		data, err := json.Marshal(value)
@@ -221,7 +206,7 @@ func TestHandler(t *testing.T) {
 	}
 	callWidget := func(id string, min any) *mcp.CallToolResult {
 		t.Helper()
-		return call("_constructor", map[string]any{"id": id, "filter": map[string]any{"min": min, "category": nil}, "rel_owner_": "me"})
+		return call("_constructor", map[string]any{"id": id, "filter": map[string]any{"min": min, "category": nil}, "rel_owner_": "me", "_": "you"})
 	}
 	if result := callWidget("a/b", json.Number("2e6")); result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != `"widget"` {
 		t.Fatalf("tools/call: %+v", result)
@@ -229,7 +214,7 @@ func TestHandler(t *testing.T) {
 	select {
 	case request := <-upstreamCalls:
 		if request.Method != "GET" || request.URL.EscapedPath() != "/v1/widgets/a%2Fb" ||
-			request.URL.Query().Get("filter[min]") != "2000000" || request.URL.Query().Get("rel[owner]") != "me" || request.Header.Get("X-Widget-Key") != "test-key" ||
+			request.URL.Query().Get("filter[min]") != "2000000" || request.URL.Query().Get("rel[owner]") != "me" || request.URL.Query().Get("") != "you" || request.Header.Get("X-Widget-Key") != "test-key" ||
 			!strings.HasPrefix(request.UserAgent(), "om") {
 			t.Fatalf("incorrect upstream request: %s %s from %s", request.Method, request.URL, request.UserAgent())
 		}

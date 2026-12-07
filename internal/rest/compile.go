@@ -71,9 +71,9 @@ type Args struct {
 }
 
 // Parameter adds the argument that carries the parameter name, sent in style: name with each character model APIs
-// refuse in a tool's property name as "_", within 64 bytes.
+// refuse in a tool's property name as "_", within 64 bytes, and "_" for an empty name.
 func (a *Args) Parameter(name string, style Style, shape any, description string, required bool) (Parameter, error) {
-	argument := argumentChar.ReplaceAllString(name, "_")
+	argument := cmp.Or(argumentChar.ReplaceAllString(name, "_"), "_")
 	argument = argument[:min(len(argument), 64)]
 	parameter := Parameter{Name: name, Style: style}
 	if argument != name {
