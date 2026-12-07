@@ -167,6 +167,9 @@ func TestHandler(t *testing.T) {
 	if len(tools) != 6 || tools[0].Name != "_constructor" || tools[1].Name != "create-widget" || tools[3].Name != "update-widget" || !tools[0].Annotations.ReadOnlyHint {
 		t.Fatalf("tools/list: %+v", tools)
 	}
+	if created := tools[1]; created.Title != "Create a widget" || created.Description != created.Title {
+		t.Fatalf("an operation's summary is not the description of a tool with no other: %q, %q", created.Title, created.Description)
+	}
 	schema, err := json.Marshal(tools[0].InputSchema)
 	if err != nil {
 		t.Fatal(err)

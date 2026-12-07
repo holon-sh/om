@@ -1,7 +1,6 @@
 package openapi
 
 import (
-	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -61,7 +60,7 @@ func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Op
 	}
 	payloadSchema, err := json.Marshal(payload)
 	return &rest.Subscription{
-		EventType: core.EventType{Name: sent.Name, Description: cmp.Or(sent.Description, sent.Title), InputSchema: sent.InputSchema, PayloadSchema: payloadSchema},
+		EventType: core.EventType{Name: sent.Name, Description: sent.Description, InputSchema: sent.InputSchema, PayloadSchema: payloadSchema},
 		Server:    sent.Server, Path: path, Parameters: sent.Parameters, Security: sent.Security,
 	}, isTool, err
 }
