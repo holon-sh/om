@@ -58,6 +58,8 @@ func TestHandler(t *testing.T) {
 `), []byte("  - url: '{server}/{version}'\n    variables:\n      server: {default: 'http://localhost'}\n      version: {default: v1}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte(`'https://{region}.example.test/v2', variables: {region: {default: us, enum: [us, eu]}}`),
 		[]byte(`'{server}/v2', variables: {server: {default: 'http://localhost'}}`), 1)
+	fixture = bytes.Replace(fixture, []byte("            $ref: '#/components/schemas/Filter'\n"),
+		[]byte("            $ref: '#/components/schemas/Filter'\n        - {name: 'rel[owner]', in: query, schema: {type: string}}\n        - {name: '', in: query, schema: {type: string}}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
 	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
@@ -72,8 +74,8 @@ func TestHandler(t *testing.T) {
 	if err := json.Unmarshal(model, &document); err != nil {
 		t.Fatal(err)
 	}
-	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":3,`)) {
-		t.Fatalf("an OpenAPI model did not round-trip as OpenAPI format 3: %v", err)
+	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":4,`)) {
+		t.Fatalf("a model whose parameters are carried by renamed arguments did not round-trip as OpenAPI format 4: %v", err)
 	}
 	if servers, err := document.Servers(); err != nil || !slices.Equal(servers, []string{"{OM_SERVER}/{OM_VERSION}", "{OM_SERVER}/v2"}) {
 		t.Fatalf("servers: %q, %v", servers, err)
@@ -205,7 +207,7 @@ func TestHandler(t *testing.T) {
 	}
 	callWidget := func(id string, min any) *mcp.CallToolResult {
 		t.Helper()
-		return call("_constructor", map[string]any{"id": id, "filter": map[string]any{"min": min, "category": nil}})
+		return call("_constructor", map[string]any{"id": id, "filter": map[string]any{"min": min, "category": nil}, "rel_owner_": "me", "_": "you"})
 	}
 	if result := callWidget("a/b", json.Number("2e6")); result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != `"widget"` {
 		t.Fatalf("tools/call: %+v", result)
@@ -213,7 +215,7 @@ func TestHandler(t *testing.T) {
 	select {
 	case request := <-upstreamCalls:
 		if request.Method != "GET" || request.URL.EscapedPath() != "/v1/widgets/a%2Fb" ||
-			request.URL.Query().Get("filter[min]") != "2000000" || request.Header.Get("X-Widget-Key") != "test-key" ||
+			request.URL.Query().Get("filter[min]") != "2000000" || request.URL.Query().Get("rel[owner]") != "me" || request.URL.Query().Get("") != "you" || request.Header.Get("X-Widget-Key") != "test-key" ||
 			!strings.HasPrefix(request.UserAgent(), "om") {
 			t.Fatalf("incorrect upstream request: %s %s from %s", request.Method, request.URL, request.UserAgent())
 		}

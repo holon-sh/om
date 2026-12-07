@@ -1,6 +1,7 @@
 package om_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -46,6 +47,9 @@ func TestCompile(t *testing.T) {
 	}
 	if len(omitted) != 0 {
 		t.Fatalf("omissions: %+v", omitted)
+	}
+	if model, err := json.Marshal(document); err != nil || !bytes.HasPrefix(model, []byte(`{"openapi":3,`)) {
+		t.Fatalf("a model whose operations name servers of their own was not written in OpenAPI format 3: %v", err)
 	}
 }
 
@@ -271,17 +275,18 @@ components:
 			"GET /first",
 		},
 		{
-			"parameters share a name across locations",
+			"parameters in different locations whose names map to one tool argument",
 			`paths:
-  /first/{id}:
+  /first:
     get:
       parameters:
-        - {name: id, in: path, required: true, schema: {type: string}}
-        - {name: id, in: query, schema: {type: string}}
+        - {name: 'rel[owner]', in: query, schema: {type: string}}
+        - {name: rel_owner_, in: header, schema: {type: string}}
   /second:
-    get: {}
+    get:
+      parameters: [{name: 'rel[owner]', in: query, schema: {type: string}}]
 `,
-			"GET /first/{id}",
+			"GET /first",
 		},
 		{
 			"parameter named body beside a request body",
