@@ -41,6 +41,8 @@ await doc.callTool("list_widgets", {}, { transport: (request) => app.fetch(reque
 
 `compileOpenAPI` fetches external `$ref`s only when given a transport.
 
+The Fetch standard forbids a body on GET or HEAD, so a tool whose GET or HEAD operation requires one fails here. [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html) operations carry a body in every host.
+
 ## GraphQL
 
 ```ts

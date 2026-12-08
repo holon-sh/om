@@ -330,6 +330,7 @@ class Exchange {
   #task?: number;
   #upstream?: Upstream;
   #controller?: AbortController;
+  #deadline?: ReturnType<typeof setTimeout>;
 
   constructor(runtime: Runtime, transport: Transport) {
     this.#runtime = runtime;
@@ -347,7 +348,7 @@ class Exchange {
     return step.state === "write" ? body : undefined;
   }
 
-  async close(): Promise<void> {
+  close(): void {
     const task = this.#task;
     this.#task = undefined;
     if (task !== undefined) {
@@ -355,8 +356,7 @@ class Exchange {
         this.#runtime.resume({ task, cancel: true });
       } catch {}
     }
-    this.#controller?.abort();
-    await this.#release();
+    this.#release();
   }
 
   async #settle([step, body]: Frame): Promise<Frame> {
@@ -364,39 +364,36 @@ class Exchange {
       while (step.state === "http" || step.state === "http_read") {
         const { task } = step;
         this.#task = task;
-        if (step.state === "http") await this.#release();
+        if (step.state === "http") this.#release();
         const [reply, replyBody] = await (step.state === "http" ? this.#send(step, body) : this.#read(task))
           .catch((error): [Resume, Uint8Array] => [{ task, error: errorMessage(error), timeout: isTimeout(error) }, empty]);
         if (this.#task === undefined) {
-          await this.#release();
+          this.#release();
           return [{ state: "done" }, empty];
         }
         [step, body] = this.#runtime.resume(reply, replyBody);
       }
     } catch (error) {
-      await this.close();
+      this.close();
       throw error;
     }
     if (step.state === "write") this.#task = step.task;
     else {
       this.#task = undefined;
-      await this.#release();
+      this.#release();
     }
     return [step, body];
   }
 
   async #send({ task, request }: Extract<Step, { state: "http" }>, body: Bytes): Promise<[Resume, Uint8Array]> {
     const controller = (this.#controller = new AbortController());
-    const expire = () => controller.abort(new DOMException("The deadline passed.", "TimeoutError"));
-    const timer = request.deadline && typeof setTimeout === "function" ? setTimeout(expire, request.deadline - Date.now()) : undefined;
-    try {
-      const init = { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" as const, signal: controller.signal };
-      const response = await abortable(this.#transport(new Request(request.url, init)), controller.signal);
-      if (response.body) this.#upstream = new Upstream(response.body);
-      return [{ task, status: response.status, headers: wireHeaders(response.headers), more: response.body !== null }, empty];
-    } finally {
-      clearTimeout(timer);
+    if (request.deadline && typeof setTimeout === "function") {
+      this.#deadline = setTimeout(() => controller.abort(new DOMException("The deadline passed.", "TimeoutError")), request.deadline - Date.now());
     }
+    const init = { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" as const, signal: controller.signal };
+    const response = await abortable(this.#transport(new Request(request.url, init)), controller.signal);
+    if (response.body) this.#upstream = new Upstream(response.body);
+    return [{ task, status: response.status, headers: wireHeaders(response.headers), more: response.body !== null }, empty];
   }
 
   async #read(task: number): Promise<[Resume, Uint8Array]> {
@@ -404,10 +401,11 @@ class Exchange {
     return chunk === TICK ? [{ task, more: true }, empty] : [{ task, more: !chunk.done }, chunk.value ?? empty];
   }
 
-  async #release(): Promise<void> {
-    const upstream = this.#upstream;
-    this.#upstream = undefined;
-    await upstream?.cancel();
+  #release(): void {
+    if (this.#deadline !== undefined) clearTimeout(this.#deadline);
+    this.#controller?.abort();
+    void this.#upstream?.cancel();
+    this.#deadline = this.#controller = this.#upstream = undefined;
   }
 }
 
@@ -439,7 +437,7 @@ function concat(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
 export async function respond(runtime: Runtime, meta: object, body: Uint8Array, transport = fetchTransport, signal: AbortSignal): Promise<Response> {
   signal.throwIfAborted();
   const exchange = new Exchange(runtime, transport);
-  signal.addEventListener("abort", () => void exchange.close(), { once: true });
+  signal.addEventListener("abort", () => exchange.close(), { once: true });
   const [head, first] = await exchange.start(meta, body);
   signal.throwIfAborted();
   if (head.state !== "write") throw failure(head);
