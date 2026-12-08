@@ -1,15 +1,15 @@
-# holon-om (TypeScript)
+# @holon-sh/om (TypeScript)
 
 In-process TypeScript bindings for [`holon-sh/om`](https://github.com/holon-sh/om), on the same WebAssembly reactor as the [Python bindings](../python/README.md). No native code, subprocess or runtime dependencies.
 
 ```sh
-npm install holon-om
+npm install @holon-sh/om
 ```
 
 ## OpenAPI
 
 ```ts
-import { Document, compileOpenAPI, discover } from "holon-om";
+import { Document, compileOpenAPI, discover } from "@holon-sh/om";
 
 const [offer] = await discover.offers("https://api.example.com");
 const { data, url } = await discover.get(offer.url);
@@ -44,7 +44,7 @@ await doc.callTool("list_widgets", {}, { transport: (request) => app.fetch(reque
 ## GraphQL
 
 ```ts
-import { compileGraphQL, introspect } from "holon-om";
+import { compileGraphQL, introspect } from "@holon-sh/om";
 
 const schema = await introspect("https://api.github.com/graphql", {
   credential: { kind: "bearer" },
@@ -60,7 +60,7 @@ const { document } = await compileGraphQL(
 
 ## Sandboxes
 
-Importing `holon-om` does nothing; the reactor loads on first use. It needs only `WebAssembly`, `Request`, `Response`, `ReadableStream`, `TextEncoder` and `TextDecoder`, so it compiles and answers `tools/list` with no filesystem, network, timers or `crypto`, as in Holon's sandbox.
+Importing `@holon-sh/om` does nothing; the reactor loads on first use. It needs only `WebAssembly`, `Request`, `Response`, `ReadableStream`, `TextEncoder` and `TextDecoder`, so it compiles and answers `tools/list` with no filesystem, network, timers or `crypto`, as in Holon's sandbox.
 
 ## Build
 

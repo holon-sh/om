@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Document, OMError, compileGraphQL, compileOpenAPI, discover, introspect } from "holon-om";
+import { Document, OMError, compileGraphQL, compileOpenAPI, discover, introspect } from "@holon-sh/om";
 import { mcpRequest, widgets } from "./mcp.ts";
 
 const json = (body: string) => new Response(body, { headers: { "Content-Type": "application/json", Constructor: "a field named like an Object.prototype key" } });

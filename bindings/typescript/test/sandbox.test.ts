@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { mcpRequest, widgets } from "./mcp.ts";
 
 const app = `
-import { compileOpenAPI } from "holon-om";
+import { compileOpenAPI } from "@holon-sh/om";
 const { document } = await compileOpenAPI(spec);
 export default { fetch: (request) => document.handleMcp(request) };
 `;
@@ -32,7 +32,7 @@ test("serves tools/list in a context like Holon's, with a fixed clock and no fil
     return module;
   };
   async function link(specifier: string, referrer: vm.Module): Promise<vm.Module> {
-    if (specifier === "holon-om") return load(entry);
+    if (specifier === "@holon-sh/om") return load(entry);
     if (!specifier.startsWith(".")) throw new Error(`${specifier} is unavailable in the sandbox`);
     const module = await load(new URL(specifier, referrer.identifier));
     if (module.status === "unlinked") await module.link(link);

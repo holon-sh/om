@@ -9,7 +9,7 @@
 <a href="https://pkg.go.dev/github.com/holon-sh/om"><img src="https://pkg.go.dev/badge/github.com/holon-sh/om.svg" alt="Go Reference"></a>
 <a href="https://go.dev/doc/install"><img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go" alt="Go 1.27+"></a>
 <a href="https://pypi.org/project/holon-om/"><img src="https://img.shields.io/pypi/v/holon-om?logo=pypi&logoColor=white" alt="PyPI"></a>
-<a href="https://www.npmjs.com/package/holon-om"><img src="https://img.shields.io/npm/v/holon-om?logo=npm" alt="npm"></a>
+<a href="https://www.npmjs.com/package/@holon-sh/om"><img src="https://img.shields.io/npm/v/@holon-sh/om?logo=npm" alt="npm"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
 </p>
 
@@ -111,11 +111,11 @@ result = doc.call_tool("list_widgets", {"limit": 10}, inputs=os.environ)
 ```
 
 ```sh
-npm install holon-om
+npm install @holon-sh/om
 ```
 
 ```ts
-import { compileOpenAPI } from "holon-om";
+import { compileOpenAPI } from "@holon-sh/om";
 
 const doc = (await compileOpenAPI(spec)).document;
 const result = await doc.callTool("list_widgets", { limit: 10 }, { inputs: process.env });
