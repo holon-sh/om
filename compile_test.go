@@ -391,13 +391,15 @@ components:
 			"GET /first",
 		},
 		{
-			"HTTP method om does not send, unlike QUERY",
+			"HTTP method om does not send, unlike QUERY and copy",
 			`paths:
   /first:
     trace: {}
   /second:
     query:
       requestBody: {content: {application/json: {}}}
+    additionalOperations:
+      copy: {}
 `,
 			"TRACE /first",
 		},

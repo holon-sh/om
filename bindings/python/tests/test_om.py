@@ -5,6 +5,7 @@ import threading
 import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from wasmtime import Caller, FuncType, Linker, ValType
@@ -259,44 +260,26 @@ def test_httpx_transport_adapters() -> None:
             for c in (b"a1", b"a2"):
                 yield c
 
-    class FakeCM:
-        def __enter__(self) -> FakeResp:
-            return FakeResp()
-
-        def __exit__(self, *_: object) -> None:
+        def close(self) -> None:
             nonlocal closed_count
             closed_count += 1
 
-        async def __aenter__(self) -> FakeResp:
-            return FakeResp()
-
-        async def __aexit__(self, *_: object) -> None:
-            nonlocal closed_count
-            closed_count += 1
-
-    def record(
-        method: str, url: str, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool
-    ) -> FakeResp:
-        calls.append((method, url, headers, content, follow_redirects))
-        return FakeResp()
+        async def aclose(self) -> None:
+            self.close()
 
     class FakeClient:
-        def request(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeResp:
-            return record(m, u, headers, content, follow_redirects)
+        def build_request(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None) -> SimpleNamespace:
+            return SimpleNamespace(method=m.upper(), url=u, headers=headers, content=content)
 
-        def stream(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeCM:
-            record(m, u, headers, content, follow_redirects)
-            return FakeCM()
+        def send(self, r: SimpleNamespace, *, stream: bool, follow_redirects: bool) -> FakeResp:
+            calls.append((r.method, r.url, r.headers, r.content, follow_redirects))
+            return FakeResp()
 
-    class FakeAsyncClient:
-        async def request(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeResp:
-            return record(m, u, headers, content, follow_redirects)
+    class FakeAsyncClient(FakeClient):
+        async def send(self, r: SimpleNamespace, *, stream: bool, follow_redirects: bool) -> FakeResp:
+            return super().send(r, stream=stream, follow_redirects=follow_redirects)
 
-        def stream(self, m: str, u: str, *, headers: list[tuple[str, str]], content: bytes | None, follow_redirects: bool) -> FakeCM:
-            record(m, u, headers, content, follow_redirects)
-            return FakeCM()
-
-    req = HttpRequest("POST", "https://api.example.test/x", {"X-Tag": ["one", "two"]}, b"payload")
+    req = HttpRequest("copy", "https://api.example.test/x", {"X-Tag": ["one", "two"]}, b"payload")
     resp = httpx_transport(FakeClient())(req)
     assert resp == HttpResponse(200, {"Set-Cookie": ["a=1", "b=2"]}, b"ok")
 
@@ -311,7 +294,7 @@ def test_httpx_transport_adapters() -> None:
         await astream.aclose()
 
     asyncio.run(run_async())
-    expected_call = ("POST", "https://api.example.test/x", [("X-Tag", "one"), ("X-Tag", "two")], b"payload", False)
+    expected_call = ("copy", "https://api.example.test/x", [("X-Tag", "one"), ("X-Tag", "two")], b"payload", False)
     assert calls == [expected_call] * 4
     assert closed_count == 2
 

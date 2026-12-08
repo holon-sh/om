@@ -37,6 +37,9 @@ async def _noop_aclose() -> None:
 
 @dataclass(frozen=True)
 class HttpRequest:
+    """A request a transport sends with ``method`` exactly as given, since methods are case-sensitive:
+    https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1"""
+
     method: str
     url: str
     headers: dict[str, list[str]]
@@ -186,12 +189,16 @@ async def default_async_stream_transport(request: HttpRequest) -> AsyncHttpStrea
 # --- Optional httpx adapters (duck-typed, no httpx dependency) ---
 
 
-def _httpx_kwargs(request: HttpRequest) -> dict[str, Any]:
-    return {
-        "headers": [(k, v) for k, vs in request.headers.items() for v in vs],
-        "content": request.body,
-        "follow_redirects": False,
-    }
+def _httpx_send(client: Any, request: HttpRequest, stream: bool = False) -> Any:
+    built = client.build_request(
+        request.method,
+        request.url,
+        headers=[(k, v) for k, vs in request.headers.items() for v in vs],
+        content=request.body,
+    )
+    # httpx uppercases every method; a method is case-sensitive: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1
+    built.method = request.method
+    return client.send(built, stream=stream, follow_redirects=False)
 
 
 def _httpx_response(resp: Any) -> HttpResponse:
@@ -202,7 +209,7 @@ def httpx_transport(client: Any) -> Transport:
     """Adapt an httpx.Client into a synchronous om Transport (with redirects disabled)."""
 
     def send(request: HttpRequest) -> HttpResponse:
-        return _httpx_response(client.request(request.method, request.url, **_httpx_kwargs(request)))
+        return _httpx_response(_httpx_send(client, request))
 
     return send
 
@@ -211,7 +218,7 @@ def httpx_async_transport(client: Any) -> AsyncTransport:
     """Adapt an httpx.AsyncClient into an asynchronous om AsyncTransport (with redirects disabled)."""
 
     async def send(request: HttpRequest) -> HttpResponse:
-        return _httpx_response(await client.request(request.method, request.url, **_httpx_kwargs(request)))
+        return _httpx_response(await _httpx_send(client, request))
 
     return send
 
@@ -220,19 +227,15 @@ def httpx_stream_transport(client: Any) -> StreamTransport:
     """Adapt an httpx.Client into a synchronous streaming om StreamTransport."""
 
     def send(request: HttpRequest) -> HttpStream:
-        cm = client.stream(request.method, request.url, **_httpx_kwargs(request))
-        resp, closed = cm.__enter__(), False
+        resp = _httpx_send(client, request, stream=True)
 
         def close() -> None:
-            nonlocal closed
-            if not closed:
-                closed = True
-                if (stream := resp.extensions.get("network_stream")) and not resp.is_closed and resp.http_version != "HTTP/2":
-                    try:
-                        stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
-                    except OSError:
-                        pass
-                cm.__exit__(None, None, None)
+            if (stream := resp.extensions.get("network_stream")) and not resp.is_closed and resp.http_version != "HTTP/2":
+                try:
+                    stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+            resp.close()
 
         return HttpStream(resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.iter_bytes(), close)
 
@@ -243,17 +246,9 @@ def httpx_async_stream_transport(client: Any) -> AsyncStreamTransport:
     """Adapt an httpx.AsyncClient into an asynchronous streaming om AsyncStreamTransport."""
 
     async def send(request: HttpRequest) -> AsyncHttpStream:
-        cm = client.stream(request.method, request.url, **_httpx_kwargs(request))
-        resp, closed = await cm.__aenter__(), False
-
-        async def aclose() -> None:
-            nonlocal closed
-            if not closed:
-                closed = True
-                await cm.__aexit__(None, None, None)
-
+        resp = await _httpx_send(client, request, stream=True)
         return AsyncHttpStream(
-            resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.aiter_bytes(), aclose
+            resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.aiter_bytes(), resp.aclose
         )
 
     return send

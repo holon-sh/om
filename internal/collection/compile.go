@@ -145,9 +145,8 @@ func (c *compiler) add(items []item, scopes []scope) {
 }
 
 func (c *compiler) request(it item, scopes []scope) (rest.Operation, []core.Need, error) {
-	method := strings.ToUpper(it.HTTP.Method)
-	if !rest.ValidMethod(method) {
-		return rest.Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
+	if !core.SendableMethod(it.HTTP.Method) {
+		return rest.Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", it.HTTP.Method)
 	}
 	address, _, _ := strings.Cut(it.HTTP.URL, "?")
 	scheme, start := strings.Index(address, "://"), 0
@@ -176,9 +175,9 @@ func (c *compiler) request(it item, scopes []scope) (rest.Operation, []core.Need
 	path = variableName.ReplaceAllString(pathVariable.ReplaceAllString(path, "$1{$2}"), "{$1}")
 
 	op := rest.Operation{
-		Tool:     core.Tool{Name: rest.ToolName(it.Info.Name, method, path), Title: it.Info.Name, Description: cmp.Or(string(it.Info.Description), string(it.Docs))},
+		Tool:     core.Tool{Name: rest.ToolName(it.Info.Name, it.HTTP.Method, path), Title: it.Info.Name, Description: cmp.Or(string(it.Info.Description), string(it.Docs))},
 		Server:   server,
-		Method:   method,
+		Method:   it.HTTP.Method,
 		Path:     path,
 		Security: auth,
 	}

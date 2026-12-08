@@ -7,7 +7,6 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -124,15 +123,6 @@ func ToolName(name, method, path string) string {
 		name = "_" + name
 	}
 	return name
-}
-
-// ValidMethod reports whether method is an HTTP method om sends.
-func ValidMethod(method string) bool {
-	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch, "QUERY":
-		return true
-	}
-	return false
 }
 
 // IgnoreHeader reports whether a header parameter is managed by om itself rather than exposed as a tool argument.

@@ -53,7 +53,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	if !strings.HasPrefix(path, "/") {
 		return rest.Operation{}, nil, errors.New(`the path does not begin with "/"`)
 	}
-	if !rest.ValidMethod(method) {
+	if !core.SendableMethod(method) {
 		return rest.Operation{}, nil, fmt.Errorf("HTTP method %s is unsupported", method)
 	}
 	server, variables, err := operationServer(item, op, builder.location, builder.server)

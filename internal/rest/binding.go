@@ -158,8 +158,8 @@ func (in Location) payload(value any) ([]byte, string, error) {
 }
 
 // Decode reads the operations of a model whose format is Format. An operation this package cannot send, such as one
-// with a missing or unknown parameter location, an unknown credential, or a path that does not begin with "/", fails the
-// whole model.
+// with a missing or unknown parameter location, an unknown credential, a method not every host sends, or a path that
+// does not begin with "/", fails the whole model.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
 	var operations []Operation
 	if err := json.Unmarshal(data, &operations); err != nil {
@@ -169,6 +169,9 @@ func Decode(data json.RawMessage) ([]core.Operation, error) {
 	for i, o := range operations {
 		if err := sendable(o.Name, o.Path, o.Parameters); err != nil {
 			return nil, err
+		}
+		if !core.SendableMethod(o.Method) {
+			return nil, fmt.Errorf("operation %s: HTTP method %q is unsupported", o.Name, o.Method)
 		}
 		decoded[i] = o
 	}
@@ -235,14 +238,16 @@ func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
 	}{item.Data, item.Type, item.ID})
 }
 
-// Annotations follow HTTP's method semantics: GET, HEAD, OPTIONS and QUERY are safe, PUT and DELETE idempotent.
-// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2
-// https://www.rfc-editor.org/rfc/rfc10008.html#section-2
+// Annotations follow the Safe and Idempotent columns of the [HTTP Method Registry].
+//
+// [HTTP Method Registry]: https://www.iana.org/assignments/http-methods
 func (o Operation) Annotations() *mcp.ToolAnnotations {
 	switch o.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, "QUERY":
+	case "GET", "HEAD", "OPTIONS", "PRI", "PROPFIND", "QUERY", "REPORT", "SEARCH", "TRACE":
 		return &mcp.ToolAnnotations{ReadOnlyHint: true}
-	case http.MethodPut, http.MethodDelete:
+	case "ACL", "BASELINE-CONTROL", "BIND", "CHECKIN", "CHECKOUT", "COPY", "DELETE", "LABEL", "LINK", "MERGE",
+		"MKACTIVITY", "MKCALENDAR", "MKCOL", "MKREDIRECTREF", "MKWORKSPACE", "MOVE", "ORDERPATCH", "PROPPATCH", "PUT",
+		"REBIND", "UNBIND", "UNCHECKOUT", "UNLINK", "UNLOCK", "UPDATE", "UPDATEREDIRECTREF", "VERSION-CONTROL":
 		return &mcp.ToolAnnotations{IdempotentHint: true}
 	}
 	return nil
