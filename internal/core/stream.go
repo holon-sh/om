@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -169,20 +170,23 @@ func grant(suggested *int64) time.Duration {
 func (s *subscription) serve(ctx context.Context, w http.ResponseWriter, upstream Upstream) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	opened, reads := make(chan error, 1), make(chan read)
+	opened, pulls, reads := make(chan error, 1), make(chan struct{}, 1), make(chan read, 1)
+	defer close(pulls)
 	go func() {
 		stream, err := upstream.Subscribe(ctx, s.request, s.at.cursor)
 		opened <- err
 		if err != nil {
 			return
 		}
+		pull, stop := iter.Pull2(stream)
+		defer stop()
 		defer close(reads)
-		for next, err := range stream {
-			select {
-			case reads <- read{next, err}:
-			case <-ctx.Done():
+		for range pulls {
+			next, err, more := pull()
+			if !more {
 				return
 			}
+			reads <- read{next, err}
 		}
 	}()
 	grace := time.NewTimer(openGrace)
@@ -197,7 +201,7 @@ func (s *subscription) serve(ctx context.Context, w http.ResponseWriter, upstrea
 	case <-ctx.Done():
 		return
 	}
-	s.deliver(ctx, w, opened, reads)
+	s.deliver(ctx, w, opened, pulls, reads)
 }
 
 type read struct {
@@ -220,7 +224,7 @@ func upstreamError(reason Refusal) *jsonrpc.Error {
 	return eventsError(jsonrpc.CodeInternalError, "Upstream error", map[string]string{"reason": string(reason)})
 }
 
-func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opened <-chan error, reads <-chan read) {
+func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opened <-chan error, pulls chan<- struct{}, reads <-chan read) {
 	w.Header().Set("Content-Type", EventStream)
 	heartbeat := time.NewTimer(s.heartbeat)
 	defer heartbeat.Stop()
@@ -231,6 +235,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 	if !send(notification{"active", map[string]any{"cursor": s.at, "truncated": s.truncated, "heartbeatMs": s.heartbeat.Milliseconds()}}) {
 		return
 	}
+	pulls <- struct{}{}
 	for {
 		select {
 		case err := <-opened:
@@ -268,6 +273,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 			case n != nil && !send(*n):
 				return
 			}
+			pulls <- struct{}{}
 		case <-heartbeat.C:
 			s.advance(time.Now(), "")
 			if !send(notification{"heartbeat", map[string]any{"cursor": s.at}}) {
