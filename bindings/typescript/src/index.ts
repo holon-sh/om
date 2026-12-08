@@ -53,6 +53,8 @@ interface DocumentMeta {
   inputs: Input[];
 }
 
+type CompiledMeta = DocumentMeta & { omitted: Omission[] };
+
 const EPHEMERAL_COMPILE_BYTES = 512 * 1024;
 
 const registry = new FinalizationRegistry(closeHandle);
@@ -65,10 +67,6 @@ function closeHandle({ runtime, handle }: { runtime: Runtime; handle: number }) 
 
 function bytes(data: string | Uint8Array): Uint8Array {
   return typeof data === "string" ? utf8(data) : data;
-}
-
-function omissions(res: unknown): Omission[] {
-  return (res as { omitted: Omission[] }).omitted;
 }
 
 export class Document {
@@ -155,14 +153,13 @@ export async function compileOpenAPI(data: string | Uint8Array, options: { locat
   const raw = bytes(data);
   const runtime = await defaultRuntime();
   const meta = { op: "compile_openapi", location: options.location, fetch: options.transport !== undefined };
-  if (raw.length < EPHEMERAL_COMPILE_BYTES) {
-    const [res] = await run(runtime, meta, raw, options.transport);
-    return { document: Document.fromMeta(runtime, res), omitted: omissions(res) };
-  }
-  const scratch = await runtime.spawn();
-  const [res] = await run(scratch, meta, raw, options.transport);
-  const [, model] = finish(scratch.call({ op: "document_json", document: (res as DocumentMeta).document }));
-  return { document: await Document.fromJSON(model), omitted: omissions(res) };
+  const scratch = raw.length >= EPHEMERAL_COMPILE_BYTES ? await runtime.spawn() : undefined;
+  const [result] = await run(scratch ?? runtime, meta, raw, options.transport);
+  const res = result as CompiledMeta;
+  const document = scratch
+    ? await Document.fromJSON(finish(scratch.call({ op: "document_json", document: res.document }))[1])
+    : Document.fromMeta(runtime, res);
+  return { document, omitted: res.omitted };
 }
 
 export async function compileGraphQL(
@@ -178,8 +175,9 @@ export async function compileGraphQL(
     operations: Object.fromEntries(Object.entries(operations).map(([name, doc]) => [name, typeof doc === "string" ? doc : text(doc)])),
     credential: options.credential,
   };
-  const [res] = finish(runtime.call(meta, bytes(schema)));
-  return { document: Document.fromMeta(runtime, res), omitted: omissions(res) };
+  const [result] = finish(runtime.call(meta, bytes(schema)));
+  const res = result as CompiledMeta;
+  return { document: Document.fromMeta(runtime, res), omitted: res.omitted };
 }
 
 export async function introspect(endpoint: string, options: { credential?: Credential; inputs?: Inputs; transport?: Transport } = {}): Promise<Uint8Array> {

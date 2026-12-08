@@ -12,10 +12,13 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
     return json('"widget-ok"');
   };
 
-  const large = Buffer.concat([widgets, Buffer.from(`\n#${"x".repeat(512 * 1024)}\n`)]);
-  const doc = await Document.fromJSON((await compileOpenAPI(large)).document.toJSON(), { server: "https://override.example.test/api" });
+  const spec = widgets.toString().replace("paths:\n", "paths:\n  /trace: {trace: {responses: {'200': {description: ok}}}}\n");
+  const { document, omitted } = await compileOpenAPI(`${spec}\n#${"x".repeat(512 * 1024)}\n`);
+  assert.deepEqual(omitted, [{ operation: "TRACE /trace", reason: "HTTP method TRACE is unsupported" }]);
+  const doc = await Document.fromJSON(document.toJSON(), { server: "https://override.example.test/api" });
   assert.equal(doc.title, "Widgets");
   assert.equal(doc.server, "https://override.example.test/api");
+  assert.deepEqual(doc.inputs, [{ name: "OM_REGION", default: "us", choices: ["us", "eu"] }, { name: "OM_WIDGET_KEY" }]);
   assert.ok(doc.tools().tools.some((tool) => tool.name === "_constructor"));
   assert.equal(doc.tool("missing"), undefined);
   assert.throws(() => doc.tools("bad"), (error) => error instanceof OMError && error.code === -32602);
@@ -29,6 +32,14 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
   const timedOut = await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" } });
   assert.match(JSON.stringify(timedOut.content), /in time/);
   assert.equal((fetch.mock.calls[0]!.arguments[0] as Request).redirect, "manual");
+
+  for (const [code, message] of [["UND_ERR_CONNECT_TIMEOUT", /in time/], ["ECONNREFUSED", /Could not complete the upstream request\./]] as const) {
+    const result = await doc.callTool("_constructor", { id: "abc" }, {
+      inputs: { OM_WIDGET_KEY: "secret" },
+      transport: () => { throw new TypeError("fetch failed", { cause: { code } }); },
+    });
+    assert.match(JSON.stringify(result.content), message, code);
+  }
 
   doc.close();
   assert.throws(() => doc.tools(), OMError);
@@ -58,28 +69,31 @@ test("introspects, compiles and calls GraphQL", async () => {
       },
     },
   });
+  const authorization: (string | null)[] = [];
   const transport = async (request: Request) => {
-    assert.equal(request.headers.get("Authorization"), "Bearer tok");
+    authorization.push(request.headers.get("Authorization"));
     return json((await request.text()).includes("__schema") ? schema : '{"data":{"hello":"hi"}}');
   };
 
   const introspected = await introspect("https://api.example.test/graphql", { credential: { kind: "bearer" }, inputs: { OM_TOKEN: "tok" }, transport });
   const { document } = await compileGraphQL("https://api.example.test/graphql", introspected, { "hello.graphql": "query Hello { hello }" }, { credential: { kind: "bearer" } });
   const result = await document.callTool("Hello", {}, { inputs: { OM_TOKEN: "tok" }, transport });
+  assert.deepEqual([...new Set(authorization)], ["Bearer tok"]);
   assert.deepEqual(result.structuredContent, { data: { hello: "hi" } });
 });
 
 test("discovers an API's OpenAPI description", async () => {
   const transport = (request: Request) => {
     if (request.url === "https://api.example.test/") return new Response(null, { headers: { Link: '</openapi.yaml>; rel="service-desc"' } });
-    if (request.url === "https://api.example.test/openapi.yaml") return new Response(widgets, { headers: { "Content-Type": "application/openapi+yaml" } });
+    if (request.url === "https://api.example.test/openapi.yaml") return new Response(null, { status: 301, headers: { Location: "/v2/openapi.yaml" } });
+    if (request.url === "https://api.example.test/v2/openapi.yaml") return new Response(widgets, { headers: { "Content-Type": "application/openapi+yaml" } });
     return new Response(null, { status: 404 });
   };
   const found = await discover.offers("https://api.example.test", { transport });
-  assert.deepEqual(found.map((offer) => offer.url), ["https://api.example.test/openapi.yaml"]);
-  const { data, url } = await discover.get(found[0]!.url, { transport });
+  assert.deepEqual(found.map((offer) => offer.url), ["https://api.example.test/v2/openapi.yaml"]);
+  const { data, url } = await discover.get("https://api.example.test/openapi.yaml", { transport });
   assert.deepEqual(Buffer.from(data), widgets);
-  assert.equal(url, "https://api.example.test/openapi.yaml");
+  assert.equal(url, "https://api.example.test/v2/openapi.yaml");
 });
 
 test("fetches external references only through a given transport", async (t) => {
@@ -94,13 +108,14 @@ test("fetches external references only through a given transport", async (t) => 
     '      parameters: [{$ref: "https://api.example.test/schemas/params.yaml#/id"}]',
     '      responses: {"200": {description: ok, content: {application/json: {schema: {type: string}}}}}',
   ].join("\n");
-  t.mock.method(globalThis, "fetch", async (request: Request) =>
+  const fetchMock = t.mock.method(globalThis, "fetch", async (request: Request) =>
     request.url === "https://api.example.test/schemas/params.yaml"
       ? new Response("id: {name: id, in: path, required: true, schema: {type: integer}}\n")
       : new Response(null, { status: 404 }),
   );
 
-  await assert.rejects(compileOpenAPI(spec), OMError);
+  await assert.rejects(compileOpenAPI(spec), /no transport/);
+  assert.equal(fetchMock.mock.callCount(), 0);
   const { document } = await compileOpenAPI(spec, { transport: fetch });
   assert.equal((document.tool("getPet")!.inputSchema as { properties: { id: { type: string } } }).properties.id.type, "integer");
 });

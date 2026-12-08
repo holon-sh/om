@@ -325,7 +325,7 @@ class Exchange {
     if (this.#task === undefined) return undefined;
     const [step, body] = await this.#settle(this.#runtime.resume({ task: this.#task }));
     if (step.state === "error") throw failure(step);
-    return body;
+    return step.state === "write" ? body : undefined;
   }
 
   async close(): Promise<void> {
@@ -342,8 +342,11 @@ class Exchange {
   async #settle([step, body]: Frame): Promise<Frame> {
     try {
       while (step.state === "http" || step.state === "http_read") {
-        this.#task = step.task;
-        const [reply, replyBody] = step.state === "http" ? await this.#send(step, body) : await this.#read(step.task);
+        const { task } = step;
+        this.#task = task;
+        if (step.state === "http") await this.#release();
+        const [reply, replyBody] = await (step.state === "http" ? this.#send(step, body) : this.#read(task))
+          .catch((error): [Resume, Uint8Array] => [{ task, error: errorMessage(error), timeout: isTimeout(error) }, empty]);
         if (this.#task === undefined) {
           await this.#release();
           return [{ state: "done" }, empty];
@@ -364,29 +367,20 @@ class Exchange {
 
   async #send(step: Extract<Step, { state: "http" }>, body: Bytes): Promise<[Resume, Uint8Array]> {
     const { task, request } = step;
-    await this.#release();
-    try {
-      const response = await this.#transport(
-        new Request(request.url, { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" }),
-      );
-      const head = { task, status: response.status, headers: wireHeaders(response.headers) };
-      if (request.stream && response.body) {
-        this.#upstream = new Upstream(response.body);
-        return [{ ...head, more: true }, empty];
-      }
-      return [head, new Uint8Array(await response.arrayBuffer())];
-    } catch (error) {
-      return [{ task, error: errorMessage(error), timeout: isTimeout(error) }, empty];
+    const response = await this.#transport(
+      new Request(request.url, { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" }),
+    );
+    const head = { task, status: response.status, headers: wireHeaders(response.headers) };
+    if (request.stream && response.body) {
+      this.#upstream = new Upstream(response.body);
+      return [{ ...head, more: true }, empty];
     }
+    return [head, new Uint8Array(await response.arrayBuffer())];
   }
 
   async #read(task: number): Promise<[Resume, Uint8Array]> {
-    try {
-      const chunk = await this.#upstream!.read();
-      return chunk === TICK ? [{ task, more: true }, empty] : [{ task, more: !chunk.done }, chunk.value ?? empty];
-    } catch (error) {
-      return [{ task, error: errorMessage(error), timeout: isTimeout(error) }, empty];
-    }
+    const chunk = await this.#upstream!.read();
+    return chunk === TICK ? [{ task, more: true }, empty] : [{ task, more: !chunk.done }, chunk.value ?? empty];
   }
 
   async #release(): Promise<void> {
@@ -417,13 +411,14 @@ export async function respond(runtime: Runtime, meta: object, body: Uint8Array, 
     return new Response(null, init);
   }
   signal.addEventListener("abort", () => void exchange.close(), { once: true });
-  let chunk: Uint8Array | undefined = first;
   const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (first.length) controller.enqueue(first);
+    },
     async pull(controller) {
-      while (chunk?.length === 0) chunk = await exchange.written();
+      const chunk = await exchange.written();
       if (!chunk) return controller.close();
       controller.enqueue(chunk);
-      chunk = empty;
     },
     cancel: () => exchange.close(),
   });
