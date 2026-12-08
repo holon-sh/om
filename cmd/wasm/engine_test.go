@@ -124,49 +124,30 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 		t.Fatalf("expected error for non-streaming events/stream, got %+v", refused)
 	}
 
-	// Streaming handle_mcp pulls upstream chunks and yields writes before upstream EOF.
-	chunks := [][]byte{[]byte("id: 1\ndata: {\"msg\":\"hi\"}\n\n")}
-	var writes []string
-	var status int
-	var gotStreamReq, sentEOF, wroteBeforeEOF bool
-
 	step := callStep(t, e, map[string]any{
 		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp",
 		"headers": headers, "stream": true,
 	}, streamBody)
-	for step.State != "done" {
-		switch step.State {
-		case "http":
-			gotStreamReq = step.Request != nil && step.Request.Stream
-			step = resumeStep(t, e, resumeRequest{
-				Task: step.Task, Status: 200, Headers: map[string][]string{"Content-Type": {"text/event-stream"}}, More: true,
-			})
-		case "http_read":
-			if len(chunks) > 0 {
-				next := chunks[0]
-				chunks = chunks[1:]
-				step = resumeStep(t, e, resumeRequest{Task: step.Task, Body: next, More: true})
-			} else {
-				sentEOF = true
-				step = resumeStep(t, e, resumeRequest{Task: step.Task, More: false})
-			}
-		case "write":
-			if status == 0 {
-				status = step.Status
-			}
-			if !sentEOF {
-				wroteBeforeEOF = true
-			}
-			writes = append(writes, string(step.Body))
-			step = resumeStep(t, e, resumeRequest{Task: step.Task})
-		default:
-			t.Fatalf("unexpected step: %+v", step)
+	if step.State != "http" || step.Request == nil || !step.Request.Stream {
+		t.Fatalf("expected a streamed upstream request, got %+v", step)
+	}
+	for _, exchange := range []struct {
+		resume resumeRequest
+		state  string
+		status int
+		body   string
+	}{
+		{resumeRequest{Status: 200, Headers: map[string][]string{"Content-Type": {"text/event-stream"}}, More: true}, "write", 200, "notifications/events/active"},
+		{resumeRequest{}, "http_read", 0, ""},
+		{resumeRequest{Body: []byte("id: 1\ndata: {\"msg\":\"hi\"}\n\n"), More: true}, "write", 0, "hi"},
+		{resumeRequest{}, "http_read", 0, ""},
+		{resumeRequest{}, "write", 0, `"resultType":"complete"`},
+		{resumeRequest{}, "done", 0, ""},
+	} {
+		exchange.resume.Task = step.Task
+		step = resumeStep(t, e, exchange.resume)
+		if step.State != exchange.state || step.Status != exchange.status || !strings.Contains(string(step.Body), exchange.body) {
+			t.Fatalf("expected %s %d with %q, got %+v (%s)", exchange.state, exchange.status, exchange.body, step, step.Body)
 		}
-	}
-	if !gotStreamReq || status != 200 || !wroteBeforeEOF {
-		t.Fatalf("got stream=%v status=%d wroteBeforeEOF=%v", gotStreamReq, status, wroteBeforeEOF)
-	}
-	if joined := strings.Join(writes, ""); !strings.Contains(joined, "hi") {
-		t.Fatalf("expected upstream event payload in streamed writes, got: %s", joined)
 	}
 }
