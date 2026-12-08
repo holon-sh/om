@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import os
 import platform
+import socket
 import struct
 import sys
 import tempfile
@@ -12,6 +13,7 @@ import threading
 import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from concurrent.futures import Future, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -152,7 +154,18 @@ def urllib_stream_transport(request: HttpRequest, *, timeout: float | None = Non
         while data := read(8192):
             yield data
 
-    return HttpStream(resp.status, _headers_dict(resp.headers), chunks(), resp.close)
+    def close() -> None:
+        if not resp.isclosed():
+            sock = socket.socket(fileno=resp.fileno())
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            finally:
+                sock.detach()
+        resp.close()
+
+    return HttpStream(resp.status, _headers_dict(resp.headers), chunks(), close)
 
 
 async def default_async_stream_transport(request: HttpRequest) -> AsyncHttpStream:
@@ -514,6 +527,25 @@ class Runtime:
 # --- Streaming MCP responses ---
 
 
+# A tick wakes the engine while it waits on a quiet upstream, so an [events/stream] heartbeat goes out on time.
+#
+# [events/stream]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
+_TICK = 1.0
+
+
+def _pull(chunks: Iterator[bytes]) -> Future[bytes | None]:
+    pulled: Future[bytes | None] = Future()
+
+    def run() -> None:
+        try:
+            pulled.set_result(next(chunks, None))
+        except BaseException as exc:
+            pulled.set_exception(exc)
+
+    threading.Thread(target=run, daemon=True).start()
+    return pulled
+
+
 class _BaseMCPStream:
     def __init__(self, runtime: Runtime, payload: dict[str, Any], body: bytes) -> None:
         self._runtime = runtime
@@ -521,6 +553,7 @@ class _BaseMCPStream:
         self._body = body
         self._task_id: int | None = None
         self._pending: bytes | None = None
+        self._next: Future[bytes | None] | asyncio.Future[bytes | None] | None = None
         self._done = False
         self.status: int = 200
         self.headers: dict[str, list[str]] = {}
@@ -543,6 +576,16 @@ class _BaseMCPStream:
         chunk, self._pending = self._pending, None
         return chunk
 
+    def _reply(self, task_id: int) -> tuple[dict[str, Any], bytes]:
+        if not self._next.done():
+            return {"task": task_id, "more": True}, b""
+        pulled, self._next = self._next, None
+        try:
+            chunk = pulled.result()
+        except Exception as exc:
+            return _resume_error(task_id, exc), b""
+        return {"task": task_id, "more": chunk is not None}, chunk or b""
+
 
 class MCPStream(_BaseMCPStream):
     """Synchronous streaming MCP HTTP response (supports SSE events/stream and unary responses)."""
@@ -554,7 +597,7 @@ class MCPStream(_BaseMCPStream):
         self._upstream_it: Iterator[bytes] | None = None
 
     def _close_upstream(self) -> None:
-        upstream, self._upstream, self._upstream_it = self._upstream, None, None
+        upstream, self._upstream, self._upstream_it, self._next = self._upstream, None, None, None
         if upstream is not None:
             try:
                 upstream.close()
@@ -578,19 +621,7 @@ class MCPStream(_BaseMCPStream):
                     step, body = self._runtime._raw(self._runtime._resume_fn, r_meta, r_body)
                 elif state == "http_read":
                     task_id = self._task_id = int(step["task"])
-                    if self._upstream_it is None:
-                        r_meta, r_body = {"task": task_id, "more": False}, b""
-                    else:
-                        try:
-                            chunk = next(self._upstream_it)
-                        except StopIteration:
-                            self._close_upstream()
-                            r_meta, r_body = {"task": task_id, "more": False}, b""
-                        except Exception as exc:
-                            self._close_upstream()
-                            r_meta, r_body = _resume_error(task_id, exc), b""
-                        else:
-                            r_meta, r_body = {"task": task_id, "more": True}, chunk
+                    r_meta, r_body = self._read(task_id)
                     step, body = self._runtime._raw(self._runtime._resume_fn, r_meta, r_body)
                 elif state == "write":
                     return self._on_write(step, body)
@@ -601,6 +632,12 @@ class MCPStream(_BaseMCPStream):
         except BaseException:
             self.close()
             raise
+
+    def _read(self, task_id: int) -> tuple[dict[str, Any], bytes]:
+        if self._next is None:
+            self._next = _pull(self._upstream_it)
+        wait((self._next,), _TICK)
+        return self._reply(task_id)
 
     def _open(self) -> None:
         step, body = self._runtime._raw(self._runtime._call_fn, self._payload, self._body)
@@ -644,7 +681,9 @@ class AsyncMCPStream(_BaseMCPStream):
         self._upstream_it: AsyncIterator[bytes] | None = None
 
     async def _close_upstream(self) -> None:
-        upstream, self._upstream, self._upstream_it = self._upstream, None, None
+        if self._next is not None:
+            self._next.cancel()
+        upstream, self._upstream, self._upstream_it, self._next = self._upstream, None, None, None
         if upstream is not None:
             try:
                 await upstream.aclose()
@@ -668,19 +707,7 @@ class AsyncMCPStream(_BaseMCPStream):
                     step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, r_meta, r_body)
                 elif state == "http_read":
                     task_id = self._task_id = int(step["task"])
-                    if self._upstream_it is None:
-                        r_meta, r_body = {"task": task_id, "more": False}, b""
-                    else:
-                        try:
-                            chunk = await self._upstream_it.__anext__()
-                        except StopAsyncIteration:
-                            await self._close_upstream()
-                            r_meta, r_body = {"task": task_id, "more": False}, b""
-                        except Exception as exc:
-                            await self._close_upstream()
-                            r_meta, r_body = _resume_error(task_id, exc), b""
-                        else:
-                            r_meta, r_body = {"task": task_id, "more": True}, chunk
+                    r_meta, r_body = await self._read(task_id)
                     step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, r_meta, r_body)
                 elif state == "write":
                     return self._on_write(step, body)
@@ -691,6 +718,12 @@ class AsyncMCPStream(_BaseMCPStream):
         except BaseException:
             await self.aclose()
             raise
+
+    async def _read(self, task_id: int) -> tuple[dict[str, Any], bytes]:
+        if self._next is None:
+            self._next = asyncio.ensure_future(anext(self._upstream_it, None))
+        await asyncio.wait((self._next,), timeout=_TICK)
+        return self._reply(task_id)
 
     async def _open(self) -> None:
         step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._call_fn, self._payload, self._body)
