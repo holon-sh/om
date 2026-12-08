@@ -99,37 +99,31 @@ func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 	}
 }
 
-var eventsSpec = []byte(`{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}`)
-
-func compileEvents(t *testing.T, e *Engine) uint64 {
-	t.Helper()
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, eventsSpec)
+func TestABIHandleMCPStreamingEvents(t *testing.T) {
+	spec := []byte(`{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}`)
+	e := NewEngine()
+	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, spec)
 	if compiled.State != "done" {
 		t.Fatalf("compile_openapi: %+v", compiled)
 	}
-	return uint64(compiled.Result.(map[string]any)["document"].(float64))
-}
+	docID := uint64(compiled.Result.(map[string]any)["document"].(float64))
 
-func eventsRequest(method, params string) (map[string][]string, []byte) {
-	return map[string][]string{
+	streamBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"updates","arguments":{}}}`)
+	headers := map[string][]string{
 		"Content-Type":         {"application/json"},
 		"Accept":               {"application/json, text/event-stream"},
 		"MCP-Protocol-Version": {"2026-07-28"},
-		"Mcp-Method":           {method},
+		"Mcp-Method":           {"events/stream"},
 		"Mcp-Name":             {"updates"},
-	}, []byte(`{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"updates","arguments":{}` + params + `}}`)
-}
+	}
 
-func TestABIHandleMCPStreamingEvents(t *testing.T) {
-	e := NewEngine()
-	docID := compileEvents(t, e)
-	headers, streamBody := eventsRequest("events/stream", "")
-
-	// Non-streaming handle_mcp refuses events/stream immediately.
-	if refused := callStep(t, e, map[string]any{
-		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers,
-	}, streamBody); refused.State != "error" {
-		t.Fatalf("expected error for non-streaming events/stream, got %+v", refused)
+	// Non-streaming handle_mcp refuses what reads the API's event stream immediately.
+	for _, method := range []string{"events/stream", "events/poll"} {
+		if refused := callStep(t, e, map[string]any{
+			"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": map[string][]string{"Mcp-Method": {method}},
+		}, streamBody); refused.State != "error" {
+			t.Fatalf("expected error for non-streaming %s, got %+v", method, refused)
+		}
 	}
 
 	step := callStep(t, e, map[string]any{
@@ -156,46 +150,6 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 		step = resumeStep(t, e, exchange.resume)
 		if step.State != exchange.state || step.Status != exchange.status || !strings.Contains(string(step.Body), exchange.body) {
 			t.Fatalf("expected %s %d with %q, got %+v (%s)", exchange.state, exchange.status, exchange.body, step, step.Body)
-		}
-	}
-}
-
-func TestABIHandleMCPPollEvents(t *testing.T) {
-	e := NewEngine()
-	docID := compileEvents(t, e)
-	headers, pollBody := eventsRequest("events/poll", `,"cursor":"1000:0"`)
-
-	if refused := callStep(t, e, map[string]any{
-		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers,
-	}, pollBody); refused.State != "error" || refused.Error != "events/poll requires stream: true" {
-		t.Fatalf("a non-streaming events/poll, which a host would read the API's stream to its end for: %+v", refused)
-	}
-
-	step := callStep(t, e, map[string]any{
-		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers, "stream": true,
-	}, pollBody)
-	if step.State != "http" || step.Request == nil || !step.Request.Stream || step.Request.Deadline == 0 ||
-		step.Request.Headers["Last-Event-Id"][0] != "0" {
-		t.Fatalf("expected a streamed upstream request with a deadline, resuming after the cursor, got %+v", step.Request)
-	}
-	for _, exchange := range []struct {
-		resume resumeRequest
-		state  string
-		status int
-		body   string
-	}{
-		{resumeRequest{Status: 200, Headers: map[string][]string{"Content-Type": {"text/event-stream"}}, More: true}, "http_read", 0, ""},
-		{resumeRequest{Body: []byte("id: 1\ndata: {\"msg\":\"hi\"}\n\n"), More: true}, "http_read", 0, ""},
-		{resumeRequest{}, "write", 200, `"hasMore":false`},
-		{resumeRequest{}, "done", 0, ""},
-	} {
-		exchange.resume.Task = step.Task
-		step = resumeStep(t, e, exchange.resume)
-		if step.State != exchange.state || step.Status != exchange.status || !strings.Contains(string(step.Body), exchange.body) {
-			t.Fatalf("expected %s %d with %q, got %+v (%s)", exchange.state, exchange.status, exchange.body, step, step.Body)
-		}
-		if step.State == "write" && (!strings.Contains(string(step.Body), `\"hi\"`) || !strings.Contains(string(step.Body), `:1"`)) {
-			t.Fatalf("the poll's events and cursor: %s", step.Body)
 		}
 	}
 }

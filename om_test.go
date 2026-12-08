@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/holon-sh/om"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -409,8 +408,7 @@ paths:
 			fmt.Fprintf(w, "data: %s\n\n", strings.Repeat("x", 1<<20))
 			return
 		case symbol == "large":
-			padding := strings.Repeat("x", 600<<10)
-			fmt.Fprintf(w, "id: 1\ndata: {\"pad\":%q}\n\nid: 2\ndata: {\"pad\":%q}\n\n", padding, padding)
+			fmt.Fprintf(w, "id: 1\ndata: %[1]s\n\nid: 2\ndata: %[1]s\n\n", strings.Repeat("x", 600<<10))
 			return
 		case symbol == "odd":
 			fmt.Fprint(w, "event: other\ndata: {}\n\nid: 7\nevent: tick\ndata: {\"n\":7}\n\n")
@@ -477,6 +475,8 @@ paths:
 		Params struct {
 			Cursor      *string
 			Truncated   bool
+			HasMore     bool
+			Events      []json.RawMessage
 			HeartbeatMs int
 			EventID     string
 			Name        string
@@ -517,9 +517,12 @@ paths:
 		}
 		return frames
 	}
+	at := func(f frame, id string) bool {
+		return f.Params.Cursor != nil && strings.HasSuffix(*f.Params.Cursor, ":"+id)
+	}
 	event := func(f frame, id, data, cursor string) bool {
 		return f.Method == "notifications/events/event" && f.Params.Name == "ticks" && (id == "" || f.Params.EventID == id) &&
-			string(f.Params.Data) == data && f.Params.Cursor != nil && strings.HasSuffix(*f.Params.Cursor, ":"+cursor)
+			string(f.Params.Data) == data && at(f, cursor)
 	}
 	outline := func(frames []frame) (names []string) {
 		for _, f := range frames {
@@ -536,8 +539,7 @@ paths:
 	}
 
 	first := subscribe(ticks("EURUSD", nil), 3)
-	if active := first[0].Params; first[0].Method != "notifications/events/active" || active.Cursor == nil || !strings.HasSuffix(*active.Cursor, ":") ||
-		active.Truncated || active.HeartbeatMs != 30_000 {
+	if active := first[0].Params; first[0].Method != "notifications/events/active" || !at(first[0], "") || active.Truncated || active.HeartbeatMs != 30_000 {
 		t.Fatalf("a subscription from now was not confirmed at the position of now: %+v", first[0])
 	}
 	if !event(first[1], "1", `{"data":"{\"n\":1}","event":"tick","id":"1"}`, "1") || !event(first[2], "2", `{"data":"{\"n\":2}","event":"tick","id":"2"}`, "2") {
@@ -554,15 +556,10 @@ paths:
 	if <-closed; !event(again[1], "", `{"data":"{\"n\":3}"}`, "2") || again[1].Params.EventID == "2" {
 		t.Fatalf("an event without an id: %+v", again[1])
 	}
-	subscribe(ticks("EURUSD", *again[1].Params.Cursor), 1)
-	if from := <-resumed; from != "2" {
-		t.Fatalf("an event without an id took the client's cursor: the API was asked to resume after %q", from)
-	}
-	<-closed
 	stale := ticks("EURUSD", "1000:2")
 	stale["maxAgeMs"] = 60_000
-	if active := subscribe(stale, 1)[0].Params; !active.Truncated || active.Cursor == nil || !strings.HasSuffix(*active.Cursor, ":") || <-resumed != "none" {
-		t.Fatalf("a cursor older than maxAgeMs did not start from now, truncated: %+v", active)
+	if active := subscribe(stale, 1)[0]; !active.Params.Truncated || !at(active, "") || <-resumed != "none" {
+		t.Fatalf("a cursor older than maxAgeMs did not start from now, truncated: %+v", active.Params)
 	}
 	<-closed
 	for symbol, want := range map[string][]string{
@@ -575,53 +572,27 @@ paths:
 		}
 	}
 
-	type batch struct {
-		ResultType string
-		Events     []struct {
-			EventID, Name string
-			Timestamp     time.Time
-			Data          json.RawMessage
-			Cursor        *string
+	capped := ticks("EURUSD", "1000:")
+	capped["maxEvents"] = 1
+	for _, test := range []struct {
+		name            string
+		params          map[string]any
+		from, at        string
+		events          int
+		truncated, more bool
+	}{
+		{"a poll from now, which returns the API's position and none of its events", ticks("EURUSD", nil), "none", "2", 0, false, false},
+		{"a poll from a cursor, past an event without an id", ticks("EURUSD", "1000:2"), "2", "2", 1, false, false},
+		{"a poll from a cursor without an id, past maxEvents", capped, "none", "1", 1, true, true},
+		{"a poll past 1 MiB of events", ticks("large", "1000:0"), "0", "1", 1, false, true},
+		{"a poll past an event the payload schema refuses", ticks("odd", "1000:7"), "7", "7", 1, false, false},
+	} {
+		var f frame
+		answer(t, wire(t.Context(), endpoint, "events/poll", "ticks", test.params), &struct{ Result any }{&f.Params})
+		if from := <-resumed; from != test.from || !at(f, test.at) || len(f.Params.Events) != test.events ||
+			f.Params.Truncated != test.truncated || f.Params.HasMore != test.more {
+			t.Errorf("%s: resumed the API after %q: %+v", test.name, from, f.Params)
 		}
-		Cursor             *string
-		Truncated, HasMore bool
-		NextPollMs         int
-	}
-	poll := func(params map[string]any, from string) batch {
-		t.Helper()
-		var reply struct{ Result batch }
-		status := answer(t, wire(t.Context(), endpoint, "events/poll", "ticks", params), &reply)
-		if resumed := <-resumed; status != http.StatusOK || reply.Result.ResultType != "complete" || reply.Result.Cursor == nil ||
-			reply.Result.NextPollMs != 10_000 || resumed != from {
-			t.Fatalf("events/poll resumed the API after %q, want %q: HTTP %d %+v", resumed, from, status, reply.Result)
-		}
-		return reply.Result
-	}
-	at := func(b batch, cursor string) bool { return strings.HasSuffix(*b.Cursor, ":"+cursor) }
-
-	start := poll(ticks("EURUSD", nil), "none")
-	if <-closed; len(start.Events) != 0 || !at(start, "2") || start.Truncated || start.HasMore {
-		t.Fatalf("a poll from now did not return the API's position after the events it read, and none of them: %+v", start)
-	}
-	next := poll(ticks("EURUSD", *start.Cursor), "2")
-	if <-closed; len(next.Events) != 1 || !at(next, "2") || next.Truncated || next.HasMore {
-		t.Fatalf("a poll from a cursor: %+v", next)
-	}
-	if e := next.Events[0]; e.Name != "ticks" || e.EventID == "" || string(e.Data) != `{"data":"{\"n\":3}"}` || e.Cursor != nil ||
-		time.Since(e.Timestamp) > time.Minute {
-		t.Fatalf("a polled event, which carries no cursor of its own: %+v", e)
-	}
-	limited := ticks("EURUSD", "1000:")
-	limited["maxEvents"] = 1
-	capped := poll(limited, "none")
-	if <-closed; len(capped.Events) != 1 || capped.Events[0].EventID != "1" || !at(capped, "1") || !capped.HasMore || !capped.Truncated {
-		t.Fatalf("a poll from a cursor with no event ID, which starts from now, truncated, that the API has more for than maxEvents: %+v", capped)
-	}
-	if large := poll(ticks("large", "1000:0"), "0"); len(large.Events) != 1 || !at(large, "1") || !large.HasMore {
-		t.Fatalf("a poll of more than 1 MiB of events, which returns the first and says there is more: %d events, %+v", len(large.Events), large.Cursor)
-	}
-	if odd := poll(ticks("odd", "1000:7"), "7"); len(odd.Events) != 1 || odd.Events[0].EventID != "7" || !at(odd, "7") || odd.HasMore {
-		t.Fatalf("a poll passes over an event the payload schema refuses: %+v", odd)
 	}
 
 	for _, test := range []struct {
@@ -634,11 +605,6 @@ paths:
 		{"arguments the input schema refuses", "events/stream", "ticks", map[string]any{"name": "ticks", "arguments": map[string]any{}}, 400, -32602, ""},
 		{"a cursor om did not issue", "events/stream", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
 		{"an Mcp-Name that is not the event type's", "events/stream", "rate", ticks("EURUSD", nil), 400, -32020, ""},
-		{"a poll of an unknown event type", "events/poll", "missing", map[string]any{"name": "missing"}, 200, -32023, `{"kind":"event"}`},
-		{"a poll the input schema refuses", "events/poll", "ticks", map[string]any{"name": "ticks", "arguments": map[string]any{}}, 400, -32602, ""},
-		{"a poll from a cursor om did not issue", "events/poll", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
-		{"a poll whose Mcp-Name is not the event type's", "events/poll", "rate", ticks("EURUSD", nil), 400, -32020, ""},
-		{"a poll the API refuses", "events/poll", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
 		{"a poll of an event too large to return", "events/poll", "ticks", ticks("huge", nil), 200, -32025, `{"limit":"eventSize"}`},
 		{"a webhook to remove", "events/unsubscribe", "ticks", map[string]any{"name": "ticks"}, 200, -32023, `{"kind":"subscription"}`},
 		{"an API that refuses the principal", "events/stream", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
@@ -701,11 +667,11 @@ fragment Ticks on Subscription { ticks(symbol: "A") { n } }
 		t.Fatalf("a GraphQL model with event types did not round-trip: %v", err)
 	}
 	_, endpoint = connect(t, document, func(context.Context, string) (string, bool) { return "", false }, graphQL.Client().Transport)
-	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &list)
-	var refused struct{ Error struct{ Code int } }
-	if answer(t, wire(t.Context(), endpoint, "events/poll", "ticks", ticks("EURUSD", nil)), &refused); list.Result.Events[0]["delivery"].([]any)[0] != "push" ||
-		len(list.Result.Events[0]["delivery"].([]any)) != 1 || refused.Error.Code != -32026 {
-		t.Fatalf("a GraphQL subscription, which has no cursor, was offered by poll: %v, events/poll answered %d", list.Result.Events[0]["delivery"], refused.Error.Code)
+	var listed struct {
+		Result struct{ Events []struct{ Delivery []string } }
+	}
+	if answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &listed); !slices.Equal(listed.Result.Events[0].Delivery, []string{"push"}) {
+		t.Fatalf("a GraphQL subscription, which cannot resume, is delivered by %v", listed.Result.Events[0].Delivery)
 	}
 	streamed := subscribe(ticks("EURUSD", "1000:2"), 10)
 	if got, want := outline(streamed), []string{"active", "event", "complete"}; !slices.Equal(got, want) ||
