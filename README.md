@@ -92,7 +92,7 @@ handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
 http.Handle("/mcp", handler)
 ```
 
-## Python & WebAssembly
+## Python, TypeScript & WebAssembly
 
 `om` also compiles to a portable WASI WebAssembly reactor (`./scripts/build-wasm.sh` -> `./cmd/wasm`), with in-process Python bindings in [`bindings/python/`](bindings/python/README.md):
 
@@ -103,6 +103,16 @@ import om
 compiled = om.compile_openapi(data)
 with compiled.document as doc:
     result = doc.call_tool("list_widgets", {"limit": 10}, inputs=os.environ)
+```
+
+and in-process TypeScript bindings in [`bindings/typescript/`](bindings/typescript/README.md), which serve an API as an MCP fetch handler:
+
+```ts
+import { compileOpenAPI } from "holon-om";
+
+const { document } = await compileOpenAPI(data);
+
+export default { fetch: (request: Request) => document.handleMcp(request, { inputs: process.env }) };
 ```
 
 ## Benchmarks

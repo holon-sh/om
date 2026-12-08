@@ -53,3 +53,28 @@ jobs:
           uv run --no-project --with "${1}[dev]" pytest bindings/python/tests -v
         env:
           UV_PYTHON_DOWNLOADS: automatic
+  typescript:
+    needs: [test, wasm]
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bindings/typescript
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: om-wasm
+          path: build
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: bindings/typescript/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check
+      - run: npm test

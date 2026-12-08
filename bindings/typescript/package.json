@@ -1,0 +1,36 @@
+{
+  "name": "holon-om",
+  "version": "0.0.0-dev",
+  "description": "In-process TypeScript bindings for holon-sh/om via WebAssembly: compile and serve OpenAPI and GraphQL APIs as MCP servers without subprocesses.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/holon-sh/om.git",
+    "directory": "bindings/typescript"
+  },
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc -p tsconfig.build.json",
+    "check": "tsc --noEmit",
+    "test": "node --experimental-vm-modules --test \"test/*.test.ts\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "typescript": "~5.9.3"
+  }
+}
