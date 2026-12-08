@@ -98,11 +98,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-        run: gh release upload --clobber "$VERSION" bindings/typescript/holon-om-*.tgz
+        run: gh release upload --clobber "$VERSION" bindings/typescript/holon-sh-om-*.tgz
       - uses: actions/upload-artifact@v4
         with:
           name: release-npm-package
-          path: bindings/typescript/holon-om-*.tgz
+          path: bindings/typescript/holon-sh-om-*.tgz
           if-no-files-found: error
           retention-days: 1
   pypi:
@@ -140,4 +140,4 @@ jobs:
           VERSION: ${{ inputs.version }}
         run: |
           case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
-          npm publish ./dist/holon-om-*.tgz --tag "$tag"
+          npm publish ./dist/holon-sh-om-*.tgz --tag "$tag" --access public

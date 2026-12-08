@@ -1,5 +1,5 @@
 {
-  "name": "holon-om",
+  "name": "@holon-sh/om",
   "version": "0.0.0-dev",
   "description": "In-process TypeScript bindings for holon-sh/om via WebAssembly: compile and serve OpenAPI and GraphQL APIs as MCP servers without subprocesses.",
   "license": "MIT",
