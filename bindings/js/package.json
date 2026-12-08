@@ -1,0 +1,33 @@
+{
+  "name": "@holon-sh/om",
+  "version": "0.0.0-dev.0",
+  "description": "Zero-dependency JavaScript/TypeScript bindings for holon-sh/om over WebAssembly (WASI Preview 1) and Fetch.",
+  "license": "MIT",
+  "type": "module",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./discover": {
+      "types": "./src/discover.d.ts",
+      "default": "./src/discover.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/om.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/holon-sh/om.git",
+    "directory": "bindings/js"
+  }
+}
