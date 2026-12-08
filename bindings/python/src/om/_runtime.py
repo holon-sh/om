@@ -227,6 +227,11 @@ def httpx_stream_transport(client: Any) -> StreamTransport:
             nonlocal closed
             if not closed:
                 closed = True
+                if (stream := resp.extensions.get("network_stream")) and not resp.is_closed and resp.http_version != "HTTP/2":
+                    try:
+                        stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
                 cm.__exit__(None, None, None)
 
         return HttpStream(resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.iter_bytes(), close)
