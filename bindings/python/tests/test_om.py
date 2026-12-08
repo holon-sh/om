@@ -119,6 +119,14 @@ def test_call_tool_async_and_handle_mcp_async() -> None:
             assert resp.status == 200
             assert json.loads(resp.body)["result"]["content"] == [{"type": "text", "text": '"async-ok"'}]
 
+            search_resp = doc.handle_mcp(
+                "POST",
+                headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"},
+                body=b'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}',
+                search=True,
+            )
+            assert [t["name"] for t in json.loads(search_resp.body)["result"]["tools"]] == ["call", "describe", "search"]
+
     asyncio.run(run())
 
 

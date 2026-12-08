@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -117,12 +119,15 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 		"Mcp-Name":             {"updates"},
 	}
 
-	// Non-streaming handle_mcp refuses what reads the API's event stream immediately.
+	// Non-streaming handle_mcp refuses what reads the API's event stream immediately (via header or legacy JSON-RPC body).
 	for _, method := range []string{"events/stream", "events/poll"} {
-		if refused := callStep(t, e, map[string]any{
-			"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": map[string][]string{"Mcp-Method": {method}},
-		}, streamBody); refused.State != "error" {
-			t.Fatalf("expected error for non-streaming %s, got %+v", method, refused)
+		body := []byte(`{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"name":"updates","arguments":{}}}`)
+		for _, hdrs := range []map[string][]string{{"Mcp-Method": {method}}, {"MCP-Protocol-Version": {"2025-11-25"}}} {
+			if refused := callStep(t, e, map[string]any{
+				"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": hdrs,
+			}, body); refused.State != "error" {
+				t.Fatalf("expected error for non-streaming %s, got %+v", method, refused)
+			}
 		}
 	}
 
@@ -151,5 +156,65 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 		if step.State != exchange.state || step.Status != exchange.status || !strings.Contains(string(step.Body), exchange.body) {
 			t.Fatalf("expected %s %d with %q, got %+v (%s)", exchange.state, exchange.status, exchange.body, step, step.Body)
 		}
+	}
+}
+
+func TestABIHandleMCPLegacyAndSearch(t *testing.T) {
+	fixture, err := os.ReadFile("../../testdata/widgets.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := NewEngine()
+	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, fixture)
+	if compiled.State != "done" {
+		t.Fatalf("compile_openapi: %+v", compiled)
+	}
+	docID := uint64(compiled.Result.(map[string]any)["document"].(float64))
+	hdrs := map[string][]string{
+		"Content-Type":         {"application/json"},
+		"Accept":               {"application/json, text/event-stream"},
+		"MCP-Protocol-Version": {"2025-11-25"},
+	}
+
+	// Legacy 2025 client tools/call reaches upstream and returns the tool result.
+	step := callStep(t, e, map[string]any{
+		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp",
+		"headers": hdrs, "inputs": map[string]string{"OM_WIDGET_KEY": "secret"},
+	}, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"_constructor","arguments":{"id":"abc"}}}`))
+	if step.State != "http" || step.Request == nil || step.Request.URL != "https://us.example.test/v1/widgets/abc" {
+		t.Fatalf("expected upstream http step, got %+v", step)
+	}
+	done := resumeStep(t, e, resumeRequest{
+		Task: step.Task, Status: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`42`),
+	})
+	if done.State != "done" || int(done.Result.(map[string]any)["status"].(float64)) != 200 || !strings.Contains(string(done.Body), `"text":"42"`) {
+		t.Fatalf("unexpected tools/call response: %+v (%s)", done, done.Body)
+	}
+
+	// search: true exposes search/describe/call; default (search: false) keeps direct tool listing.
+	listTools := func(search bool) []string {
+		t.Helper()
+		resp := callStep(t, e, map[string]any{
+			"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": hdrs, "search": search,
+		}, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
+		var out struct {
+			Result struct {
+				Tools []struct{ Name string }
+			}
+		}
+		if resp.State != "done" || json.Unmarshal(resp.Body, &out) != nil {
+			t.Fatalf("tools/list (search=%v): %+v (%s)", search, resp, resp.Body)
+		}
+		names := make([]string, len(out.Result.Tools))
+		for i, tool := range out.Result.Tools {
+			names[i] = tool.Name
+		}
+		return names
+	}
+	if got := listTools(true); !reflect.DeepEqual(got, []string{"call", "describe", "search"}) {
+		t.Fatalf("search=true listed %v", got)
+	}
+	if got := listTools(false); !slices.Contains(got, "_constructor") {
+		t.Fatalf("search=false listed %v, want _constructor", got)
 	}
 }

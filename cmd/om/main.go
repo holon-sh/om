@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,10 +14,9 @@ import (
 	"strconv"
 	"strings"
 
-	mcphttp "github.com/holon-sh/mcp-bridge/http"
-	"github.com/holon-sh/mcp-bridge/proxy"
 	"github.com/holon-sh/om"
 	"github.com/holon-sh/om/discover"
+	"github.com/holon-sh/om/internal/core"
 )
 
 const usage = `Usage:
@@ -159,16 +157,7 @@ func handler(document om.Document, search *bool) (http.Handler, error) {
 			fmt.Fprintln(os.Stderr, "The tools do not fit on one page, so clients see search, describe and call. Pass -search=false to list every tool.")
 		}
 	}
-	if *search {
-		served = mcphttp.WithSearch(served, proxy.MaxMessageBytes)
-	}
-	return mcphttp.WithLegacyClients(served, proxy.MaxMessageBytes, func(_ *http.Request, call proxy.Request) (json.RawMessage, error) {
-		tool, err := document.Tool(call.Name)
-		if err != nil || tool == nil {
-			return nil, err
-		}
-		return tool.InputSchema.(json.RawMessage), nil
-	}), nil
+	return core.Bridge(served, *search, document.Tool), nil
 }
 
 func compileOpenAPI(ctx context.Context, source string) (om.Compiled, error) {

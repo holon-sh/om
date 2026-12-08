@@ -299,6 +299,7 @@ class Document:
         inputs: Mapping[str, str] | None,
         *,
         stream: bool = False,
+        search: bool = False,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "op": "handle_mcp",
@@ -310,6 +311,8 @@ class Document:
         }
         if stream:
             payload["stream"] = True
+        if search:
+            payload["search"] = True
         return payload
 
     @staticmethod
@@ -324,10 +327,13 @@ class Document:
         headers: Mapping[str, str | Sequence[str]] | None = None,
         body: bytes = b"",
         inputs: Mapping[str, str] | None = None,
+        search: bool = False,
         transport: Transport | None = None,
     ) -> MCPResponse:
         res, resp_body = self._runtime.call_frame(
-            self._mcp_payload(method, path, headers, inputs), body=body, transport=transport
+            self._mcp_payload(method, path, headers, inputs, search=search),
+            body=body,
+            transport=transport,
         )
         return self._parse_mcp(res, resp_body)
 
@@ -339,10 +345,13 @@ class Document:
         headers: Mapping[str, str | Sequence[str]] | None = None,
         body: bytes = b"",
         inputs: Mapping[str, str] | None = None,
+        search: bool = False,
         transport: AsyncTransport | None = None,
     ) -> MCPResponse:
         res, resp_body = await self._runtime.call_frame_async(
-            self._mcp_payload(method, path, headers, inputs), body=body, transport=transport
+            self._mcp_payload(method, path, headers, inputs, search=search),
+            body=body,
+            transport=transport,
         )
         return self._parse_mcp(res, resp_body)
 
@@ -354,10 +363,13 @@ class Document:
         headers: Mapping[str, str | Sequence[str]] | None = None,
         body: bytes = b"",
         inputs: Mapping[str, str] | None = None,
+        search: bool = False,
         transport: StreamTransport | None = None,
     ) -> MCPStream:
         return self._runtime.stream(
-            self._mcp_payload(method, path, headers, inputs, stream=True), body=body, transport=transport
+            self._mcp_payload(method, path, headers, inputs, stream=True, search=search),
+            body=body,
+            transport=transport,
         )
 
     async def handle_mcp_stream_async(
@@ -368,10 +380,13 @@ class Document:
         headers: Mapping[str, str | Sequence[str]] | None = None,
         body: bytes = b"",
         inputs: Mapping[str, str] | None = None,
+        search: bool = False,
         transport: AsyncStreamTransport | None = None,
     ) -> AsyncMCPStream:
         return await self._runtime.stream_async(
-            self._mcp_payload(method, path, headers, inputs, stream=True), body=body, transport=transport
+            self._mcp_payload(method, path, headers, inputs, stream=True, search=search),
+            body=body,
+            transport=transport,
         )
 
 

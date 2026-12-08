@@ -69,6 +69,9 @@ test("answers MCP requests through handleMcp with the handler's status", async (
   const { result } = (await (await call("_constructor")).json()) as { result: { content: unknown } };
   assert.deepEqual(result.content, [{ type: "text", text: '"mcp-ok"' }]);
   assert.equal((await call("other")).status, 400);
+
+  const listed = (await (await doc.handleMcp(mcpRequest("tools/list", {}), { search: true })).json()) as { result: { tools: { name: string }[] } };
+  assert.deepEqual(listed.result.tools.map((tool) => tool.name), ["call", "describe", "search"]);
 });
 
 test("introspects, compiles and calls GraphQL", async () => {
