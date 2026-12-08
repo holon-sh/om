@@ -16,12 +16,14 @@ import (
 
 // discoverIssuers sets [oauth2MetadataUrl] on each OAuth 2.0 scheme in doc that lacks one, which every OpenAPI version
 // before 3.2 does. A scheme's flows name its authorization server's endpoints, as [relative references] resolved against
-// server. Its issuer is the origin or a parent path of an endpoint whose metadata, fetched through transport as an MCP
-// client finds it ([MCP authorization server metadata discovery]), states that issuer ([RFC 8414 §3.3]) and every
-// endpoint the flows name ([RFC 8414 §2]).
+// server. Candidate issuers come from server's [RFC 9728] protected resource metadata (when server is a concrete https
+// URL) and from the origin and parent paths of each endpoint. The issuer is the first candidate whose metadata, fetched
+// through transport as an MCP client finds it ([MCP authorization server metadata discovery]), states that issuer
+// ([RFC 8414 §3.3]) and every endpoint the flows name ([RFC 8414 §2]).
 //
 // [oauth2MetadataUrl]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-oauth2-metadata-url
 // [relative references]: https://spec.openapis.org/oas/v3.2.0.html#relative-references-in-api-urls
+// [RFC 9728]: https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1
 // [MCP authorization server metadata discovery]: https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#authorization-server-metadata-discovery
 // [RFC 8414 §3.3]: https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3
 // [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
@@ -33,6 +35,8 @@ func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transp
 	defer cancel()
 	client := &http.Client{Transport: transport}
 	metadata := map[string]*oauthex.AuthServerMeta{}
+	var resourceIssuers []string
+	resourceFetched := false
 	schemes := doc.Components.SecuritySchemes
 	for _, name := range slices.Sorted(maps.Keys(schemes)) {
 		ref := schemes[name]
@@ -44,7 +48,11 @@ func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transp
 		if !ok {
 			continue
 		}
-		for _, candidate := range candidates(endpoints) {
+		if !resourceFetched {
+			resourceIssuers = protectedResourceIssuers(ctx, server, client)
+			resourceFetched = true
+		}
+		for _, candidate := range candidates(resourceIssuers, endpoints) {
 			found, fetched := metadata[candidate]
 			if !fetched {
 				found, _ = auth.GetAuthServerMetadata(ctx, candidate, client)
@@ -65,6 +73,43 @@ func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transp
 			break
 		}
 	}
+}
+
+// protectedResourceIssuers fetches server's [RFC 9728 §3.1] protected resource metadata (at its path-inserted well-known
+// URI first, then at the origin root) and returns its valid https [RFC 8414 §2] authorization server issuers.
+//
+// [RFC 9728 §3.1]: https://www.rfc-editor.org/rfc/rfc9728.html#section-3.1
+// [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
+func protectedResourceIssuers(ctx context.Context, server string, client *http.Client) []string {
+	if strings.Contains(server, "{") {
+		return nil
+	}
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil
+	}
+	origin, path := u.Scheme+"://"+u.Host, strings.TrimRight(u.EscapedPath(), "/")
+	type probe struct{ metadata, resource string }
+	var probes []probe
+	if path != "" {
+		probes = append(probes, probe{origin + "/.well-known/oauth-protected-resource" + path, origin + path})
+	}
+	probes = append(probes, probe{origin + "/.well-known/oauth-protected-resource", origin})
+	for _, p := range probes {
+		prm, err := oauthex.GetProtectedResourceMetadata(ctx, p.metadata, p.resource, client)
+		if err != nil || prm == nil {
+			continue
+		}
+		var issuers []string
+		for _, raw := range prm.AuthorizationServers {
+			if a, err := url.Parse(raw); err == nil && !strings.Contains(raw, "#") &&
+				core.CheckServer(a, a.Hostname(), a.Port()) == nil && !slices.Contains(issuers, raw) {
+				issuers = append(issuers, raw)
+			}
+		}
+		return issuers
+	}
+	return nil
 }
 
 // endpoints are the parsed, absolute https URLs of the authorization and token endpoints a scheme's flows name.
@@ -103,9 +148,10 @@ func flowEndpoints(flows *openapi3.OAuthFlows, server string) (endpoints, bool) 
 	return named, named != endpoints{}
 }
 
-// candidates are the issuers an endpoint may have, each endpoint's origin and then its parent paths, in order.
-func candidates(named endpoints) []string {
-	var issuers []string
+// candidates are the issuers a scheme may have: its server's protected resource issuers, then each endpoint's origin
+// and parent paths, in order without duplicates.
+func candidates(resourceIssuers []string, named endpoints) []string {
+	issuers := slices.Clone(resourceIssuers)
 	for _, address := range []*url.URL{named.authorization, named.token} {
 		if address == nil {
 			continue

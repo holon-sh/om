@@ -343,7 +343,7 @@ components:
 			`paths:
   /first:
     get:
-      security: [{none: []}, {relative: []}, {elsewhere: []}, {wrong: []}, {disagree: []}, {http: []}, {templated: []}, {bad-metadata: []}]
+      security: [{none: []}, {relative: []}, {elsewhere: []}, {wrong: []}, {disagree: []}, {http: []}, {templated: []}, {templated-prm: []}, {bad-metadata: []}]
   /second:
     get: {}
 components:
@@ -355,7 +355,40 @@ components:
     disagree: {type: oauth2, flows: {implicit: {authorizationUrl: 'https://auth.example.test/other', scopes: {}}, authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}
     http: {type: oauth2, flows: {clientCredentials: {tokenUrl: 'http://eu.example.test/oauth/token', scopes: {}}}}
     templated: {type: oauth2, flows: {clientCredentials: {tokenUrl: '/oauth/token', scopes: {}}}}
+    templated-prm: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}
     bad-metadata: {type: oauth2, oauth2MetadataUrl: 'https://as.example.test/not-well-known', flows: {clientCredentials: {tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}
+`,
+			"GET /first",
+		},
+		{
+			"protected resource metadata whose issuer does not match flow endpoints",
+			`servers: [{url: 'https://prm.example.test'}]
+paths: {/first: {get: {security: [{wrong: []}]}}, /second: {get: {}}}
+components: {securitySchemes: {wrong: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/other', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}}}
+`,
+			"GET /first",
+		},
+		{
+			"protected resource metadata with non-HTTPS authorization server",
+			`servers: [{url: 'https://prm-http.example.test'}]
+paths: {/first: {get: {security: [{sign-in: []}]}}, /second: {get: {}}}
+components: {securitySchemes: {sign-in: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}}}
+`,
+			"GET /first",
+		},
+		{
+			"protected resource metadata with loopback HTTP authorization server",
+			`servers: [{url: 'https://prm-loopback.example.test'}]
+paths: {/first: {get: {security: [{sign-in: []}]}}, /second: {get: {}}}
+components: {securitySchemes: {sign-in: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}}}
+`,
+			"GET /first",
+		},
+		{
+			"protected resource metadata with mismatched resource",
+			`servers: [{url: 'https://prm-wrong-resource.example.test'}]
+paths: {/first: {get: {security: [{sign-in: []}]}}, /second: {get: {}}}
+components: {securitySchemes: {sign-in: {type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}}}
 `,
 			"GET /first",
 		},
@@ -444,13 +477,11 @@ components:
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			document := fmt.Sprintf(`openapi: '3.2.0'
-info: {title: Test, version: '1'}
-servers:
-  - url: 'https://{api-key}.example.test'
-    variables:
-      api-key: {default: eu}
-%s`, test.doc)
+			servers := "servers:\n  - url: 'https://{api-key}.example.test'\n    variables:\n      api-key: {default: eu}\n"
+			if strings.HasPrefix(test.doc, "servers:") {
+				servers = ""
+			}
+			document := fmt.Sprintf("openapi: '3.2.0'\ninfo: {title: Test, version: '1'}\n%s%s", servers, test.doc)
 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document), Transport: oauthMetadata})
 			if err != nil {
 				t.Fatal(err)
@@ -469,7 +500,7 @@ servers:
 func TestSecuritySchemes(t *testing.T) {
 	const api = `openapi: 3.2.0
 info: {title: Test, version: '1'}
-servers: [{url: 'https://api.example.test'}]
+servers: [{url: '%s'}]
 paths:
   /items:
     get:
@@ -486,24 +517,34 @@ components:
 	accessToken := map[string]string{"OM_SIGN_IN": "access-token"}
 	basic := []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}}
 	for _, test := range []struct {
-		name, scheme string
-		inputs       []om.Input
-		values       map[string]string
-		sent         string
+		name, server, scheme string
+		inputs               []om.Input
+		values               map[string]string
+		sent                 string
 	}{
-		{"OAuth 2.0", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
+		{"OAuth 2.0", "", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
 			oauth("https://as.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"OAuth 2.0, discovered", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}`,
+		{"OAuth 2.0, discovered", "", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}`,
 			oauth("https://as.example.test"), accessToken, "Bearer access-token"},
-		{"OAuth 2.0, discovered at parent path", `{type: oauth2, flows: {implicit: {authorizationUrl: '/login/oauth/authorize', scopes: {}}, authorizationCode: {authorizationUrl: 'https://api.example.test/login/oauth/authorize', tokenUrl: '/login/oauth/token', scopes: {}}}}`,
+		{"OAuth 2.0, discovered at parent path", "", `{type: oauth2, flows: {implicit: {authorizationUrl: '/login/oauth/authorize', scopes: {}}, authorizationCode: {authorizationUrl: 'https://api.example.test/login/oauth/authorize', tokenUrl: '/login/oauth/token', scopes: {}}}}`,
 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
-		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
+		{"OAuth 2.0, discovered via protected resource metadata", "https://prm.example.test", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}`,
+			oauth("https://idp.example.test/tenants/acme"), accessToken, "Bearer access-token"},
+		{"OAuth 2.0, discovered via path-scoped protected resource metadata", "https://prm.example.test/v1", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://login.cdn.example.test/authorize', tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}`,
+			oauth("https://idp.example.test/v1-tenant"), accessToken, "Bearer access-token"},
+		{"OAuth 2.0, discovered via root fallback protected resource metadata", "https://prm-fallback.example.test/v1", `{type: oauth2, flows: {clientCredentials: {tokenUrl: 'https://tokens.cdn.example.test/oauth/token', scopes: {}}}}`,
+			oauth("https://idp.example.test/root/"), accessToken, "Bearer access-token"},
+		{"OpenID Connect", "", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
-		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
+		{"Basic, empty password", "", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
+		{"Basic, password not set", "", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})
+			server := test.server
+			if server == "" {
+				server = "https://api.example.test"
+			}
+			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, server, test.scheme)), Transport: oauthMetadata})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -542,11 +583,23 @@ components:
 	}
 }
 
-// oauthMetadata serves canned authorization server metadata JSON by URL and 404 for any other.
+// oauthMetadata serves canned authorization server and protected resource metadata JSON by URL and 404 for any other.
 var oauthMetadata = metadata{
-	"https://as.example.test/.well-known/oauth-authorization-server":        `{"issuer": "https://as.example.test", "authorization_endpoint": "https://auth.example.test/authorize", "token_endpoint": "https://as.example.test/oauth/token"}`,
-	"https://api.example.test/login/oauth/.well-known/openid-configuration": `{"issuer": "https://api.example.test/login/oauth/", "authorization_endpoint": "https://api.example.test/login/oauth/authorize", "token_endpoint": "https://api.example.test/login/oauth/token"}`,
-	"https://eu.example.test/.well-known/oauth-authorization-server":        `{"issuer": "https://eu.example.test", "token_endpoint": "https://eu.example.test/oauth/token"}`,
+	"https://as.example.test/.well-known/oauth-authorization-server":               `{"issuer": "https://as.example.test", "authorization_endpoint": "https://auth.example.test/authorize", "token_endpoint": "https://as.example.test/oauth/token"}`,
+	"https://api.example.test/login/oauth/.well-known/openid-configuration":        `{"issuer": "https://api.example.test/login/oauth/", "authorization_endpoint": "https://api.example.test/login/oauth/authorize", "token_endpoint": "https://api.example.test/login/oauth/token"}`,
+	"https://eu.example.test/.well-known/oauth-authorization-server":               `{"issuer": "https://eu.example.test", "token_endpoint": "https://eu.example.test/oauth/token"}`,
+	"https://eu.example.test/.well-known/oauth-protected-resource":                 `{"resource": "https://eu.example.test", "authorization_servers": ["https://idp.example.test/tenants/acme"]}`,
+	"https://prm.example.test/.well-known/oauth-protected-resource":                `{"resource": "https://prm.example.test", "authorization_servers": ["https://idp.example.test/tenants/acme"]}`,
+	"https://prm.example.test/.well-known/oauth-protected-resource/v1":             `{"resource": "https://prm.example.test/v1", "authorization_servers": ["https://idp.example.test/v1-tenant"]}`,
+	"https://prm-fallback.example.test/.well-known/oauth-protected-resource":       `{"resource": "https://prm-fallback.example.test", "authorization_servers": ["https://as.example.test", "https://idp.example.test/root/"]}`,
+	"https://prm-http.example.test/.well-known/oauth-protected-resource":           `{"resource": "https://prm-http.example.test", "authorization_servers": ["http://idp.example.test/tenants/acme"]}`,
+	"https://prm-loopback.example.test/.well-known/oauth-protected-resource":       `{"resource": "https://prm-loopback.example.test", "authorization_servers": ["http://127.0.0.1:8080/tenants/acme"]}`,
+	"https://prm-wrong-resource.example.test/.well-known/oauth-protected-resource": `{"resource": "https://other.example.test", "authorization_servers": ["https://idp.example.test/tenants/acme"]}`,
+	"https://idp.example.test/.well-known/oauth-authorization-server/tenants/acme": `{"issuer": "https://idp.example.test/tenants/acme", "authorization_endpoint": "https://login.cdn.example.test/authorize", "token_endpoint": "https://tokens.cdn.example.test/oauth/token"}`,
+	"https://idp.example.test/.well-known/oauth-authorization-server/v1-tenant":    `{"issuer": "https://idp.example.test/v1-tenant", "authorization_endpoint": "https://login.cdn.example.test/authorize", "token_endpoint": "https://tokens.cdn.example.test/oauth/token"}`,
+	"https://idp.example.test/root/.well-known/openid-configuration":               `{"issuer": "https://idp.example.test/root/", "token_endpoint": "https://tokens.cdn.example.test/oauth/token"}`,
+	"http://idp.example.test/.well-known/oauth-authorization-server/tenants/acme":  `{"issuer": "http://idp.example.test/tenants/acme", "authorization_endpoint": "https://login.cdn.example.test/authorize", "token_endpoint": "https://tokens.cdn.example.test/oauth/token"}`,
+	"http://127.0.0.1:8080/.well-known/oauth-authorization-server/tenants/acme":    `{"issuer": "http://127.0.0.1:8080/tenants/acme", "authorization_endpoint": "https://login.cdn.example.test/authorize", "token_endpoint": "https://tokens.cdn.example.test/oauth/token"}`,
 }
 
 type metadata map[string]string
