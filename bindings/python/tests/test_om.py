@@ -245,6 +245,7 @@ def test_httpx_transport_adapters() -> None:
     class FakeResp:
         status_code = 200
         content = b"ok"
+        extensions: dict[str, object] = {}
 
         class headers:
             @staticmethod
