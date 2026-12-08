@@ -14,6 +14,7 @@ import (
 
 	"github.com/holon-sh/om"
 	"github.com/holon-sh/om/discover"
+	"github.com/holon-sh/om/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
@@ -57,12 +58,13 @@ func decodeFrame(raw []byte) (meta, data []byte, err error) {
 type docEntry struct {
 	doc om.Document
 
-	callerOnce  sync.Once
-	caller      *om.Caller
-	callerErr   error
-	handlerOnce sync.Once
-	handler     http.Handler
-	handlerErr  error
+	callerOnce sync.Once
+	caller     *om.Caller
+	callerErr  error
+
+	handlerMu sync.Mutex
+	base      http.Handler
+	handlers  [2]http.Handler // [0]: direct, [1]: search
 }
 
 func (d *docEntry) getCaller() (*om.Caller, error) {
@@ -70,9 +72,34 @@ func (d *docEntry) getCaller() (*om.Caller, error) {
 	return d.caller, d.callerErr
 }
 
-func (d *docEntry) getHandler() (http.Handler, error) {
-	d.handlerOnce.Do(func() { d.handler, d.handlerErr = d.doc.Handler(contextLookup, contextTransport{}) })
-	return d.handler, d.handlerErr
+func (d *docEntry) getHandler(search bool) (http.Handler, error) {
+	slot := 0
+	if search {
+		slot = 1
+	}
+	d.handlerMu.Lock()
+	defer d.handlerMu.Unlock()
+	if h := d.handlers[slot]; h != nil {
+		return h, nil
+	}
+	if d.base == nil {
+		h, err := d.doc.Handler(contextLookup, contextTransport{})
+		if err != nil {
+			return nil, err
+		}
+		d.base = h
+	}
+	d.handlers[slot] = core.Bridge(d.base, search, d.doc.Tool)
+	return d.handlers[slot], nil
+}
+
+func mcpMethod(hdr http.Header, body []byte) string {
+	if method := hdr.Get("Mcp-Method"); method != "" {
+		return method
+	}
+	var msg struct{ Method string }
+	_ = json.Unmarshal(body, &msg)
+	return msg.Method
 }
 
 type inputsKey struct{}
@@ -442,6 +469,7 @@ func (e *Engine) dispatch(meta, data []byte) ([]byte, error) {
 			Headers  map[string][]string `json:"headers"`
 			Inputs   map[string]string   `json:"inputs"`
 			Stream   bool                `json:"stream"`
+			Search   bool                `json:"search"`
 		}](meta)
 		if err != nil {
 			return nil, err
@@ -450,14 +478,16 @@ func (e *Engine) dispatch(meta, data []byte) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		handler, err := entry.getHandler()
+		handler, err := entry.getHandler(p.Search)
 		if err != nil {
 			return nil, err
 		}
 		hdr := toHTTPHeader(p.Headers)
 		// events/stream and events/poll read the API's event stream, which a host reads to its end unless it streams.
-		if method := hdr.Get("Mcp-Method"); !p.Stream && (method == "events/stream" || method == "events/poll") {
-			return nil, fmt.Errorf("%s requires stream: true", method)
+		if !p.Stream {
+			if method := mcpMethod(hdr, data); method == "events/stream" || method == "events/poll" {
+				return nil, fmt.Errorf("%s requires stream: true", method)
+			}
 		}
 		method, path := p.Method, p.Path
 		if method == "" {
@@ -467,11 +497,7 @@ func (e *Engine) dispatch(meta, data []byte) ([]byte, error) {
 			path = "/mcp"
 		}
 		return e.startTask(p.Inputs, func(ctx context.Context, t *task) (any, []byte, error) {
-			var body io.Reader
-			if len(data) > 0 {
-				body = bytes.NewReader(data)
-			}
-			httpReq, err := http.NewRequestWithContext(ctx, method, path, body)
+			httpReq, err := http.NewRequestWithContext(ctx, method, path, bytes.NewReader(data))
 			if err != nil {
 				return nil, nil, err
 			}

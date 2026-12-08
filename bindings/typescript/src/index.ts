@@ -126,7 +126,7 @@ export class Document {
    * [Streamable HTTP]: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#streamable-http
    * [events/stream]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
    */
-  async handleMcp(request: Request, options: CallOptions = {}): Promise<Response> {
+  async handleMcp(request: Request, options: CallOptions & { search?: boolean } = {}): Promise<Response> {
     const meta = {
       op: "handle_mcp",
       document: this.#handle,
@@ -135,6 +135,7 @@ export class Document {
       headers: wireHeaders(request.headers),
       inputs: this.#inputs(options.inputs),
       stream: true,
+      ...(options.search && { search: true }),
     };
     return respond(this.#runtime, meta, new Uint8Array(await request.arrayBuffer()), options.transport, request.signal);
   }

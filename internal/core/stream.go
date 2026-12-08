@@ -23,6 +23,20 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+// Bridge wraps served with optional search/describe/call discovery and legacy 2025 Streamable HTTP client support.
+func Bridge(served http.Handler, search bool, tool func(string) (*mcp.Tool, error)) http.Handler {
+	if search {
+		served = mcphttp.WithSearch(served, proxy.MaxMessageBytes)
+	}
+	return mcphttp.WithLegacyClients(served, proxy.MaxMessageBytes, func(_ *http.Request, call proxy.Request) (json.RawMessage, error) {
+		found, err := tool(call.Name)
+		if err != nil || found == nil {
+			return nil, err
+		}
+		return found.InputSchema.(json.RawMessage), nil
+	})
+}
+
 // streams answers events/stream, the extension's [push delivery], and hands every other request to the SDK, which
 // cannot stream a method it does not define. The SDK still admits each events/stream first, and streams checks the
 // [routing headers] the SDK checks only for its own methods. Each events/stream holds one upstream request, so om
