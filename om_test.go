@@ -1252,3 +1252,93 @@ func TestCaller(t *testing.T) {
 		t.Fatal("Call accepted an unknown tool")
 	}
 }
+
+func TestJSONMediaTypes(t *testing.T) {
+	const api = `openapi: 3.1.1
+info: {title: Patches, version: '1'}
+servers: [{url: 'https://api.example.test'}]
+paths:
+  /items/{id}:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    patch: {operationId: mergePatch, requestBody: {required: true, content: {application/merge-patch+json: {schema: {type: [object, 'null'], properties: {name: {type: string}, n: {type: integer}}}}}}}
+    get: {operationId: getArticle, responses: {'200': {description: ok, content: {application/vnd.api+json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {type: string}}}}}}}}}
+  /rank:
+    post: {operationId: preferPlainJSON, requestBody: {required: true, content: {application/merge-patch+json: {schema: {type: object, properties: {fromPatch: {type: string}}}}, application/json: {schema: {type: object, properties: {fromJSON: {type: string}}}}}}}
+    put: {operationId: preferSuffixOverForm, requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {form: {type: string}}}}, application/merge-patch+json: {schema: {type: object, properties: {patch: {type: string}}}}}}}
+  /charset: {post: {operationId: withCharset, requestBody: {required: true, content: {'application/json; charset=utf-8': {schema: {type: object, properties: {note: {type: string}}}}}}}}
+  /upload: {post: {operationId: uploadMultipart, requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, properties: {meta: {type: object, properties: {id: {type: integer}}}, doc: {type: string, format: binary}}}, encoding: {meta: {contentType: application/vnd.api+json}, doc: {contentType: application/hal+json}}}}}}}
+  /form: {post: {operationId: submitForm, requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {meta: {type: object, properties: {id: {type: integer}}}}}, encoding: {meta: {contentType: application/vnd.api+json}}}}}}}
+`
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil || len(compiled.Omitted) != 0 {
+		t.Fatalf("Compile: omitted=%v err=%v", compiled.Omitted, err)
+	}
+	model, err := json.Marshal(compiled.Document)
+	var document om.Document
+	if err == nil {
+		err = json.Unmarshal(model, &document)
+	}
+	if again, mErr := json.Marshal(document); err != nil || mErr != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
+		t.Fatalf("Document did not round-trip in format 2: %v %v", err, mErr)
+	}
+	requests := make(chan *http.Request, 10)
+	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		captured := r.Clone(r.Context())
+		captured.Body = io.NopCloser(bytes.NewReader(body))
+		requests <- captured
+		if r.Method == http.MethodGet {
+			if accept := r.Header.Get("Accept"); !strings.Contains(accept, "application/vnd.api+json") && !strings.Contains(accept, "*/*") {
+				w.WriteHeader(http.StatusNotAcceptable)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.api+json")
+			fmt.Fprint(w, `{"data":["a","b"]}`)
+			return
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	defer upstream.Close()
+	document.Server = upstream.URL
+	caller, err := document.Caller(nil, upstream.Client().Transport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ tool, args, ct, body string }{
+		{"mergePatch", `{"id":"42","body":{"name":"a&b","n":9007199254740993}}`, "application/merge-patch+json", `{"name":"a&b","n":9007199254740993}`},
+		{"mergePatch", `{"id":"42","body":null}`, "application/merge-patch+json", `null`},
+		{"preferPlainJSON", `{"body":{"fromJSON":"yes"}}`, "application/json", `{"fromJSON":"yes"}`},
+		{"preferSuffixOverForm", `{"body":{"patch":"ok"}}`, "application/merge-patch+json", `{"patch":"ok"}`},
+		{"withCharset", `{"body":{"note":"hi"}}`, "application/json", `{"note":"hi"}`},
+		{"submitForm", `{"body":{"meta":{"id":9007199254740993}}}`, "application/x-www-form-urlencoded", "meta=%7B%22id%22%3A9007199254740993%7D"},
+	} {
+		if result, err := caller.Call(t.Context(), tc.tool, json.RawMessage(tc.args)); err != nil || result.IsError {
+			t.Fatalf("%s: %+v, %v", tc.tool, result, err)
+		}
+		req := <-requests
+		got, _ := io.ReadAll(req.Body)
+		if req.Header.Get("Content-Type") != tc.ct || string(got) != tc.body {
+			t.Fatalf("%s sent %q %s, want %q %s", tc.tool, req.Header.Get("Content-Type"), got, tc.ct, tc.body)
+		}
+	}
+	result, err := caller.Call(t.Context(), "getArticle", json.RawMessage(`{"id":"1"}`))
+	if raw, mErr := json.Marshal(result.StructuredContent); err != nil || result.IsError || mErr != nil || string(raw) != `{"data":["a","b"]}` {
+		t.Fatalf("getArticle: %+v (%s), %v %v", result, raw, err, mErr)
+	}
+	<-requests
+	if result, err := caller.Call(t.Context(), "uploadMultipart", json.RawMessage(`{"body":{"meta":{"id":9007199254740993},"doc":{"self":"/x"}}}`)); err != nil || result.IsError {
+		t.Fatalf("uploadMultipart: %+v, %v", result, err)
+	}
+	reader, err := (<-requests).MultipartReader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parts []string
+	for part, err := reader.NextPart(); err == nil; part, err = reader.NextPart() {
+		data, _ := io.ReadAll(part)
+		parts = append(parts, fmt.Sprintf("%s %s %s", part.FormName(), part.Header.Get("Content-Type"), data))
+	}
+	if want := []string{`doc application/hal+json {"self":"/x"}`, `meta application/vnd.api+json {"id":9007199254740993}`}; !slices.Equal(parts, want) {
+		t.Fatalf("multipart parts = %q, want %q", parts, want)
+	}
+}

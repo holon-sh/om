@@ -429,7 +429,7 @@ func stringSchema(value any) map[string]any {
 // type carries base64-encoded bytes.
 func fileSchema(in rest.Location) map[string]any {
 	switch {
-	case in == rest.JSON:
+	case rest.IsJSON(in):
 		return map[string]any{}
 	case rest.Textual(in):
 		return map[string]any{"type": "string"}

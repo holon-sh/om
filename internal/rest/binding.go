@@ -130,6 +130,12 @@ func Concrete(in Location) bool {
 	return err == nil && media == string(in) && len(parameters) == 0 && strings.Contains(media, "/") && !strings.Contains(media, "*")
 }
 
+// IsJSON reports whether in is application/json or a concrete media type with the +json structured syntax suffix:
+// https://www.rfc-editor.org/rfc/rfc6839.html#section-3.1
+func IsJSON(in Location) bool {
+	return in == JSON || Concrete(in) && strings.HasSuffix(string(in), "+json") && !strings.Contains(string(in), "/+json")
+}
+
 func Textual(in Location) bool {
 	return strings.HasPrefix(string(in), "text/")
 }
@@ -141,9 +147,9 @@ func Textual(in Location) bool {
 // [charset]: https://www.rfc-editor.org/rfc/rfc2046.html#section-4.1.2
 // [base64]: https://www.rfc-editor.org/rfc/rfc4648.html#section-4
 func (in Location) payload(value any) ([]byte, string, error) {
-	if in == JSON {
+	if IsJSON(in) {
 		data, err := json.Marshal(value)
-		return data, string(JSON), err
+		return data, string(in), err
 	}
 	if Textual(in) {
 		text, err := scalar(value)
@@ -266,11 +272,16 @@ func (o Operation) Request(arguments json.RawMessage) (core.Request, error) {
 	paths := map[string]string{}
 	r := core.Request{Server: o.Server, Method: o.Method, Header: http.Header{}, Security: o.Security}
 	if o.OutputSchema != nil {
-		r.Header.Set("Accept", string(JSON))
+		r.Header.Set("Accept", "application/json, */*;q=0.1")
 	}
 	for _, parameter := range o.Parameters {
 		field, given := fields[cmp.Or(parameter.Argument, parameter.Name)]
 		if !given {
+			continue
+		}
+		if IsJSON(parameter.In) {
+			r.Body = field
+			r.Header.Set("Content-Type", string(parameter.In))
 			continue
 		}
 		value, err := schema.Unmarshal(field)
