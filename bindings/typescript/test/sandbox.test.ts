@@ -7,11 +7,12 @@ import { mcpRequest, widgets } from "./mcp.ts";
 const app = `
 import { compileOpenAPI } from "@holon-sh/om";
 const { document } = await compileOpenAPI(spec);
+export const called = await document.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "k" }, transport: () => new Response('"in process"') });
 export default { fetch: (request) => document.handleMcp(request) };
 `;
 
-test("serves tools/list in a context like Holon's, with a fixed clock and no filesystem, network, timers or crypto", async () => {
-  const context = vm.createContext({ console, Request, Response, ReadableStream, TextEncoder, TextDecoder });
+test("serves tools/list and in-process tool calls in a context like Holon's, with a fixed clock and no filesystem, network, timers or crypto", async () => {
+  const context = vm.createContext({ console, Request, Response, ReadableStream, TextEncoder, TextDecoder, AbortController, AbortSignal });
   vm.runInContext(
     `const instant = 315532800000;
     globalThis.Date = new Proxy(Date, { get: (target, key) => (key === "now" ? () => instant : Reflect.get(target, key)) });
@@ -43,9 +44,10 @@ test("serves tools/list in a context like Holon's, with a fixed clock and no fil
   const main = new vm.SourceTextModule(app, { identifier: "file:///app.mjs", context, importModuleDynamically: link as never });
   await main.link(link);
   await main.evaluate();
-  const handler = (main.namespace as { default: { fetch(request: Request): Promise<Response> } }).default;
+  const { default: handler, called } = main.namespace as { default: { fetch(request: Request): Promise<Response> }; called: { content: unknown } };
 
   const response = await handler.fetch(mcpRequest("tools/list", {}));
   const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
   assert.ok(result.tools.some((tool) => tool.name === "_constructor"));
+  assert.equal(JSON.stringify(called.content), JSON.stringify([{ type: "text", text: '"in process"' }]));
 });

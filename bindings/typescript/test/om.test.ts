@@ -37,10 +37,14 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const fetch = t.mock.method(globalThis, "fetch", () => new Promise<Response>(() => {}));
-  const pending = doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" } });
-  await idle();
-  t.mock.timers.tick(60_000);
-  assert.match(JSON.stringify((await pending).content), /in time/);
+  const stalledBody = (request: Request) =>
+    new Response(new ReadableStream({ start: (body) => request.signal.addEventListener("abort", () => body.error(request.signal.reason)) }));
+  for (const stalled of [undefined, stalledBody]) {
+    const pending = doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" }, transport: stalled });
+    await idle();
+    t.mock.timers.tick(60_000);
+    assert.match(JSON.stringify((await pending).content), /in time/);
+  }
   assert.equal((fetch.mock.calls[0]!.arguments[0] as Request).redirect, "manual");
 
   for (const [code, message] of [["UND_ERR_CONNECT_TIMEOUT", /in time/], ["ECONNREFUSED", /Could not complete the upstream request\./]] as const) {
