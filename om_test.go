@@ -112,6 +112,7 @@ func TestHandler(t *testing.T) {
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
 		fmt.Sprintf(shaped, 3, `"path":"/"`),
 		strings.Replace(fmt.Sprintf(shaped, 3, `"path":"/"`), "GET", "QUERY", 1),
+		strings.Replace(fmt.Sprintf(shaped, 3, `"path":"/"`), "GET", "PROPFIND", 1),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
@@ -124,6 +125,8 @@ func TestHandler(t *testing.T) {
 	}
 	for _, unsendable := range []string{
 		fmt.Sprintf(shaped, 3, oauth2), fmt.Sprintf(shaped, 3, inBody), fmt.Sprintf(shaped, 3, `"path":"@evil.test/x"`),
+		strings.Replace(fmt.Sprintf(shaped, 3, `"path":"/"`), "GET", "track", 1),
+		strings.Replace(fmt.Sprintf(shaped, 3, `"path":"/"`), "GET", "(COPY)", 1),
 		fmt.Sprintf(shaped, 3, `"path":"/","parameters":[{"name":"id"}]`),
 		fmt.Sprintf(shaped, 3, `"path":"/","parameters":[{"name":"body","in":"application/x-www-form-urlencoded","fields":{"id":{"in":"path"}}}]`),
 		fmt.Sprintf(shaped, 3, `"path":"/"}],"events":[{"name":"e","inputSchema":{"type":"object"},"payloadSchema":{"type":"object"},"path":"@evil.test/x"`),
@@ -928,6 +931,8 @@ items:
         http: {method: POST, url: '{{baseUrl}}/orders', body: {type: json, data: '{"sku": "a1"}'}}
       - info: {name: findOrders, type: http}
         http: {method: QUERY, url: '{{baseUrl}}/orders', body: {type: json, data: '{"sku": "a1"}'}}
+      - info: {name: listOrders, type: http}
+        http: {method: get, url: '{{baseUrl}}/orders'}
       - info: {name: getOrderOtherHost, type: http}
         http: {method: GET, url: 'https://alt.example.test/orders/{{id}}'}
   - info: {name: Uploads, type: folder}
@@ -957,7 +962,7 @@ items:
 		omitted = append(omitted, omission.Operation)
 	}
 	document := compiled.Document
-	if document.Server != "{OM_BASEURL}" || *document.Inputs[0].Default != "https://shop.example.test/api" || !slices.Equal(omitted, []string{"LocalHealth", "Search", "Ping"}) {
+	if document.Server != "{OM_BASEURL}" || *document.Inputs[0].Default != "https://shop.example.test/api" || !slices.Equal(omitted, []string{"LocalHealth", "listOrders", "Search", "Ping"}) {
 		t.Fatalf("server %q, inputs %+v, omitted %v", document.Server, document.Inputs, compiled.Omitted)
 	}
 	inputs := map[string]string{"OM_BASEURL": upstream.URL + "/api", "OM_TOKEN": "secret", "OM_X_UPLOAD_KEY": "up"}

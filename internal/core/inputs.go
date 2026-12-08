@@ -200,5 +200,17 @@ func SendableHeader(name string) bool {
 	}, strings.ToLower(name))
 }
 
+// SendableMethod reports whether every host sends method unchanged: an [RFC 9110] token, which is case-sensitive, that
+// [Fetch] neither refuses, as it does CONNECT, TRACE and TRACK in any case, nor normalizes, as it does DELETE, GET, HEAD,
+// OPTIONS, POST and PUT in any case but uppercase.
+//
+// [RFC 9110]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.1
+// [Fetch]: https://fetch.spec.whatwg.org/#methods
+func SendableMethod(method string) bool {
+	upper := strings.ToUpper(method)
+	return httpToken.MatchString(method) && !slices.Contains([]string{"CONNECT", "TRACE", "TRACK"}, upper) &&
+		(upper == method || !slices.Contains([]string{"DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"}, upper))
+}
+
 // CookieName reports whether name can name a cookie.
 func CookieName(name string) bool { return httpToken.MatchString(name) }
