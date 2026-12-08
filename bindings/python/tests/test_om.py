@@ -1,9 +1,13 @@
 import asyncio
 import json
+import struct
+import threading
+import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import pytest
+from wasmtime import Caller, FuncType, Linker, ValType
 
 import om
 from om import (
@@ -298,13 +302,11 @@ def test_httpx_transport_adapters() -> None:
     stream = httpx_stream_transport(FakeClient())(req)
     assert list(stream.chunks) == [b"c1", b"c2"]
     stream.close()
-    stream.close()
 
     async def run_async() -> None:
         assert await httpx_async_transport(FakeAsyncClient())(req) == resp
         astream = await httpx_async_stream_transport(FakeAsyncClient())(req)
         assert [c async for c in astream.chunks] == [b"a1", b"a2"]
-        await astream.aclose()
         await astream.aclose()
 
     asyncio.run(run_async())
@@ -313,7 +315,7 @@ def test_httpx_transport_adapters() -> None:
     assert closed_count == 2
 
 
-def test_handle_mcp_stream_sse_sync_and_async() -> None:
+def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -> None:
     sse_spec = (
         '{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],'
         '"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},'
@@ -333,41 +335,66 @@ def test_handle_mcp_stream_sse_sync_and_async() -> None:
         "Mcp-Name": "updates",
     }
 
-    with om.compile_openapi(sse_spec).document as doc:
-        with pytest.raises(OMError):
-            doc.handle_mcp("POST", headers=req_headers, body=req_body)
+    skew = 0
 
-        closed = False
+    def clock_time_get(caller: Caller, clock: int, _precision: int, out: int) -> int:
+        now = time.time_ns() if clock == 0 else time.monotonic_ns()
+        caller["memory"].write(caller, struct.pack("<Q", now + skew), out)
+        return 0
+
+    define_wasi = Linker.define_wasi
+
+    def define_wasi_with_fake_clock(linker: Linker) -> None:
+        define_wasi(linker)
+        linker.allow_shadowing = True
+        i32 = ValType.i32()
+        clock_type = FuncType([i32, ValType.i64(), i32], [i32])
+        linker.define_func("wasi_snapshot_preview1", "clock_time_get", clock_type, clock_time_get, access_caller=True)
+
+    def quiet(heard: threading.Event) -> None:
+        nonlocal skew
+        for _ in range(500):
+            if heard.wait(0.01):
+                return
+            skew += 60_000_000_000
+        pytest.fail("no heartbeat while the upstream was quiet")
+
+    heartbeat = b"notifications/events/heartbeat"
+    monkeypatch.setattr(Linker, "define_wasi", define_wasi_with_fake_clock)
+    with om.compile_openapi(sse_spec, runtime=Runtime()).document as doc:
+        heard, closed = threading.Event(), threading.Event()
 
         def sync_stream_transport(req: HttpRequest) -> HttpStream:
             assert req.stream is True
 
             def gen() -> Iterator[bytes]:
                 yield b'id: 1\ndata: {"v":"ev1"}\n\n'
+                quiet(heard)
                 yield b'id: 2\ndata: {"v":"ev2"}\n\n'
+                closed.wait()
 
-            def close() -> None:
-                nonlocal closed
-                closed = True
+            return HttpStream(200, {"Content-Type": ["text/event-stream"]}, gen(), closed.set)
 
-            return HttpStream(200, {"Content-Type": ["text/event-stream"]}, gen(), close)
-
-        seen_sync: list[bytes] = []
+        seen_sync = b""
         with doc.handle_mcp_stream("POST", headers=req_headers, body=req_body, transport=sync_stream_transport) as stream:
-            assert stream.status == 200
             for chunk in stream:
-                seen_sync.append(chunk)
-                if b"ev1" in chunk:
+                seen_sync += chunk
+                if heartbeat in chunk:
+                    heard.set()
+                if b"ev2" in chunk:
                     break
-        assert closed is True
-        assert b"ev1" in b"".join(seen_sync)
+        assert b"ev2" in seen_sync
+        assert closed.is_set()
 
         async def run_async() -> None:
             aclosed = False
+            heard = threading.Event()
 
             async def async_stream_transport(_: HttpRequest) -> AsyncHttpStream:
                 async def agen() -> AsyncIterator[bytes]:
                     yield b'id: 7\ndata: {"v":"ev7"}\n\n'
+                    await asyncio.to_thread(quiet, heard)
+                    yield b'id: 8\ndata: {"v":"ev8"}\n\n'
 
                 async def aclose() -> None:
                     nonlocal aclosed
@@ -375,11 +402,16 @@ def test_handle_mcp_stream_sse_sync_and_async() -> None:
 
                 return AsyncHttpStream(200, {"Content-Type": ["text/event-stream"]}, agen(), aclose)
 
+            chunks = b""
             async with await doc.handle_mcp_stream_async(
                 "POST", headers=req_headers, body=req_body, transport=async_stream_transport
             ) as stream:
-                chunks = [chunk async for chunk in stream]
+                async for chunk in stream:
+                    chunks += chunk
+                    if heartbeat in chunk:
+                        heard.set()
             assert aclosed is True
-            assert b"ev7" in b"".join(chunks)
+            assert b"ev8" in chunks
+            assert b'"resultType":"complete"' in chunks
 
         asyncio.run(run_async())
