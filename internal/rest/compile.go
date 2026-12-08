@@ -129,7 +129,7 @@ func ToolName(name, method, path string) string {
 // ValidMethod reports whether method is an HTTP method om sends.
 func ValidMethod(method string) bool {
 	switch method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch:
+	case http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodPut, http.MethodDelete, http.MethodPost, http.MethodPatch, "QUERY":
 		return true
 	}
 	return false

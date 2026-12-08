@@ -235,11 +235,12 @@ func (s Subscription) Occurrence(item core.Item) (json.RawMessage, error) {
 	}{item.Data, item.Type, item.ID})
 }
 
-// Annotations follow HTTP's method semantics: GET, HEAD and OPTIONS are safe, PUT and DELETE idempotent.
+// Annotations follow HTTP's method semantics: GET, HEAD, OPTIONS and QUERY are safe, PUT and DELETE idempotent.
 // https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2
+// https://www.rfc-editor.org/rfc/rfc10008.html#section-2
 func (o Operation) Annotations() *mcp.ToolAnnotations {
 	switch o.Method {
-	case http.MethodGet, http.MethodHead, http.MethodOptions:
+	case http.MethodGet, http.MethodHead, http.MethodOptions, "QUERY":
 		return &mcp.ToolAnnotations{ReadOnlyHint: true}
 	case http.MethodPut, http.MethodDelete:
 		return &mcp.ToolAnnotations{IdempotentHint: true}
