@@ -299,25 +299,33 @@ def test_httpx_transport_adapters() -> None:
     assert closed_count == 2
 
 
-def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -> None:
-    sse_spec = (
-        '{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],'
-        '"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},'
-        '"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":'
-        '{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}'
-    )
-    req_body = (
-        b'{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":'
-        b'{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},'
-        b'"name":"updates","arguments":{}}}'
-    )
-    req_headers = {
+EVENTS_SPEC = (
+    '{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],'
+    '"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},'
+    '"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":'
+    '{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}'
+)
+
+
+def events_request(method: str, params: bytes = b"") -> tuple[dict[str, str], bytes]:
+    headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
         "MCP-Protocol-Version": "2026-07-28",
-        "Mcp-Method": "events/stream",
+        "Mcp-Method": method,
         "Mcp-Name": "updates",
     }
+    body = (
+        b'{"jsonrpc":"2.0","id":1,"method":"' + method.encode() + b'","params":{"_meta":'
+        b'{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},'
+        b'"name":"updates","arguments":{}' + params + b"}}"
+    )
+    return headers, body
+
+
+def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -> None:
+    sse_spec = EVENTS_SPEC
+    req_headers, req_body = events_request("events/stream")
 
     skew = 0
 
@@ -399,3 +407,28 @@ def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -
             assert b'"resultType":"complete"' in chunks
 
         asyncio.run(run_async())
+
+
+def test_handle_mcp_stream_poll() -> None:
+    headers, body = events_request("events/poll", b',"cursor":"1000:0"')
+    with om.compile_openapi(EVENTS_SPEC, runtime=Runtime()).document as doc:
+        with pytest.raises(OMError, match="events/poll requires stream: true"):
+            doc.handle_mcp("POST", headers=headers, body=body)
+
+        closed = threading.Event()
+
+        def quiet_transport(req: HttpRequest) -> HttpStream:
+            assert req.stream is True and req.headers["Last-Event-Id"] == ["0"]
+
+            def gen() -> Iterator[bytes]:
+                yield b'id: 1\ndata: {"v":"ev1"}\n\n'
+                closed.wait()
+
+            return HttpStream(200, {"Content-Type": ["text/event-stream"]}, gen(), closed.set)
+
+        with doc.handle_mcp_stream("POST", headers=headers, body=body, transport=quiet_transport) as stream:
+            result = json.loads(b"".join(stream))["result"]
+            assert stream.status == 200
+        assert [event["data"] for event in result["events"]] == [{"data": '{"v":"ev1"}', "id": "1"}]
+        assert result["cursor"].endswith(":1") and result["hasMore"] is False
+        assert closed.is_set()

@@ -78,9 +78,9 @@ om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
 
 ### Event streams
 
-A GET whose response is `text/event-stream` is served as an event type of the [MCP Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415), delivered by push. A client that reconnects resumes from its cursor, which om sends to the API as `Last-Event-ID`.
+A GET whose response is `text/event-stream` is served as an event type of the [MCP Events extension](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415), delivered by push or poll. A client that reconnects or polls again resumes from its cursor, which om sends to the API as `Last-Event-ID`.
 
-A GraphQL subscription is served as an event type, whose stream om opens at the API's endpoint over [GraphQL over SSE](https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md).
+A GraphQL subscription is served as an event type, delivered by push, whose stream om opens at the API's endpoint over [GraphQL over SSE](https://github.com/graphql/graphql-over-http/blob/main/rfcs/GraphQLOverSSE.md). It has no cursor to resume from, so it cannot be polled.
 
 ### Large APIs
 

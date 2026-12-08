@@ -10,7 +10,8 @@ import (
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-// EventsExtension identifies the [MCP Events extension], which om serves event types through, by push.
+// EventsExtension identifies the [MCP Events extension], which om serves event types through, by push, and by poll
+// when they replay.
 //
 // [MCP Events extension]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
 const EventsExtension = "io.modelcontextprotocol/events"
@@ -74,7 +75,11 @@ func (c *Catalog) eventPage(cursor string) (*listEventsResult, error) {
 			payload = json.RawMessage(`{"type":"object"}`)
 		}
 		e.InputSchema, e.PayloadSchema = input, payload
-		return listedEvent{e, []string{"push"}}, len(e.Name) + len(e.Description) + len(input) + len(payload), nil
+		delivery := []string{"push"}
+		if s.Replays() {
+			delivery = []string{"poll", "push"}
+		}
+		return listedEvent{e, delivery}, len(e.Name) + len(e.Description) + len(input) + len(payload), nil
 	})
 	if err != nil {
 		return nil, err
@@ -107,14 +112,15 @@ func eventsError(code int64, message string, data any) *jsonrpc.Error {
 
 type admitted struct{ mcp.ResultBase }
 
-func (c *Catalog) offerEvents(server *mcp.Server) error {
+func unsupported(mode string) *jsonrpc.Error {
+	return eventsError(codeUnsupported, "Unsupported delivery mode", map[string]string{"feature": "deliveryMode", "value": mode})
+}
+
+func (c *Catalog) offerEvents(server *mcp.Server, s streams) error {
 	refuse := func(method string, refusal *jsonrpc.Error) error {
 		return mcp.AddReceivingCustomMethod(server, method, func(context.Context, *mcp.ServerSession, *streamParams) (*admitted, error) {
 			return nil, refusal
 		})
-	}
-	unsupported := func(mode string) *jsonrpc.Error {
-		return eventsError(codeUnsupported, "Unsupported delivery mode", map[string]string{"feature": "deliveryMode", "value": mode})
 	}
 	return errors.Join(
 		mcp.AddReceivingCustomMethod(server, methodListEvents, func(_ context.Context, _ *mcp.ServerSession, params *listEventsParams) (*listEventsResult, error) {
@@ -126,7 +132,7 @@ func (c *Catalog) offerEvents(server *mcp.Server) error {
 		mcp.AddReceivingCustomMethod(server, methodStream, func(context.Context, *mcp.ServerSession, *streamParams) (*admitted, error) {
 			return &admitted{}, nil
 		}),
-		refuse(methodPoll, unsupported("poll")),
+		mcp.AddReceivingCustomMethod(server, methodPoll, s.poll),
 		refuse(methodSubscribe, unsupported("webhook")),
 		refuse(methodUnsubscribe, eventsError(codeNotFound, "Subscription not found", map[string]string{"kind": "subscription"})),
 	)

@@ -85,6 +85,7 @@ func respond(w http.ResponseWriter, id jsonrpc.ID, refusal *jsonrpc.Error) {
 	mcphttp.WriteError(w, cmp.Or(proxy.ErrorStatus(refusal.Code), http.StatusOK), id, refusal)
 }
 
+// streamParams are the params of events/stream and events/poll, which share all but heartbeatMs and maxEvents.
 type streamParams struct {
 	mcp.ParamsBase
 	Name        string          `json:"name"`
@@ -92,6 +93,7 @@ type streamParams struct {
 	Cursor      *string         `json:"cursor"`
 	MaxAgeMs    *int64          `json:"maxAgeMs"`
 	HeartbeatMs *int64          `json:"heartbeatMs"`
+	MaxEvents   *int64          `json:"maxEvents"`
 }
 
 type subscription struct {
@@ -325,23 +327,33 @@ func frame(w http.ResponseWriter, message jsonrpc.Message) error {
 }
 
 func (s *subscription) occurred(next dispatched) (message *notification, completed bool) {
-	data, err := s.event.Occurrence(next.Item)
+	occurrence, err := s.occurrence(next)
 	switch {
 	case errors.Is(err, io.EOF):
 		return nil, true
 	case err != nil:
 		return failed(refusalOf(err)), false
-	case data == nil:
+	case occurrence == nil:
 		return nil, false
+	}
+	occurrence["cursor"] = s.at
+	return &notification{"event", occurrence}, false
+}
+
+// occurrence is the EventOccurrence next delivers, without the cursor that push alone carries on each one, and moves
+// the subscription past it. It is nil for an item that delivers none, with a [Refusal] for one that fails, and with
+// io.EOF when the API completed the stream.
+func (s *subscription) occurrence(next dispatched) (map[string]any, error) {
+	data, err := s.event.Occurrence(next.Item)
+	if err != nil || data == nil {
+		return nil, err
 	}
 	at := time.Now()
 	s.advance(at, next.lastEventID)
 	if err := conforms(s.event.payload, data); err != nil {
-		return failed(Refusal(fmt.Sprintf("The upstream event does not match the event type's payload schema: %v", err))), false
+		return nil, Refusal(fmt.Sprintf("The upstream event does not match the event type's payload schema: %v", err))
 	}
-	return &notification{"event", map[string]any{
-		"eventId": cmp.Or(next.ID, rand.Text()), "name": s.event.Listing().Name, "timestamp": at.UTC(), "data": data, "cursor": s.at,
-	}}, false
+	return map[string]any{"eventId": cmp.Or(next.ID, rand.Text()), "name": s.event.Listing().Name, "timestamp": at.UTC(), "data": data}, nil
 }
 
 func failed(reason Refusal) *notification {

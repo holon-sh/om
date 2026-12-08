@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/holon-sh/om"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -407,6 +408,10 @@ paths:
 		case symbol == "huge":
 			fmt.Fprintf(w, "data: %s\n\n", strings.Repeat("x", 1<<20))
 			return
+		case symbol == "large":
+			padding := strings.Repeat("x", 600<<10)
+			fmt.Fprintf(w, "id: 1\ndata: {\"pad\":%q}\n\nid: 2\ndata: {\"pad\":%q}\n\n", padding, padding)
+			return
 		case symbol == "odd":
 			fmt.Fprint(w, "event: other\ndata: {}\n\nid: 7\nevent: tick\ndata: {\"n\":7}\n\n")
 			return
@@ -456,9 +461,9 @@ paths:
 	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &list)
 	var want []map[string]any
 	if err := json.Unmarshal([]byte(`[
-  {"name": "rate", "delivery": ["push"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
+  {"name": "rate", "delivery": ["poll", "push"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false},
     "payloadSchema": {"type": "object", "required": ["data"], "properties": {"data": {"type": "string"}, "event": {"type": "string"}, "id": {"type": "string"}}}},
-  {"name": "ticks", "description": "One event per tick", "delivery": ["push"], "payloadSchema": `+tick+`,
+  {"name": "ticks", "description": "One event per tick", "delivery": ["poll", "push"], "payloadSchema": `+tick+`,
     "inputSchema": {"type": "object", "properties": {"symbol": {"type": "string"}}, "required": ["symbol"], "additionalProperties": false}}
 ]`), &want); err != nil {
 		t.Fatal(err)
@@ -570,6 +575,55 @@ paths:
 		}
 	}
 
+	type batch struct {
+		ResultType string
+		Events     []struct {
+			EventID, Name string
+			Timestamp     time.Time
+			Data          json.RawMessage
+			Cursor        *string
+		}
+		Cursor             *string
+		Truncated, HasMore bool
+		NextPollMs         int
+	}
+	poll := func(params map[string]any, from string) batch {
+		t.Helper()
+		var reply struct{ Result batch }
+		status := answer(t, wire(t.Context(), endpoint, "events/poll", "ticks", params), &reply)
+		if resumed := <-resumed; status != http.StatusOK || reply.Result.ResultType != "complete" || reply.Result.Cursor == nil ||
+			reply.Result.NextPollMs != 10_000 || resumed != from {
+			t.Fatalf("events/poll resumed the API after %q, want %q: HTTP %d %+v", resumed, from, status, reply.Result)
+		}
+		return reply.Result
+	}
+	at := func(b batch, cursor string) bool { return strings.HasSuffix(*b.Cursor, ":"+cursor) }
+
+	start := poll(ticks("EURUSD", nil), "none")
+	if <-closed; len(start.Events) != 0 || !at(start, "2") || start.Truncated || start.HasMore {
+		t.Fatalf("a poll from now did not return the API's position after the events it read, and none of them: %+v", start)
+	}
+	next := poll(ticks("EURUSD", *start.Cursor), "2")
+	if <-closed; len(next.Events) != 1 || !at(next, "2") || next.Truncated || next.HasMore {
+		t.Fatalf("a poll from a cursor: %+v", next)
+	}
+	if e := next.Events[0]; e.Name != "ticks" || e.EventID == "" || string(e.Data) != `{"data":"{\"n\":3}"}` || e.Cursor != nil ||
+		time.Since(e.Timestamp) > time.Minute {
+		t.Fatalf("a polled event, which carries no cursor of its own: %+v", e)
+	}
+	limited := ticks("EURUSD", "1000:")
+	limited["maxEvents"] = 1
+	capped := poll(limited, "none")
+	if <-closed; len(capped.Events) != 1 || capped.Events[0].EventID != "1" || !at(capped, "1") || !capped.HasMore || !capped.Truncated {
+		t.Fatalf("a poll from a cursor with no event ID, which starts from now, truncated, that the API has more for than maxEvents: %+v", capped)
+	}
+	if large := poll(ticks("large", "1000:0"), "0"); len(large.Events) != 1 || !at(large, "1") || !large.HasMore {
+		t.Fatalf("a poll of more than 1 MiB of events, which returns the first and says there is more: %d events, %+v", len(large.Events), large.Cursor)
+	}
+	if odd := poll(ticks("odd", "1000:7"), "7"); len(odd.Events) != 1 || odd.Events[0].EventID != "7" || !at(odd, "7") || odd.HasMore {
+		t.Fatalf("a poll passes over an event the payload schema refuses: %+v", odd)
+	}
+
 	for _, test := range []struct {
 		name, method, header string
 		params               map[string]any
@@ -580,7 +634,12 @@ paths:
 		{"arguments the input schema refuses", "events/stream", "ticks", map[string]any{"name": "ticks", "arguments": map[string]any{}}, 400, -32602, ""},
 		{"a cursor om did not issue", "events/stream", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
 		{"an Mcp-Name that is not the event type's", "events/stream", "rate", ticks("EURUSD", nil), 400, -32020, ""},
-		{"poll delivery", "events/poll", "ticks", map[string]any{"name": "ticks"}, 200, -32026, `{"feature":"deliveryMode","value":"poll"}`},
+		{"a poll of an unknown event type", "events/poll", "missing", map[string]any{"name": "missing"}, 200, -32023, `{"kind":"event"}`},
+		{"a poll the input schema refuses", "events/poll", "ticks", map[string]any{"name": "ticks", "arguments": map[string]any{}}, 400, -32602, ""},
+		{"a poll from a cursor om did not issue", "events/poll", "ticks", ticks("EURUSD", "2"), 400, -32602, ""},
+		{"a poll whose Mcp-Name is not the event type's", "events/poll", "rate", ticks("EURUSD", nil), 400, -32020, ""},
+		{"a poll the API refuses", "events/poll", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
+		{"a poll of an event too large to return", "events/poll", "ticks", ticks("huge", nil), 200, -32025, `{"limit":"eventSize"}`},
 		{"a webhook to remove", "events/unsubscribe", "ticks", map[string]any{"name": "ticks"}, 200, -32023, `{"kind":"subscription"}`},
 		{"an API that refuses the principal", "events/stream", "ticks", ticks("denied", nil), 200, -32024, `{"reason":"HTTP 403: No access"}`},
 		{"an API that fails", "events/stream", "ticks", ticks("down", nil), 200, -32603, `{"reason":"HTTP 503"}`},
@@ -642,6 +701,12 @@ fragment Ticks on Subscription { ticks(symbol: "A") { n } }
 		t.Fatalf("a GraphQL model with event types did not round-trip: %v", err)
 	}
 	_, endpoint = connect(t, document, func(context.Context, string) (string, bool) { return "", false }, graphQL.Client().Transport)
+	answer(t, wire(t.Context(), endpoint, "events/list", "", map[string]any{}), &list)
+	var refused struct{ Error struct{ Code int } }
+	if answer(t, wire(t.Context(), endpoint, "events/poll", "ticks", ticks("EURUSD", nil)), &refused); list.Result.Events[0]["delivery"].([]any)[0] != "push" ||
+		len(list.Result.Events[0]["delivery"].([]any)) != 1 || refused.Error.Code != -32026 {
+		t.Fatalf("a GraphQL subscription, which has no cursor, was offered by poll: %v, events/poll answered %d", list.Result.Events[0]["delivery"], refused.Error.Code)
+	}
 	streamed := subscribe(ticks("EURUSD", "1000:2"), 10)
 	if got, want := outline(streamed), []string{"active", "event", "complete"}; !slices.Equal(got, want) ||
 		streamed[0].Params.Cursor != nil || string(streamed[1].Params.Data) != `{"data":{"ticks":{"n":1}}}` {

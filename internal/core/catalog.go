@@ -141,10 +141,11 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 	if len(events) == 0 {
 		return sdk, nil
 	}
-	if err := c.offerEvents(server); err != nil {
+	s := streams{events: events, upstream: upstream, sdk: sdk}
+	if err := c.offerEvents(server, s); err != nil {
 		return nil, err
 	}
-	return streams{events: events, upstream: upstream, sdk: sdk}, nil
+	return s, nil
 }
 
 type schemaCache struct {
