@@ -8,6 +8,8 @@
 <a href="https://github.com/holon-sh/om/actions/workflows/ci.yml"><img src="https://github.com/holon-sh/om/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://pkg.go.dev/github.com/holon-sh/om"><img src="https://pkg.go.dev/badge/github.com/holon-sh/om.svg" alt="Go Reference"></a>
 <a href="https://go.dev/doc/install"><img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go" alt="Go 1.27+"></a>
+<a href="https://pypi.org/project/holon-om/"><img src="https://img.shields.io/pypi/v/holon-om?logo=pypi&logoColor=white" alt="PyPI"></a>
+<a href="https://www.npmjs.com/package/holon-om"><img src="https://img.shields.io/npm/v/holon-om?logo=npm" alt="npm"></a>
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
 </p>
 
@@ -92,17 +94,31 @@ handler, err := compiled.Document.Handler(lookup, http.DefaultTransport)
 http.Handle("/mcp", handler)
 ```
 
-## Python & WebAssembly
+## Python & TypeScript
 
-`om` also compiles to a portable WASI WebAssembly reactor (`./scripts/build-wasm.sh` -> `./cmd/wasm`), with in-process Python bindings in [`bindings/python/`](bindings/python/README.md):
+The [Python](bindings/python/README.md) and [TypeScript](bindings/typescript/README.md) bindings run `om` in process, as WebAssembly.
+
+```sh
+pip install holon-om
+```
 
 ```python
 import os
 import om
 
-compiled = om.compile_openapi(data)
-with compiled.document as doc:
-    result = doc.call_tool("list_widgets", {"limit": 10}, inputs=os.environ)
+doc = om.compile_openapi(spec).document
+result = doc.call_tool("list_widgets", {"limit": 10}, inputs=os.environ)
+```
+
+```sh
+npm install holon-om
+```
+
+```ts
+import { compileOpenAPI } from "holon-om";
+
+const doc = (await compileOpenAPI(spec)).document;
+const result = await doc.callTool("list_widgets", { limit: 10 }, { inputs: process.env });
 ```
 
 ## Benchmarks

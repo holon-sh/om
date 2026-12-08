@@ -68,6 +68,43 @@ jobs:
           path: bindings/python/dist/*.whl
           if-no-files-found: error
           retention-days: 1
+  npm-package:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: ./scripts/build-wasm.sh
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build npm package
+        working-directory: bindings/typescript
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          npm ci
+          npm version --no-git-tag-version "${VERSION#v}"
+          npm run build
+          npm pack
+      - name: Attach npm package to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: gh release upload --clobber "$VERSION" bindings/typescript/holon-om-*.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-npm-package
+          path: bindings/typescript/holon-om-*.tgz
+          if-no-files-found: error
+          retention-days: 1
   pypi:
     needs: release
     runs-on: ubuntu-latest
@@ -83,3 +120,24 @@ jobs:
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist/
+  npm:
+    needs: npm-package
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: npm
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-npm-package
+          path: dist
+      - name: Publish to npm
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
+          npm publish ./dist/holon-om-*.tgz --tag "$tag"

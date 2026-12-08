@@ -68,8 +68,8 @@ func TestABIDocumentLifecycleAndCall(t *testing.T) {
 		"op": "call_tool", "document": docID, "name": "_constructor",
 		"arguments": map[string]any{"id": "abc"}, "inputs": map[string]string{"OM_WIDGET_KEY": "k"},
 	}, nil)
-	if step.State != "http" || step.Request == nil || step.Request.URL != "https://override.example.test/api/widgets/abc" {
-		t.Fatalf("expected http step to overridden server, got %+v", step)
+	if step.State != "http" || step.Request == nil || step.Request.URL != "https://override.example.test/api/widgets/abc" || step.Request.Deadline == 0 {
+		t.Fatalf("expected http step with a deadline to overridden server, got %+v", step)
 	}
 	if done := resumeStep(t, e, resumeRequest{
 		Task: step.Task, Status: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`"ok"`),
