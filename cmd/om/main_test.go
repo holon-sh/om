@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -173,6 +174,48 @@ func TestUpstreamConnections(t *testing.T) {
 	group.Wait()
 	if n := opened.Load(); n > 2*callers {
 		t.Fatalf("opened %d connections to the API for %d calls from %d callers", n, callers*calls, callers)
+	}
+}
+
+// TestLegacyClientsStreamEvents streams an API's events to a 2025 client, whose events/stream om receives with the
+// event's name in Mcp-Name.
+func TestLegacyClientsStreamEvents(t *testing.T) {
+	api := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "id: 1\ndata: {}\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}))
+	t.Cleanup(api.Close)
+	original := http.DefaultTransport
+	defer func() { http.DefaultTransport = original }()
+	http.DefaultTransport = api.Client().Transport
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{"openapi": "3.1.1", "info": {"title": "T", "version": "1"},
+		"servers": [{"url": "https://api.example.test"}], "paths": {"/ticks": {"get": {"operationId": "ticks", "responses": {"200": {"description": "Ticks", "content": {"text/event-stream": {}}}}}}}}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	compiled.Document.Server = api.URL
+	endpoint, err := handler(compiled.Document, new(false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(endpoint)
+	t.Cleanup(server.Close)
+	post := func(body string) *http.Response {
+		r, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, server.URL, strings.NewReader(body))
+		r.Header = http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json, text/event-stream"}, "Mcp-Protocol-Version": {"2025-11-25"}}
+		response, err := server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { response.Body.Close() })
+		return response
+	}
+	post(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`)
+	stream := post(`{"jsonrpc":"2.0","id":2,"method":"events/stream","params":{"name":"ticks","arguments":{},"cursor":null}}`)
+	if line, err := bufio.NewReader(stream.Body).ReadString('\n'); !strings.Contains(line, `"method":"notifications/events/`) {
+		t.Fatalf("first frame = %q, %v", line, err)
 	}
 }
 

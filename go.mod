@@ -6,7 +6,7 @@ require (
 	github.com/dlclark/regexp2 v1.12.0
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-openapi/jsonpointer v0.22.5
-	github.com/holon-sh/mcp-bridge v0.0.19
+	github.com/holon-sh/mcp-bridge v0.0.20
 	github.com/modelcontextprotocol/go-sdk v1.9.0-pre.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/vektah/gqlparser/v2 v2.5.64
