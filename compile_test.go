@@ -305,7 +305,7 @@ components:
 			`paths:
   /first:
     get:
-      requestBody: {required: true, content: {application/*: {}}}
+      requestBody: {required: true, content: {application/*: {}, 'application/*+json': {schema: {type: object}}, 'application/+json': {schema: {type: object}}}}
   /second:
     get:
       requestBody: {content: {application/*: {}}}
@@ -607,6 +607,20 @@ paths:
       operationId: getPetPage
       responses:
         '200': {description: page, content: {'text/html; charset=utf-8': {schema: {type: string, minLength: 1}}, text/csv: {schema: {$id: 'https://pets.example.test/csv', type: string}}, application/json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+  /pets/{id}/card:
+    parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+    get:
+      operationId: getPetCard
+      responses:
+        '200': {description: card, content: {application/vnd.api+json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+    post:
+      operationId: updatePetCard
+      responses:
+        '200': {description: ok, content: {'application/json; charset=utf-8': {schema: {$ref: '#/components/schemas/Job'}}, application/hal+json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+    put:
+      operationId: wildcardPetCard
+      responses:
+        '200': {description: range, content: {'application/*+json': {schema: {$ref: '#/components/schemas/Pet'}}}}
 components:
   schemas:
     Pet: {type: object, required: [name, secret], properties: {name: {type: string}, secret: {type: string, writeOnly: true}, owner: {$ref: '#/components/schemas/Owner'}}}
@@ -641,7 +655,9 @@ components:
   "createPet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"$ref": "#/$defs/Job"}], "$defs": {%[1]s,
     "Job": {"type": "object", "properties": {"id": {"type": "integer"}}}}},
   "replacePet": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "null"}], "$defs": {%[1]s}},
-  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string", "minLength": 1}], "$defs": {%[1]s}}
+  "getPetPage": {"anyOf": [{"$ref": "#/$defs/Pet"}, {"type": "string", "minLength": 1}], "$defs": {%[1]s}},
+  "getPetCard": {"$ref": "#/$defs/Pet", "$defs": {%[1]s}},
+  "updatePetCard": {"$ref": "#/$defs/Job", "$defs": {"Job": {"type": "object", "properties": {"id": {"type": "integer"}}}}}
 }`, pet)), &want); err != nil {
 		t.Fatal(err)
 	}

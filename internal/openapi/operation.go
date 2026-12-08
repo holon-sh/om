@@ -97,14 +97,14 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		in, content := bodyContent(body.Content)
 		switch {
 		case content == nil:
-			return rest.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), rest.JSON, rest.Form, rest.Multipart)
+			return rest.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, *+json, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), rest.JSON, rest.Form, rest.Multipart)
 		case (in == rest.Form || in == rest.Multipart) && fieldless(content.Schema):
 		default:
 			schema, parts := content.Schema, map[string]rest.Location{}
 			switch {
 			case in == rest.Multipart:
 				schema, parts = multipartSchema(schema, content.Encoding)
-			case in != rest.JSON && in != rest.Form && !rest.Textual(in):
+			case !rest.IsJSON(in) && in != rest.Form && !rest.Textual(in):
 				schema = encoded(schema, in)
 			}
 			shape, err := builder.convert(schema)
@@ -117,7 +117,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 			if tool.Body = in == rest.JSON; !tool.Body {
 				var fields map[string]rest.Style
 				if in == rest.Form || in == rest.Multipart {
-					if fields, err = compileFields(content.Encoding, parts); err != nil {
+					if fields, err = compileFields(in, content.Encoding, parts); err != nil {
 						return rest.Operation{}, nil, err
 					}
 				}
@@ -195,31 +195,43 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 
 func bodyContent(content openapi3.Content) (rest.Location, *openapi3.MediaType) {
 	var chosen rest.Location
+	var media *openapi3.MediaType
+	best := -1
 	for _, key := range slices.Sorted(maps.Keys(content)) {
-		if in := rest.Location(key); rank(content, in) >= 0 && (chosen == "" || rank(content, in) < rank(content, chosen)) {
-			chosen = in
+		parsed, _, err := mime.ParseMediaType(key)
+		if err != nil {
+			continue
+		}
+		in := rest.Location(parsed)
+		if r := rank(content[key], in); r >= 0 && (best < 0 || r < best) {
+			chosen, media, best = in, content[key], r
 		}
 	}
-	return chosen, content[string(chosen)]
+	return chosen, media
 }
 
-// rank orders the media types om sends a request body as, JSON, then a form, then a multipart form, then a text type,
-// then a type whose schema is raw binary, and is -1 for any other. A media range such as text/* names no type to send:
+// rank orders the media types om sends a request body as: application/json, then a concrete +json type
+// ([RFC 6839 §3.1]), then a form, then a multipart form, then a text type, then a type whose schema is raw binary, and
+// is -1 for any other. A media range such as text/* names no type to send:
 // https://spec.openapis.org/oas/v3.2.0.html#media-types
-func rank(content openapi3.Content, in rest.Location) int {
+//
+// [RFC 6839 §3.1]: https://www.rfc-editor.org/rfc/rfc6839.html#section-3.1
+func rank(media *openapi3.MediaType, in rest.Location) int {
 	switch {
 	case in == rest.JSON:
 		return 0
-	case in == rest.Form:
+	case rest.IsJSON(in):
 		return 1
-	case in == rest.Multipart:
+	case in == rest.Form:
 		return 2
+	case in == rest.Multipart:
+		return 3
 	case !rest.Concrete(in):
 		return -1
 	case rest.Textual(in):
-		return 3
-	case raw(content[string(in)].Schema):
 		return 4
+	case raw(media.Schema):
+		return 5
 	}
 	return -1
 }
@@ -253,7 +265,7 @@ func encoded(schema *openapi3.SchemaRef, in rest.Location) *openapi3.SchemaRef {
 // ignored.
 //
 // [query parameter]: https://spec.openapis.org/oas/v3.2.0.html#fixed-fields-for-rfc6570-style-serialization
-func compileFields(encodings openapi3.Encodings, parts map[string]rest.Location) (map[string]rest.Style, error) {
+func compileFields(bodyIn rest.Location, encodings openapi3.Encodings, parts map[string]rest.Location) (map[string]rest.Style, error) {
 	fields := map[string]rest.Style{}
 	for name, in := range parts {
 		if !rest.Concrete(in) {
@@ -263,7 +275,8 @@ func compileFields(encodings openapi3.Encodings, parts map[string]rest.Location)
 	}
 	for _, name := range slices.Sorted(maps.Keys(encodings)) {
 		encoding := cmp.Or(encodings[name], &openapi3.Encoding{})
-		switch in := rest.Location(encoding.ContentType); {
+		media, _, _ := mime.ParseMediaType(encoding.ContentType)
+		switch in := rest.Location(media); {
 		case encoding.Style != "" || encoding.Explode != nil || encoding.AllowReserved:
 			style, err := compileStyle(&openapi3.Parameter{Name: name, In: openapi3.ParameterInQuery, Style: encoding.Style, Explode: encoding.Explode})
 			if err != nil {
@@ -271,10 +284,15 @@ func compileFields(encodings openapi3.Encodings, parts map[string]rest.Location)
 			}
 			fields[name] = style
 		case parts[name] != "":
-		case in == rest.JSON || in == rest.Text:
+		case rest.IsJSON(in):
+			if bodyIn == rest.Form {
+				in = rest.JSON
+			}
 			fields[name] = rest.Style{In: in}
-		case in != "":
-			return nil, fmt.Errorf("request body property %q has content type %s, which is unsupported (only %s and %s are)", name, in, rest.JSON, rest.Text)
+		case in == rest.Text:
+			fields[name] = rest.Style{In: in}
+		case encoding.ContentType != "":
+			return nil, fmt.Errorf("request body property %q has content type %s, which is unsupported (only %s, *+json and %s are)", name, encoding.ContentType, rest.JSON, rest.Text)
 		}
 	}
 	return fields, nil
@@ -294,7 +312,7 @@ func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (
 	form.Properties = maps.Clone(form.Properties)
 	partSchema := func(prop *openapi3.SchemaRef, in rest.Location) *openapi3.SchemaRef {
 		switch {
-		case in == rest.JSON:
+		case rest.IsJSON(in):
 			value := *prop.Value
 			value.Type, value.Format = nil, ""
 			return &openapi3.SchemaRef{Value: &value}
@@ -308,7 +326,11 @@ func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (
 	for name, property := range form.Properties {
 		in := rest.Location("application/octet-stream")
 		if encoding := encodings[name]; encoding != nil && encoding.ContentType != "" {
-			in = rest.Location(encoding.ContentType)
+			if media, _, err := mime.ParseMediaType(encoding.ContentType); err == nil {
+				in = rest.Location(media)
+			} else {
+				in = rest.Location(encoding.ContentType)
+			}
 		}
 		switch items := property.Value.Items; {
 		case raw(property):
@@ -419,12 +441,14 @@ func issuer(location string) (string, bool) {
 	return origin + suffix, appended
 }
 
-// resultSchema is the type of an operation's result: the union of the application/json schemas of its [2xx responses],
-// with null when one has no content, since om's result then has no text, and with the string schemas of each concrete
-// text media type that every 2xx response listing it describes as a string om can convert. Such a media type is one of
-// texts, and its answer is that string. It is nil for [HEAD], whose responses have no body, when no 2xx response
-// carries JSON, when one carries only other media types, and when a schema is a boolean.
+// resultSchema is the type of an operation's result: the union of the JSON schemas (application/json or concrete +json
+// per [RFC 6839 §3.1]) of its [2xx responses], with null when one has no content, since om's result then has no text,
+// and with the string schemas of each concrete text media type that every 2xx response listing it describes as a string
+// om can convert. Such a media type is one of texts, and its answer is that string. It is nil for [HEAD], whose
+// responses have no body, when no 2xx response carries JSON, when one carries only other media types, and when a schema
+// is a boolean.
 //
+// [RFC 6839 §3.1]: https://www.rfc-editor.org/rfc/rfc6839.html#section-3.1
 // [2xx responses]: https://spec.openapis.org/oas/v3.2.0.html#responses-object
 // [HEAD]: https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2
 func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) (result map[string]any, texts []rest.Location, err error) {
@@ -467,11 +491,12 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 			}
 			described[in] = append(described[in], text)
 		}
-		if content[string(rest.JSON)] == nil {
+		media := jsonContent(content)
+		if media == nil {
 			untyped = true
 			continue
 		}
-		converted, err := builder.convert(content[string(rest.JSON)].Schema)
+		converted, err := builder.convert(media.Schema)
 		if err != nil {
 			return nil, nil, fmt.Errorf("response %s: %w", status, err)
 		}
@@ -500,4 +525,23 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 		return map[string]any{"anyOf": union}, texts, nil
 	}
 	return union[0], texts, nil
+}
+
+// jsonContent returns the preferred JSON MediaType in content: application/json first, else the first concrete +json
+// media type in sorted key order.
+func jsonContent(content openapi3.Content) *openapi3.MediaType {
+	var chosen *openapi3.MediaType
+	for _, key := range slices.Sorted(maps.Keys(content)) {
+		media, _, err := mime.ParseMediaType(key)
+		if err != nil {
+			continue
+		}
+		switch in := rest.Location(media); {
+		case in == rest.JSON:
+			return content[key]
+		case chosen == nil && rest.IsJSON(in):
+			chosen = content[key]
+		}
+	}
+	return chosen
 }
