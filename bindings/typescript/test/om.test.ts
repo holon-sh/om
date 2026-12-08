@@ -218,3 +218,17 @@ test("streams events/stream through handleMcp until the API or the client ends i
   const ended = upstream([event], true);
   assert.match(await (await doc.handleMcp(request(), { transport: ended.transport })).text(), /"resultType":"complete"/);
 });
+
+test("answers events/poll through handleMcp once the API is quiet", { timeout: 10_000 }, async (t) => {
+  const doc = (await compileOpenAPI(eventsSpec)).document;
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
+  const { transport } = upstream(['id: 1\ndata: {"v":"ev1"}\n\n']);
+  const polling = doc.handleMcp(mcpRequest("events/poll", { name: "updates", arguments: {}, cursor: "1000:0" }, "updates"), { transport });
+  let response;
+  while (!(response = await Promise.race([polling, idle()]))) t.mock.timers.tick(1000);
+  const { result } = await response.json();
+  assert.deepEqual(
+    result.events.map((event: { data: unknown }) => event.data),
+    [{ data: '{"v":"ev1"}', id: "1" }],
+  );
+});

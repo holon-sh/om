@@ -455,8 +455,9 @@ func (e *Engine) dispatch(meta, data []byte) ([]byte, error) {
 			return nil, err
 		}
 		hdr := toHTTPHeader(p.Headers)
-		if !p.Stream && hdr.Get("Mcp-Method") == "events/stream" {
-			return nil, errors.New("events/stream requires stream: true")
+		// events/stream and events/poll read the API's event stream, which a host reads to its end unless it streams.
+		if method := hdr.Get("Mcp-Method"); !p.Stream && (method == "events/stream" || method == "events/poll") {
+			return nil, fmt.Errorf("%s requires stream: true", method)
 		}
 		method, path := p.Method, p.Path
 		if method == "" {

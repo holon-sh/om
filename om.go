@@ -259,7 +259,8 @@ func (d Document) Caller(lookup func(ctx context.Context, name string) (string, 
 //
 // It serves the document's event types too, by push through the [Events extension]: each events/stream holds its
 // response, and one request to the API, open for as long as both sides keep them, so a host must let that response
-// outlive its usual request timeouts.
+// outlive its usual request timeouts. An event type that resumes from a cursor, as an OpenAPI event stream does, is
+// served by poll as well: each events/poll reads the API's stream for at most ten seconds.
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 // [Events extension]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415

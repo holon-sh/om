@@ -29,7 +29,7 @@ const result = await doc.callTool("list_widgets", { limit: 10 }, { inputs: proce
 export default { fetch: (request: Request) => doc.handleMcp(request, { inputs: process.env }) };
 ```
 
-`events/stream` responses stream event by event. Cancelling the response, or aborting the request, closes the API's stream.
+`events/stream` responses stream event by event. Cancelling the response, or aborting the request, closes the API's stream. `events/poll` reads the API's stream for at most ten seconds and answers with the events it read.
 
 ## Transports
 

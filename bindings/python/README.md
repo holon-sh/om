@@ -48,7 +48,7 @@ async with httpx.AsyncClient() as client:
         transport=om.httpx_async_transport(client),
     )
 
-    # For SSE event streams (events/stream), use handle_mcp_stream_async:
+    # For events/stream and events/poll, which read the API's event stream, use handle_mcp_stream_async:
     async with await doc.handle_mcp_stream_async(
         method="POST",
         headers=sse_headers,

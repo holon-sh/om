@@ -117,11 +117,13 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 		"Mcp-Name":             {"updates"},
 	}
 
-	// Non-streaming handle_mcp refuses events/stream immediately.
-	if refused := callStep(t, e, map[string]any{
-		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": headers,
-	}, streamBody); refused.State != "error" {
-		t.Fatalf("expected error for non-streaming events/stream, got %+v", refused)
+	// Non-streaming handle_mcp refuses what reads the API's event stream immediately.
+	for _, method := range []string{"events/stream", "events/poll"} {
+		if refused := callStep(t, e, map[string]any{
+			"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": map[string][]string{"Mcp-Method": {method}},
+		}, streamBody); refused.State != "error" {
+			t.Fatalf("expected error for non-streaming %s, got %+v", method, refused)
+		}
 	}
 
 	step := callStep(t, e, map[string]any{
