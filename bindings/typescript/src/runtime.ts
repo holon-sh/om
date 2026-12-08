@@ -66,7 +66,7 @@ export function finish([step, body]: Frame): [unknown, Bytes] {
 //
 // [RFC 9110 §5.3]: https://www.rfc-editor.org/rfc/rfc9110.html#section-5.3
 export function wireHeaders(headers: Iterable<[string, string]>): Wire {
-  const out: Wire = {};
+  const out: Wire = Object.create(null);
   for (const [name, value] of headers) (out[name] ??= []).push(value);
   return out;
 }

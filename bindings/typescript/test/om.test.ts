@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Document, OMError, compileGraphQL, compileOpenAPI, discover, introspect } from "holon-om";
 import { mcpRequest, widgets } from "./mcp.ts";
 
-const json = (body: string) => new Response(body, { headers: { "Content-Type": "application/json" } });
+const json = (body: string) => new Response(body, { headers: { "Content-Type": "application/json", Constructor: "a field named like an Object.prototype key" } });
 
 const idle = () => new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)));
 

@@ -57,12 +57,31 @@ jobs:
         run: |
           uv version --directory bindings/python --frozen "${VERSION#v}"
           uv build --wheel --directory bindings/python
+      - name: Attach Python wheel to GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: gh release upload --clobber "$VERSION" bindings/python/dist/*.whl
       - uses: actions/upload-artifact@v4
         with:
           name: release-python-wheel
           path: bindings/python/dist/*.whl
           if-no-files-found: error
           retention-days: 1
+  npm-package:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.version }}
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: ./scripts/build-wasm.sh
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -70,17 +89,16 @@ jobs:
         working-directory: bindings/typescript
         env:
           VERSION: ${{ inputs.version }}
-          OM_WASM_PATH: ${{ github.workspace }}/bindings/python/src/om/_om.wasm
         run: |
           npm ci
           npm version --no-git-tag-version "${VERSION#v}"
           npm run build
           npm pack
-      - name: Attach Python wheel and npm package to GitHub release
+      - name: Attach npm package to GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-        run: gh release upload --clobber "$VERSION" bindings/python/dist/*.whl bindings/typescript/holon-om-*.tgz
+        run: gh release upload --clobber "$VERSION" bindings/typescript/holon-om-*.tgz
       - uses: actions/upload-artifact@v4
         with:
           name: release-npm-package
@@ -103,7 +121,7 @@ jobs:
         with:
           packages-dir: dist/
   npm:
-    needs: release
+    needs: npm-package
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: npm
