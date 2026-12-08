@@ -114,10 +114,11 @@ func (c *credentialSpec) toOM() (om.Credential, error) {
 }
 
 type httpRequestMsg struct {
-	Method  string              `json:"method"`
-	URL     string              `json:"url"`
-	Headers map[string][]string `json:"headers,omitempty"`
-	Stream  bool                `json:"stream,omitempty"`
+	Method   string              `json:"method"`
+	URL      string              `json:"url"`
+	Headers  map[string][]string `json:"headers,omitempty"`
+	Stream   bool                `json:"stream,omitempty"`
+	Deadline int64               `json:"deadline,omitempty"`
 }
 
 type resumeRequest struct {
@@ -626,6 +627,9 @@ func (t *task) roundTrip(req *http.Request) (*http.Response, error) {
 		URL:     req.URL.String(),
 		Headers: cloneHeaders(req.Header),
 		Stream:  req.Header.Get("Accept") == "text/event-stream",
+	}
+	if deadline, ok := req.Context().Deadline(); ok {
+		msg.Deadline = deadline.UnixMilli()
 	}
 	resp, ok := t.yield(req.Context(), stepResponse{State: "http", Request: &msg, Body: body})
 	if err := resumeError(req.Context(), resp, ok); err != nil {

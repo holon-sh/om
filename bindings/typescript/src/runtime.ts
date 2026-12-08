@@ -28,7 +28,7 @@ type Wire = Record<string, string[]>;
 type Step =
   | { state: "done"; result?: unknown }
   | { state: "error"; error: string; code?: number }
-  | { state: "http"; task: number; request: { method: string; url: string; headers?: Wire; stream?: boolean } }
+  | { state: "http"; task: number; request: { method: string; url: string; headers?: Wire; deadline?: number } }
   | { state: "http_read"; task: number }
   | { state: "write"; task: number; status?: number; headers?: Wire };
 
@@ -306,11 +306,30 @@ class Upstream {
   }
 }
 
+function abortable(response: Response | Promise<Response>, signal: AbortSignal): Promise<Response> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    Promise.resolve(response).then(
+      (answer) => {
+        signal.removeEventListener("abort", abort);
+        if (signal.aborted) void answer.body?.cancel().catch(() => {});
+        else resolve(answer);
+      },
+      (error) => {
+        signal.removeEventListener("abort", abort);
+        reject(error);
+      },
+    );
+  });
+}
+
 class Exchange {
   readonly #runtime: Runtime;
   readonly #transport: Transport;
   #task?: number;
   #upstream?: Upstream;
+  #controller?: AbortController;
 
   constructor(runtime: Runtime, transport: Transport) {
     this.#runtime = runtime;
@@ -336,6 +355,7 @@ class Exchange {
         this.#runtime.resume({ task, cancel: true });
       } catch {}
     }
+    this.#controller?.abort();
     await this.#release();
   }
 
@@ -365,17 +385,18 @@ class Exchange {
     return [step, body];
   }
 
-  async #send(step: Extract<Step, { state: "http" }>, body: Bytes): Promise<[Resume, Uint8Array]> {
-    const { task, request } = step;
-    const response = await this.#transport(
-      new Request(request.url, { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" }),
-    );
-    const head = { task, status: response.status, headers: wireHeaders(response.headers) };
-    if (request.stream && response.body) {
-      this.#upstream = new Upstream(response.body);
-      return [{ ...head, more: true }, empty];
+  async #send({ task, request }: Extract<Step, { state: "http" }>, body: Bytes): Promise<[Resume, Uint8Array]> {
+    const controller = (this.#controller = new AbortController());
+    const expire = () => controller.abort(new DOMException("The deadline passed.", "TimeoutError"));
+    const timer = request.deadline && typeof setTimeout === "function" ? setTimeout(expire, request.deadline - Date.now()) : undefined;
+    try {
+      const init = { method: request.method, headers: headerPairs(request.headers), body: body.length ? body : null, redirect: "manual" as const, signal: controller.signal };
+      const response = await abortable(this.#transport(new Request(request.url, init)), controller.signal);
+      if (response.body) this.#upstream = new Upstream(response.body);
+      return [{ task, status: response.status, headers: wireHeaders(response.headers), more: response.body !== null }, empty];
+    } finally {
+      clearTimeout(timer);
     }
-    return [head, new Uint8Array(await response.arrayBuffer())];
   }
 
   async #read(task: number): Promise<[Resume, Uint8Array]> {
@@ -401,16 +422,34 @@ export async function run(runtime: Runtime, meta: object, body: Uint8Array = emp
 // [null body status]: https://fetch.spec.whatwg.org/#null-body-status
 const nullBodyStatus = new Set([204, 205, 304]);
 
+function concat(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return out;
+}
+
+// A [Streamable HTTP] answer is either one JSON body, which is read to its end here so the engine task ends with the
+// call, or an event stream, which flows as the handler writes it.
+//
+// [Streamable HTTP]: https://modelcontextprotocol.io/specification/2026-07-28/basic/transports#sending-messages-to-the-server
 export async function respond(runtime: Runtime, meta: object, body: Uint8Array, transport = fetchTransport, signal: AbortSignal): Promise<Response> {
+  signal.throwIfAborted();
   const exchange = new Exchange(runtime, transport);
+  signal.addEventListener("abort", () => void exchange.close(), { once: true });
   const [head, first] = await exchange.start(meta, body);
+  signal.throwIfAborted();
   if (head.state !== "write") throw failure(head);
   const init = { status: head.status, headers: headerPairs(head.headers) };
-  if (nullBodyStatus.has(init.status!)) {
-    await exchange.close();
-    return new Response(null, init);
+  if (!head.headers?.["Content-Type"]?.[0]?.startsWith("text/event-stream")) {
+    const chunks: Uint8Array[] = [first];
+    for (let chunk; (chunk = await exchange.written()) !== undefined; ) chunks.push(chunk);
+    signal.throwIfAborted();
+    return new Response(nullBodyStatus.has(init.status!) ? null : concat(chunks), init);
   }
-  signal.addEventListener("abort", () => void exchange.close(), { once: true });
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
       if (first.length) controller.enqueue(first);

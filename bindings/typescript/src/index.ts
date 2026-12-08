@@ -101,9 +101,8 @@ export class Document {
     return Document.fromMeta(runtime, meta);
   }
 
-  toJSON(): JSONObject {
-    const [, model] = finish(this.#runtime.call({ op: "document_json", document: this.#handle }));
-    return JSON.parse(text(model));
+  toJSON(): string {
+    return text(finish(this.#runtime.call({ op: "document_json", document: this.#handle }))[1]);
   }
 
   tools(cursor = ""): ToolsPage {

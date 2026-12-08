@@ -5,6 +5,8 @@ import { mcpRequest, widgets } from "./mcp.ts";
 
 const json = (body: string) => new Response(body, { headers: { "Content-Type": "application/json" } });
 
+const idle = () => new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)));
+
 test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
   const seen: Request[] = [];
   const transport = (request: Request) => {
@@ -28,9 +30,17 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
   assert.equal(seen[0]!.url, "https://override.example.test/api/widgets/abc");
   assert.equal(seen[0]!.headers.get("X-Widget-Key"), "secret");
 
-  const fetch = t.mock.method(globalThis, "fetch", () => Promise.reject(new DOMException("timed out", "TimeoutError")));
-  const timedOut = await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" } });
-  assert.match(JSON.stringify(timedOut.content), /in time/);
+  let cancelled = false;
+  const endless = () => new Response(new ReadableStream({ pull: (controller) => controller.enqueue(new Uint8Array(1 << 16)), cancel: () => void (cancelled = true) }));
+  assert.equal((await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" }, transport: endless })).isError, true);
+  assert.ok(cancelled);
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const fetch = t.mock.method(globalThis, "fetch", () => new Promise<Response>(() => {}));
+  const pending = doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" } });
+  await idle();
+  t.mock.timers.tick(60_000);
+  assert.match(JSON.stringify((await pending).content), /in time/);
   assert.equal((fetch.mock.calls[0]!.arguments[0] as Request).redirect, "manual");
 
   for (const [code, message] of [["UND_ERR_CONNECT_TIMEOUT", /in time/], ["ECONNREFUSED", /Could not complete the upstream request\./]] as const) {
@@ -161,8 +171,6 @@ function upstream(events: string[], end = false) {
   return { state, transport };
 }
 
-const idle = () => new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined)));
-
 async function readUntil(response: Response, done: (text: string) => boolean, clock: { tick(ms: number): void }): Promise<string> {
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -190,11 +198,18 @@ test("streams events/stream through handleMcp until the API or the client ends i
   assert.match(await readUntil(response, (text) => text.includes("notifications/events/heartbeat"), t.mock.timers), /ev1/);
   assert.ok(quiet.state.cancelled);
 
-  const aborted = upstream([event]);
+  let upstreamSignal: AbortSignal | undefined;
   const controller = new AbortController();
-  await doc.handleMcp(request(controller.signal), { transport: aborted.transport });
+  const opening = doc.handleMcp(request(controller.signal), {
+    transport: (request) => {
+      upstreamSignal = request.signal;
+      return new Promise<Response>(() => {});
+    },
+  });
+  await idle();
   controller.abort();
-  assert.ok(aborted.state.cancelled);
+  await assert.rejects(opening, { name: "AbortError" });
+  assert.ok(upstreamSignal!.aborted);
 
   const ended = upstream([event], true);
   assert.match(await (await doc.handleMcp(request(), { transport: ended.transport })).text(), /"resultType":"complete"/);
