@@ -391,6 +391,17 @@ components:
 			"GET /first",
 		},
 		{
+			"HTTP method om does not send, unlike QUERY",
+			`paths:
+  /first:
+    trace: {}
+  /second:
+    query:
+      requestBody: {content: {application/json: {}}}
+`,
+			"TRACE /first",
+		},
+		{
 			"path that does not begin with a slash",
 			`paths:
   '@evil.test/x':
@@ -431,7 +442,7 @@ components:
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			document := fmt.Sprintf(`openapi: '3.1.1'
+			document := fmt.Sprintf(`openapi: '3.2.0'
 info: {title: Test, version: '1'}
 servers:
   - url: 'https://{api-key}.example.test'

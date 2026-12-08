@@ -111,6 +111,7 @@ func TestHandler(t *testing.T) {
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
 		fmt.Sprintf(shaped, 3, `"path":"/"`),
+		strings.Replace(fmt.Sprintf(shaped, 3, `"path":"/"`), "GET", "QUERY", 1),
 		fmt.Sprintf(graphQLShaped, 2, `"document":"\nquery\ta { a }","outputSchema":{"type":"object"}`),
 	} {
 		var stored om.Document
@@ -925,6 +926,8 @@ items:
           auth: inherit
       - info: {name: createOrder, type: http}
         http: {method: POST, url: '{{baseUrl}}/orders', body: {type: json, data: '{"sku": "a1"}'}}
+      - info: {name: findOrders, type: http}
+        http: {method: QUERY, url: '{{baseUrl}}/orders', body: {type: json, data: '{"sku": "a1"}'}}
       - info: {name: getOrderOtherHost, type: http}
         http: {method: GET, url: 'https://alt.example.test/orders/{{id}}'}
   - info: {name: Uploads, type: folder}
@@ -963,6 +966,7 @@ items:
 	for name, arguments := range map[string]map[string]any{
 		"getOrder":      {"id": "42", "verbose": "true", "X-Client": "om"},
 		"createOrder":   {"body": map[string]any{"sku": "b2"}},
+		"findOrders":    {"body": map[string]any{"sku": "b2"}},
 		"uploadReceipt": {"body": map[string]any{"receipt": "cG5n", "note": "hello"}},
 	} {
 		if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: arguments}); err != nil || result.IsError {
@@ -982,6 +986,7 @@ items:
 		if want := map[string]string{
 			"getOrder":    "GET /api/orders/42?verbose=true Bearer secret om ",
 			"createOrder": `POST /api/orders   {"sku":"b2"}`,
+			"findOrders":  `QUERY /api/orders   {"sku":"b2"}`,
 		}[name]; got != want {
 			t.Fatalf("%s sent %q, want %q", name, got, want)
 		}
