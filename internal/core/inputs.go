@@ -11,7 +11,7 @@ import (
 )
 
 // Lookup supplies an input's value by name. A credential whose value is empty counts as missing, except a [Basic]
-// password, which is missing when it is not found; a server variable that is not found takes its default.
+// password, which may be empty or not found; a server variable that is not found takes its default.
 type Lookup func(ctx context.Context, name string) (string, bool)
 
 // Input is a value the host supplies by name, as om.Input documents. A credential with Authorization is sent as a
@@ -61,8 +61,8 @@ type Bearer struct {
 	Input string
 }
 
-// Basic sends the Username and Password inputs as [RFC 7617 §2] basic credentials. The host must set the password, but
-// may set it to nothing: the scheme gives it no minimum length.
+// Basic sends the Username and Password inputs as [RFC 7617 §2] basic credentials. The password may be empty or not
+// set: the scheme gives it no minimum length.
 //
 // [RFC 7617 §2]: https://www.rfc-editor.org/rfc/rfc7617.html#section-2
 type Basic struct {
@@ -171,10 +171,7 @@ func (b Basic) attach(r *Request, lookup func(string) (string, bool)) error {
 	if strings.Contains(username, ":") {
 		return Refusal(fmt.Sprintf("Environment variable %s must be a username without a colon.", b.Username))
 	}
-	password, ok := lookup(b.Password)
-	if !ok {
-		return missing(b.Password)
-	}
+	password, _ := lookup(b.Password)
 	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(username+":"+password)))
 	return nil
 }
