@@ -451,25 +451,10 @@ servers:
 }
 
 func TestInputNames(t *testing.T) {
-	for _, test := range []struct {
-		name, doc string
-		inputs    []string
-	}{
-		{"after the scheme, when another declared scheme sends a token too", `
-  /items: {get: {security: [{user: []}]}}
-components:
-  securitySchemes:
-    user: {type: http, scheme: bearer}
-    admin: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/.well-known/openid-configuration'}
-`, []string{"OM_USER"}},
-		{"after the scheme, when another scheme is named like its API key", `
-  /items: {get: {security: [{key: [], region: []}]}}
-components:
-  securitySchemes:
-    key: {type: apiKey, name: Region, in: header}
-    region: {type: http, scheme: bearer}
-`, []string{"OM_KEY", "OM_TOKEN"}},
-		{"after the scheme, when an operation's server variable is named like its username", `
+	const api = `openapi: 3.2.0
+info: {title: Test, version: '1'}
+servers: [{url: 'https://api.example.test'}]
+paths:
   /items:
     get:
       security: [{basic: []}]
@@ -479,22 +464,17 @@ components:
 components:
   securitySchemes:
     basic: {type: http, scheme: basic}
-`, []string{"OM_BASIC_PASSWORD", "OM_BASIC_USERNAME", "OM_USERNAME"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			document := "openapi: 3.2.0\ninfo: {title: Test, version: '1'}\nservers: [{url: 'https://api.example.test'}]\npaths:" + test.doc
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var inputs []string
-			for _, input := range compiled.Document.Inputs {
-				inputs = append(inputs, input.Name)
-			}
-			if !slices.Equal(inputs, test.inputs) {
-				t.Fatalf("inputs %q, want %q", inputs, test.inputs)
-			}
-		})
+`
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs []string
+	for _, input := range compiled.Document.Inputs {
+		inputs = append(inputs, input.Name)
+	}
+	if want := []string{"OM_BASIC_PASSWORD", "OM_BASIC_USERNAME", "OM_USERNAME"}; !slices.Equal(inputs, want) {
+		t.Fatalf("inputs %q, want %q", inputs, want)
 	}
 }
 
@@ -533,6 +513,11 @@ components:
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
 		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key", "OM_PASSWORD": ""}, "Basic a2V5Og=="},
 		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, ""},
+		{"Bearer, beside another declared scheme that sends a token", `{type: http, scheme: bearer}
+    admin: {type: openIdConnect, openIdConnectUrl: 'https://id.example.test/.well-known/openid-configuration'}`,
+			[]om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "token"}, "Bearer token"},
+		{"API key, beside a scheme named like it", `{type: apiKey, name: Authorization, in: header}
+    authorization: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "key"}, "key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})

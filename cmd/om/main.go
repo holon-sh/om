@@ -119,8 +119,7 @@ func serve(compiled om.Compiled, search *bool) error {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
 	}
 	for _, input := range document.Inputs {
-		_, set := os.LookupEnv(input.Name)
-		switch {
+		switch _, set := os.LookupEnv(input.Name); {
 		case set:
 			fmt.Fprintln(os.Stderr, input.Name, "is set.")
 		case input.Default == nil:
