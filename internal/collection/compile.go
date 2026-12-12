@@ -301,7 +301,7 @@ func (c *compiler) security(auth json.RawMessage, scopes []scope) (core.Security
 	if json.Unmarshal(auth, &given) != nil || given.Type == "" {
 		return nil, nil, nil
 	}
-	var build func(name string) (core.Credential, []core.Need)
+	var build func(name string, short bool) (core.Credential, []core.Need)
 	switch given.Type {
 	case "bearer":
 		build = rest.Bearer
@@ -309,7 +309,9 @@ func (c *compiler) security(auth json.RawMessage, scopes []scope) (core.Security
 		build = rest.Basic
 	case "apikey":
 		in := cmp.Or(given.Placement, "header")
-		build = func(name string) (core.Credential, []core.Need) { return rest.APIKey(name, in, given.Key) }
+		build = func(name string, short bool) (core.Credential, []core.Need) {
+			return rest.APIKey(name, in, given.Key, short)
+		}
 	default:
 		return nil, nil, fmt.Errorf("auth type %q is unsupported", given.Type)
 	}
@@ -318,7 +320,7 @@ func (c *compiler) security(auth json.RawMessage, scopes []scope) (core.Security
 		name = match[1]
 	}
 	for n, base := 2, name; ; n++ {
-		cred, needs := build(name)
+		cred, needs := build(name, false)
 		if cred == nil {
 			return nil, nil, fmt.Errorf("auth %q cannot be sent", given.Type)
 		}

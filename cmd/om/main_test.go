@@ -232,3 +232,26 @@ func connect(t *testing.T, document om.Document, search *bool) *mcp.ClientSessio
 	t.Cleanup(func() { session.Close() })
 	return session
 }
+
+func TestDescribe(t *testing.T) {
+	t.Setenv("OM_TOKEN", "secret-token")
+	t.Setenv("OM_HOST", "secret.example.test")
+	us, www := "us", "www.example.test"
+	var out strings.Builder
+	describe(&out, []om.Input{
+		{Name: "OM_HOST", Default: &www},
+		{Name: "OM_PASSWORD"},
+		{Name: "OM_REGION", Default: &us, Choices: []string{"us", "eu"}},
+		{Name: "OM_TOKEN"},
+		{Name: "OM_ZONE", Default: &www},
+	})
+	want := `OM_HOST is set.
+Set OM_PASSWORD to supply credentials for tools that need it.
+OM_REGION is us (one of us, eu); set it to change the server.
+OM_TOKEN is set.
+OM_ZONE is www.example.test; set it to change the server.
+`
+	if out.String() != want {
+		t.Fatalf("printed\n%s\nwant\n%s", out.String(), want)
+	}
+}

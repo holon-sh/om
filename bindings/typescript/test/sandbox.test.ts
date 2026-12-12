@@ -7,7 +7,7 @@ import { mcpRequest, widgets } from "./mcp.ts";
 const app = `
 import { compileOpenAPI } from "@holon-sh/om";
 const { document } = await compileOpenAPI(spec);
-export const called = await document.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "k" }, transport: () => new Response('"in process"') });
+export const called = await document.callTool("_constructor", { id: "abc" }, { inputs: { OM_X_WIDGET_KEY: "k" }, transport: () => new Response('"in process"') });
 export default { fetch: (request) => document.handleMcp(request) };
 `;
 

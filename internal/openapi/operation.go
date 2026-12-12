@@ -60,7 +60,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	if err != nil {
 		return rest.Operation{}, nil, err
 	}
-	auth, inputs, err := compileSecurity(builder.doc, op)
+	auth, inputs, err := compileSecurity(builder.doc, builder.short, op)
 	if err != nil {
 		return rest.Operation{}, nil, err
 	}
@@ -358,7 +358,7 @@ func destination(credential core.Credential) string {
 	return string(key.In) + " " + key.Name
 }
 
-func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []core.Need, error) {
+func compileSecurity(doc *openapi3.T, short map[string]bool, op *openapi3.Operation) (core.Security, []core.Need, error) {
 	requirements := doc.Security
 	if op.Security != nil {
 		requirements = *op.Security
@@ -377,7 +377,7 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 			if ref == nil {
 				break
 			}
-			value, needed := compileScheme(name, ref.Value, requirement[name])
+			value, needed := compileScheme(name, ref.Value, requirement[name], short[name])
 			if value == nil || slices.ContainsFunc(auth, func(c core.Credential) bool { return destination(c) == destination(value) }) {
 				break
 			}
@@ -400,25 +400,67 @@ func compileSecurity(doc *openapi3.T, op *openapi3.Operation) (core.Security, []
 // [OAuth 2.0]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-oauth2-metadata-url
 // [OpenID Connect]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-open-id-connect-url
 // [security requirement]: https://spec.openapis.org/oas/v3.2.0.html#security-requirement-object
-func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string) (core.Credential, []core.Need) {
-	switch {
-	case scheme.Type == "apiKey":
-		return rest.APIKey(name, scheme.In, scheme.Name)
-	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "bearer"):
-		return rest.Bearer(name)
-	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "basic"):
-		return rest.Basic(name)
-	case scheme.Type == "oauth2" || scheme.Type == "openIdConnect":
+func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string, short bool) (core.Credential, []core.Need) {
+	cred, needs := credential(name, scheme, short)
+	if scheme.Type == "oauth2" || scheme.Type == "openIdConnect" {
 		metadata, _ := scheme.Extensions["oauth2MetadataUrl"].(string)
 		server, ok := issuer(cmp.Or(scheme.OpenIdConnectUrl, metadata))
 		if !ok {
 			return nil, nil
 		}
-		cred, needs := rest.Bearer(name)
 		needs[0].Authorization = &core.Authorization{Issuer: server, Scopes: scopes}
-		return cred, needs
+	}
+	return cred, needs
+}
+
+func credential(name string, scheme *openapi3.SecurityScheme, short bool) (core.Credential, []core.Need) {
+	switch {
+	case scheme.Type == "apiKey":
+		return rest.APIKey(name, scheme.In, scheme.Name, short)
+	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "bearer"), scheme.Type == "oauth2", scheme.Type == "openIdConnect":
+		return rest.Bearer(name, short)
+	case scheme.Type == "http" && strings.EqualFold(scheme.Scheme, "basic"):
+		return rest.Basic(name, short)
 	}
 	return nil, nil
+}
+
+func shortSchemes(doc *openapi3.T) map[string]bool {
+	if doc.Components == nil {
+		return nil
+	}
+	takers := map[string]int{}
+	servers := slices.Clone(doc.Servers)
+	for _, item := range doc.Paths.Map() {
+		servers = append(servers, item.Servers...)
+		for _, op := range item.Operations() {
+			if op.Servers != nil {
+				servers = append(servers, *op.Servers...)
+			}
+		}
+	}
+	for _, server := range servers {
+		for name := range server.Variables {
+			takers[core.EnvName(name)] = 1
+		}
+	}
+	for key, ref := range doc.Components.SecuritySchemes {
+		_, long := credential(key, ref.Value, false)
+		_, short := credential(key, ref.Value, true)
+		names := map[string]bool{}
+		for _, need := range append(long, short...) {
+			names[need.Name] = true
+		}
+		for name := range names {
+			takers[name]++
+		}
+	}
+	short := map[string]bool{}
+	for key, ref := range doc.Components.SecuritySchemes {
+		_, needs := credential(key, ref.Value, true)
+		short[key] = !slices.ContainsFunc(needs, func(need core.Need) bool { return takers[need.Name] > 1 })
+	}
+	return short
 }
 
 // issuer is the issuer identifier of the authorization server whose metadata is at location: [RFC 8414 §3.1] inserts

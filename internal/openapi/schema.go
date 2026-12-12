@@ -18,6 +18,7 @@ type schemaBuilder struct {
 	doc         *openapi3.T
 	location    *url.URL
 	server      string
+	short       map[string]bool
 	definitions map[string]any
 	added       *[]string
 }
