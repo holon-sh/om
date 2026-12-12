@@ -314,8 +314,6 @@ def default_runtime() -> Runtime:
 def _resolve_wasm(wasm_path: str | os.PathLike[str] | None) -> Path:
     if wasm_path is not None:
         return Path(wasm_path)
-    if env_path := os.environ.get("OM_WASM_PATH"):
-        return Path(env_path)
     if _BUNDLED_WASM.is_file():
         return _BUNDLED_WASM
     parents = Path(__file__).resolve().parents

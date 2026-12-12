@@ -68,7 +68,7 @@ func TestABIDocumentLifecycleAndCall(t *testing.T) {
 
 	step := callStep(t, e, map[string]any{
 		"op": "call_tool", "document": docID, "name": "_constructor",
-		"arguments": map[string]any{"id": "abc"}, "inputs": map[string]string{"OM_WIDGET_KEY": "k"},
+		"arguments": map[string]any{"id": "abc"}, "inputs": map[string]string{"OM_X_WIDGET_KEY": "k"},
 	}, nil)
 	if step.State != "http" || step.Request == nil || step.Request.URL != "https://override.example.test/api/widgets/abc" || step.Request.Deadline == 0 {
 		t.Fatalf("expected http step with a deadline to overridden server, got %+v", step)
@@ -179,7 +179,7 @@ func TestABIHandleMCPLegacyAndSearch(t *testing.T) {
 	// Legacy 2025 client tools/call reaches upstream and returns the tool result.
 	step := callStep(t, e, map[string]any{
 		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp",
-		"headers": hdrs, "inputs": map[string]string{"OM_WIDGET_KEY": "secret"},
+		"headers": hdrs, "inputs": map[string]string{"OM_X_WIDGET_KEY": "secret"},
 	}, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"_constructor","arguments":{"id":"abc"}}}`))
 	if step.State != "http" || step.Request == nil || step.Request.URL != "https://us.example.test/v1/widgets/abc" {
 		t.Fatalf("expected upstream http step, got %+v", step)

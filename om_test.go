@@ -85,7 +85,7 @@ func TestHandler(t *testing.T) {
 	if servers, err := document.Servers(); err != nil || !slices.Equal(servers, []string{"{OM_SERVER}/{OM_VERSION}", "{OM_SERVER}/v2"}) {
 		t.Fatalf("servers: %q, %v", servers, err)
 	}
-	inputs := map[string]string{"OM_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
+	inputs := map[string]string{"OM_X_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
 	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
@@ -1228,7 +1228,7 @@ func TestCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_WIDGET_KEY" }
+	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_X_WIDGET_KEY" }
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() != "https://us.example.test/v1/widgets/abc" || r.Header.Get("X-Widget-Key") != "test-key" {
 			t.Fatalf("unexpected request: %s %v", r.URL, r.Header)

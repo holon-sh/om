@@ -73,5 +73,3 @@ npm ci
 npm run build
 npm test
 ```
-
-Set `OM_WASM_PATH` to embed another reactor.

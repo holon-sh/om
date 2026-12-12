@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
-const wasm = resolve(root, process.env.OM_WASM_PATH || "../../build/om.wasm");
+const wasm = resolve(root, "../../build/om.wasm");
 
 await rm(resolve(root, "dist"), { recursive: true, force: true });
 await build({

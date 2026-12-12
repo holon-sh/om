@@ -46,7 +46,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 		Title: doc.Info.Title, Version: doc.Info.Version, Description: doc.Info.Description, Server: server, Inputs: inputs,
 	}
 	discoverIssuers(ctx, doc, server, transport)
-	builder := schemaBuilder{doc: doc, location: location, server: server, definitions: map[string]any{}, added: &[]string{}}
+	builder := schemaBuilder{doc: doc, location: location, server: server, short: shortSchemes(doc), definitions: map[string]any{}, added: &[]string{}}
 	paths := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		item := paths[path]

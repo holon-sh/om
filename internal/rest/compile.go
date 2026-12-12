@@ -131,27 +131,28 @@ func IgnoreHeader(name string, ignored ...string) bool {
 	return slices.Contains(append([]string{"accept", "content-type", "authorization"}, ignored...), strings.ToLower(name))
 }
 
-func secret(name, suffix string) core.Need {
-	return core.Need{
-		Input:  core.Input{Name: core.EnvName(name) + suffix},
-		Source: "security scheme " + name + strings.ReplaceAll(suffix, "_", " "),
+func secret(name, suffix string, short bool, shortName string) core.Need {
+	input := core.EnvName(name) + suffix
+	if short {
+		input = shortName
 	}
+	return core.Need{Input: core.Input{Name: input}, Source: "security scheme " + name + strings.ReplaceAll(suffix, "_", " ")}
 }
 
 // Bearer returns an HTTP bearer credential and its input for security scheme name.
-func Bearer(name string) (core.Credential, []core.Need) {
-	token := secret(name, "")
+func Bearer(name string, short bool) (core.Credential, []core.Need) {
+	token := secret(name, "", short, "OM_TOKEN")
 	return core.Bearer{Input: token.Name}, []core.Need{token}
 }
 
 // Basic returns an HTTP basic credential and its username/password inputs for security scheme name.
-func Basic(name string) (core.Credential, []core.Need) {
-	user, password := secret(name, "_USERNAME"), secret(name, "_PASSWORD")
+func Basic(name string, short bool) (core.Credential, []core.Need) {
+	user, password := secret(name, "_USERNAME", short, "OM_USERNAME"), secret(name, "_PASSWORD", short, "OM_PASSWORD")
 	return core.Basic{Username: user.Name, Password: password.Name}, []core.Need{user, password}
 }
 
 // APIKey returns an API key credential and its input for security scheme name, or nil when in/key cannot be sent.
-func APIKey(name, in, key string) (core.Credential, []core.Need) {
+func APIKey(name, in, key string, short bool) (core.Credential, []core.Need) {
 	switch in {
 	case "header":
 		if !core.SendableHeader(key) {
@@ -165,7 +166,7 @@ func APIKey(name, in, key string) (core.Credential, []core.Need) {
 	default:
 		return nil, nil
 	}
-	need := secret(name, "")
+	need := secret(name, "", short, core.EnvName(key))
 	return core.APIKey{In: core.Location(in), Name: key, Input: need.Name}, []core.Need{need}
 }
 

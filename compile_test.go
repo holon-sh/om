@@ -42,7 +42,7 @@ func TestCompile(t *testing.T) {
 	if region.Name != "OM_REGION" || region.Default == nil || *region.Default != "us" || !slices.Equal(region.Choices, []string{"us", "eu"}) {
 		t.Fatalf("region input: %+v", region)
 	}
-	if key.Name != "OM_WIDGET_KEY" || key.Default != nil {
+	if key.Name != "OM_X_WIDGET_KEY" || key.Default != nil {
 		t.Fatalf("key input: %+v", key)
 	}
 	if len(omitted) != 0 {
@@ -246,7 +246,7 @@ func TestOmissions(t *testing.T) {
     get: {}
 components:
   securitySchemes:
-    api_key: {type: apiKey, name: X-Test, in: header}
+    api_key: {type: apiKey, name: Api-Key, in: header}
 `,
 			"GET /first",
 		},
@@ -360,22 +360,6 @@ components:
 			"GET /first",
 		},
 		{
-			"OAuth 2.0 scheme named like another scheme's credential",
-			`paths:
-  /first:
-    get:
-      security: [{login: []}]
-  /second:
-    get:
-      security: [{login_USERNAME: []}]
-components:
-  securitySchemes:
-    login: {type: http, scheme: basic}
-    login_USERNAME: {type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server', flows: {}}
-`,
-			"GET /second",
-		},
-		{
 			"API key in a header om sets itself",
 			`paths:
   /first:
@@ -466,6 +450,34 @@ servers:
 	}
 }
 
+func TestInputNames(t *testing.T) {
+	const api = `openapi: 3.2.0
+info: {title: Test, version: '1'}
+servers: [{url: 'https://api.example.test'}]
+paths:
+  /items:
+    get:
+      security: [{basic: []}]
+  /other:
+    get:
+      servers: [{url: 'https://{username}.example.test', variables: {username: {default: me}}}]
+components:
+  securitySchemes:
+    basic: {type: http, scheme: basic}
+`
+	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inputs []string
+	for _, input := range compiled.Document.Inputs {
+		inputs = append(inputs, input.Name)
+	}
+	if want := []string{"OM_BASIC_PASSWORD", "OM_BASIC_USERNAME", "OM_USERNAME"}; !slices.Equal(inputs, want) {
+		t.Fatalf("inputs %q, want %q", inputs, want)
+	}
+}
+
 func TestSecuritySchemes(t *testing.T) {
 	const api = `openapi: 3.2.0
 info: {title: Test, version: '1'}
@@ -481,10 +493,10 @@ components:
     sign-in: %s
 `
 	oauth := func(issuer string) []om.Input {
-		return []om.Input{{Name: "OM_SIGN_IN", Authorization: &om.Authorization{Issuer: issuer, Scopes: []string{"items.read", "items.write"}}}}
+		return []om.Input{{Name: "OM_TOKEN", Authorization: &om.Authorization{Issuer: issuer, Scopes: []string{"items.read", "items.write"}}}}
 	}
-	accessToken := map[string]string{"OM_SIGN_IN": "access-token"}
-	basic := []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}}
+	accessToken := map[string]string{"OM_TOKEN": "access-token"}
+	basic := []om.Input{{Name: "OM_PASSWORD"}, {Name: "OM_USERNAME"}}
 	for _, test := range []struct {
 		name, scheme string
 		inputs       []om.Input
@@ -499,8 +511,12 @@ components:
 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key", "OM_SIGN_IN_PASSWORD": ""}, "Basic a2V5Og=="},
-		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_SIGN_IN_USERNAME": "key"}, ""},
+		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key", "OM_PASSWORD": ""}, "Basic a2V5Og=="},
+		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, ""},
+		{"Bearer, beside another declared scheme that sends a token", `{type: http, scheme: bearer}
+    admin: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "token"}, "Bearer token"},
+		{"API key, beside a scheme named like it", `{type: apiKey, name: Authorization, in: header}
+    authorization: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "key"}, "key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})

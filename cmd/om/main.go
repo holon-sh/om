@@ -119,8 +119,15 @@ func serve(compiled om.Compiled, search *bool) error {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
 	}
 	for _, input := range document.Inputs {
-		if _, set := os.LookupEnv(input.Name); input.Default == nil && !set {
+		switch _, set := os.LookupEnv(input.Name); {
+		case set:
+			fmt.Fprintln(os.Stderr, input.Name, "is set.")
+		case input.Default == nil:
 			fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
+		case len(input.Choices) != 0:
+			fmt.Fprintf(os.Stderr, "%s is %s (one of %s); set it to change the server.\n", input.Name, *input.Default, strings.Join(input.Choices, ", "))
+		default:
+			fmt.Fprintf(os.Stderr, "%s is %s; set it to change the server.\n", input.Name, *input.Default)
 		}
 	}
 	endpoint, err := handler(document, search)

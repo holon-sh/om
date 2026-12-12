@@ -20,19 +20,19 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
   const doc = await Document.fromJSON(document.toJSON(), { server: "https://override.example.test/api" });
   assert.equal(doc.title, "Widgets");
   assert.equal(doc.server, "https://override.example.test/api");
-  assert.deepEqual(doc.inputs, [{ name: "OM_REGION", default: "us", choices: ["us", "eu"] }, { name: "OM_WIDGET_KEY" }]);
+  assert.deepEqual(doc.inputs, [{ name: "OM_REGION", default: "us", choices: ["us", "eu"] }, { name: "OM_X_WIDGET_KEY" }]);
   assert.ok(doc.tools().tools.some((tool) => tool.name === "_constructor"));
   assert.equal(doc.tool("missing"), undefined);
   assert.throws(() => doc.tools("bad"), (error) => error instanceof OMError && error.code === -32602);
 
-  const result = await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" }, transport });
+  const result = await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_X_WIDGET_KEY: "secret" }, transport });
   assert.deepEqual(result.content, [{ type: "text", text: '"widget-ok"' }]);
   assert.equal(seen[0]!.url, "https://override.example.test/api/widgets/abc");
   assert.equal(seen[0]!.headers.get("X-Widget-Key"), "secret");
 
   let cancelled = false;
   const endless = () => new Response(new ReadableStream({ pull: (controller) => controller.enqueue(new Uint8Array(1 << 16)), cancel: () => void (cancelled = true) }));
-  assert.equal((await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" }, transport: endless })).isError, true);
+  assert.equal((await doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_X_WIDGET_KEY: "secret" }, transport: endless })).isError, true);
   assert.ok(cancelled);
 
   t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -40,7 +40,7 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
   const stalledBody = (request: Request) =>
     new Response(new ReadableStream({ start: (body) => request.signal.addEventListener("abort", () => body.error(request.signal.reason)) }));
   for (const stalled of [undefined, stalledBody]) {
-    const pending = doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_WIDGET_KEY: "secret" }, transport: stalled });
+    const pending = doc.callTool("_constructor", { id: "abc" }, { inputs: { OM_X_WIDGET_KEY: "secret" }, transport: stalled });
     await idle();
     t.mock.timers.tick(60_000);
     assert.match(JSON.stringify((await pending).content), /in time/);
@@ -49,7 +49,7 @@ test("compiles OpenAPI, round-trips the model and calls a tool", async (t) => {
 
   for (const [code, message] of [["UND_ERR_CONNECT_TIMEOUT", /in time/], ["ECONNREFUSED", /Could not complete the upstream request\./]] as const) {
     const result = await doc.callTool("_constructor", { id: "abc" }, {
-      inputs: { OM_WIDGET_KEY: "secret" },
+      inputs: { OM_X_WIDGET_KEY: "secret" },
       transport: () => { throw new TypeError("fetch failed", { cause: { code } }); },
     });
     assert.match(JSON.stringify(result.content), message, code);
@@ -63,7 +63,7 @@ test("answers MCP requests through handleMcp with the handler's status", async (
   const doc = (await compileOpenAPI(widgets)).document;
   const call = (name: string) =>
     doc.handleMcp(mcpRequest("tools/call", { name: "_constructor", arguments: { id: "abc" } }, name), {
-      inputs: { OM_WIDGET_KEY: "secret" },
+      inputs: { OM_X_WIDGET_KEY: "secret" },
       transport: () => json('"mcp-ok"'),
     });
   const { result } = (await (await call("_constructor")).json()) as { result: { content: unknown } };

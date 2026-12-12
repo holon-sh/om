@@ -56,7 +56,7 @@ def test_openapi_compile_roundtrip_and_call() -> None:
         result = doc.call_tool(
             "_constructor",
             {"id": "a/b"},
-            inputs={"OM_WIDGET_KEY": "secret"},
+            inputs={"OM_X_WIDGET_KEY": "secret"},
             transport=mock_transport,
         )
         assert not result.get("isError")
@@ -70,7 +70,7 @@ def test_openapi_compile_roundtrip_and_call() -> None:
         timed_out = doc.call_tool(
             "_constructor",
             {"id": "abc"},
-            inputs={"OM_WIDGET_KEY": "secret"},
+            inputs={"OM_X_WIDGET_KEY": "secret"},
             transport=timeout_transport,
         )
         assert timed_out["isError"] is True
@@ -83,7 +83,7 @@ def test_call_tool_async_and_handle_mcp_async() -> None:
 
         with om.compile_openapi(WIDGETS_YAML).document as doc:
             result = await doc.call_tool_async(
-                "_constructor", {"id": "abc"}, inputs={"OM_WIDGET_KEY": "secret"}, transport=mock_async
+                "_constructor", {"id": "abc"}, inputs={"OM_X_WIDGET_KEY": "secret"}, transport=mock_async
             )
             assert not result.get("isError")
             assert result["content"] == [{"type": "text", "text": '"async-ok"'}]
@@ -113,7 +113,7 @@ def test_call_tool_async_and_handle_mcp_async() -> None:
                     "Mcp-Name": "_constructor",
                 },
                 body=body,
-                inputs={"OM_WIDGET_KEY": "secret"},
+                inputs={"OM_X_WIDGET_KEY": "secret"},
                 transport=mock_async,
             )
             assert resp.status == 200
