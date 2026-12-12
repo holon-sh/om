@@ -429,7 +429,7 @@ func shortSchemes(doc *openapi3.T) map[string]bool {
 	if doc.Components == nil {
 		return nil
 	}
-	takers := map[string]int{}
+	sources := map[string]string{}
 	servers := slices.Clone(doc.Servers)
 	for _, item := range doc.Paths.Map() {
 		servers = append(servers, item.Servers...)
@@ -441,24 +441,23 @@ func shortSchemes(doc *openapi3.T) map[string]bool {
 	}
 	for _, server := range servers {
 		for name := range server.Variables {
-			takers[core.EnvName(name)] = 1
+			sources[core.EnvName(name)] = ""
 		}
 	}
 	for key, ref := range doc.Components.SecuritySchemes {
 		_, long := credential(key, ref.Value, false)
 		_, short := credential(key, ref.Value, true)
-		names := map[string]bool{}
 		for _, need := range append(long, short...) {
-			names[need.Name] = true
-		}
-		for name := range names {
-			takers[name]++
+			if source, taken := sources[need.Name]; taken && source != need.Source {
+				need.Source = ""
+			}
+			sources[need.Name] = need.Source
 		}
 	}
 	short := map[string]bool{}
 	for key, ref := range doc.Components.SecuritySchemes {
 		_, needs := credential(key, ref.Value, true)
-		short[key] = !slices.ContainsFunc(needs, func(need core.Need) bool { return takers[need.Name] > 1 })
+		short[key] = !slices.ContainsFunc(needs, func(need core.Need) bool { return sources[need.Name] != need.Source })
 	}
 	return short
 }

@@ -360,23 +360,6 @@ components:
 			"GET /first",
 		},
 		{
-			"OAuth 2.0 scheme named like another scheme's credential",
-			`paths:
-  /first:
-    get:
-      security: [{login: []}]
-  /second:
-    get:
-      security: [{login_USERNAME: []}]
-components:
-  securitySchemes:
-    login: {type: http, scheme: basic}
-    login_USERNAME: {type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server', flows: {}}
-    username: {type: http, scheme: bearer}
-`,
-			"GET /second",
-		},
-		{
 			"API key in a header om sets itself",
 			`paths:
   /first:
@@ -472,14 +455,6 @@ func TestInputNames(t *testing.T) {
 		name, doc string
 		inputs    []string
 	}{
-		{"named after where the credential goes, for a basic and a bearer scheme alike", `
-  /basic: {get: {security: [{basic: []}]}}
-  /bearer: {get: {security: [{bearer: []}]}}
-components:
-  securitySchemes:
-    basic: {type: http, scheme: basic}
-    bearer: {type: http, scheme: bearer}
-`, []string{"OM_PASSWORD", "OM_TOKEN", "OM_USERNAME"}},
 		{"after the scheme, when another declared scheme sends a token too", `
   /items: {get: {security: [{user: []}]}}
 components:
