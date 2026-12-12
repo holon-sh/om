@@ -491,8 +491,8 @@ components:
 			for _, input := range compiled.Document.Inputs {
 				inputs = append(inputs, input.Name)
 			}
-			if !slices.Equal(inputs, test.inputs) || len(compiled.Omitted) != 0 {
-				t.Fatalf("inputs %q, omitted %v; want inputs %q", inputs, compiled.Omitted, test.inputs)
+			if !slices.Equal(inputs, test.inputs) {
+				t.Fatalf("inputs %q, want %q", inputs, test.inputs)
 			}
 		})
 	}

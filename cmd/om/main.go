@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -119,7 +118,19 @@ func serve(compiled om.Compiled, search *bool) error {
 	for _, omission := range compiled.Omitted {
 		fmt.Fprintln(os.Stderr, "Skipped", omission)
 	}
-	describe(os.Stderr, document.Inputs)
+	for _, input := range document.Inputs {
+		_, set := os.LookupEnv(input.Name)
+		switch {
+		case set:
+			fmt.Fprintln(os.Stderr, input.Name, "is set.")
+		case input.Default == nil:
+			fmt.Fprintln(os.Stderr, "Set", input.Name, "to supply credentials for tools that need it.")
+		case len(input.Choices) != 0:
+			fmt.Fprintf(os.Stderr, "%s is %s (one of %s); set it to change the server.\n", input.Name, *input.Default, strings.Join(input.Choices, ", "))
+		default:
+			fmt.Fprintf(os.Stderr, "%s is %s; set it to change the server.\n", input.Name, *input.Default)
+		}
+	}
 	endpoint, err := handler(document, search)
 	if err != nil {
 		return err
@@ -236,20 +247,4 @@ func same(a, b *url.URL) bool {
 		return n.String()
 	}
 	return normal(a) == normal(b)
-}
-
-func describe(w io.Writer, inputs []om.Input) {
-	for _, input := range inputs {
-		_, set := os.LookupEnv(input.Name)
-		switch {
-		case set:
-			fmt.Fprintln(w, input.Name, "is set.")
-		case input.Default == nil:
-			fmt.Fprintln(w, "Set", input.Name, "to supply credentials for tools that need it.")
-		case len(input.Choices) != 0:
-			fmt.Fprintf(w, "%s is %s (one of %s); set it to change the server.\n", input.Name, *input.Default, strings.Join(input.Choices, ", "))
-		default:
-			fmt.Fprintf(w, "%s is %s; set it to change the server.\n", input.Name, *input.Default)
-		}
-	}
 }
