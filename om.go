@@ -245,7 +245,8 @@ func (d Document) Tool(name string) (*mcp.Tool, error) {
 type Caller = core.Caller
 
 // Caller checks the document and returns a [Caller] that invokes operations directly. lookup supplies an input's value
-// by name, and whether it is set, as an HTTP basic password may be empty; transport carries the upstream requests.
+// by name, and whether it is set, as a server variable that is not set takes its default; transport carries the
+// upstream requests.
 func (d Document) Caller(lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) (*Caller, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
@@ -254,8 +255,8 @@ func (d Document) Caller(lookup func(ctx context.Context, name string) (string, 
 }
 
 // Handler serves the document's operations as [MCP 2026-07-28] tools over Streamable HTTP, statelessly. lookup supplies
-// an input's value by name, and whether it is set, as an HTTP basic password may be empty; transport carries the
-// upstream requests. It refuses a model it cannot serve with an error, never a panic.
+// an input's value by name, and whether it is set, as a server variable that is not set takes its default; transport
+// carries the upstream requests. It refuses a model it cannot serve with an error, never a panic.
 //
 // It serves the document's event types too, by push through the [Events extension]: each events/stream holds its
 // response, and one request to the API, open for as long as both sides keep them, so a host must let that response

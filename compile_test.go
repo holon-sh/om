@@ -511,8 +511,7 @@ components:
 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
 		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"Basic, empty password", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key", "OM_PASSWORD": ""}, "Basic a2V5Og=="},
-		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, ""},
+		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, "Basic a2V5Og=="},
 		{"Bearer, beside another declared scheme that sends a token", `{type: http, scheme: bearer}
     admin: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "token"}, "Bearer token"},
 		{"API key, beside a scheme named like it", `{type: apiKey, name: Authorization, in: header}
