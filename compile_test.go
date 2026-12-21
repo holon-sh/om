@@ -332,6 +332,21 @@ components:
 			"POST /first",
 		},
 		{
+			"multipart binary part listing multiple media types",
+			`paths:
+  /first:
+    post:
+      requestBody:
+        content:
+          multipart/form-data:
+            schema: {type: object, properties: {file: {type: string, format: binary}}}
+            encoding: {file: {contentType: 'image/svg+xml; charset=iso-8859-1, application/octet-stream'}}
+  /second:
+    get: {}
+`,
+			"POST /first",
+		},
+		{
 			"OAuth schemes that name no authorization server",
 			`paths:
   /first:
@@ -574,7 +589,7 @@ paths:
     get:
       operationId: getPetCard
       responses:
-        '200': {description: card, content: {application/vnd.api+json: {schema: {$ref: '#/components/schemas/Pet'}}}}
+        '200': {description: card, content: {application/vnd.api+json: {schema: {$ref: '#/components/schemas/Pet'}}, application/pdf: {schema: {$ref: '#/components/schemas/Cycle'}}}}
     post:
       operationId: updatePetCard
       responses:
@@ -589,6 +604,7 @@ components:
     Owner: {type: object, properties: {name: {type: string}}}
     Job: {type: object, properties: {id: {type: integer}}}
     Error: {type: object, properties: {message: {type: string}}}
+    Cycle: {$ref: '#/components/schemas/Cycle'}
 `
 	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api)})
 	tools, err := compiled.Document.Tools("")

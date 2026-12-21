@@ -203,7 +203,7 @@ func pickContent(content openapi3.Content, maxRank int) (rest.Location, *openapi
 			continue
 		}
 		in := rest.Location(parsed)
-		if r := rank(content[key], in); r >= 0 && r < best {
+		if r := rank(content[key], in, best); r >= 0 && r < best {
 			chosen, media, best = in, content[key], r
 		}
 	}
@@ -216,12 +216,14 @@ func pickContent(content openapi3.Content, maxRank int) (rest.Location, *openapi
 // https://spec.openapis.org/oas/v3.2.0.html#media-types
 //
 // [RFC 6839 §3.1]: https://www.rfc-editor.org/rfc/rfc6839.html#section-3.1
-func rank(media *openapi3.MediaType, in rest.Location) int {
+func rank(media *openapi3.MediaType, in rest.Location, limit int) int {
 	switch {
 	case in == rest.JSON:
 		return 0
 	case rest.IsJSON(in):
 		return 1
+	case limit <= 2:
+		return -1
 	case in == rest.Form:
 		return 2
 	case in == rest.Multipart:
@@ -230,7 +232,7 @@ func rank(media *openapi3.MediaType, in rest.Location) int {
 		return -1
 	case rest.Textual(in):
 		return 4
-	case raw(media.Schema):
+	case limit > 5 && raw(media.Schema):
 		return 5
 	}
 	return -1
@@ -244,6 +246,9 @@ func rank(media *openapi3.MediaType, in rest.Location) int {
 func raw(schema *openapi3.SchemaRef) bool {
 	if schema == nil {
 		return true
+	}
+	if schema.Value == nil {
+		return false
 	}
 	value := schema.Value
 	return value.Type.Is("string") && value.Format == "binary" || value.ContentEncoding == "" && value.IsEmpty()
@@ -325,8 +330,11 @@ func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (
 	for name, property := range form.Properties {
 		in := rest.Location("application/octet-stream")
 		if encoding := encodings[name]; encoding != nil && encoding.ContentType != "" {
-			media, _, _ := mime.ParseMediaType(encoding.ContentType)
-			in = rest.Location(cmp.Or(media, encoding.ContentType))
+			if media, _, err := mime.ParseMediaType(encoding.ContentType); err == nil {
+				in = rest.Location(media)
+			} else {
+				in = rest.Location(encoding.ContentType)
+			}
 		}
 		switch items := property.Value.Items; {
 		case raw(property):
