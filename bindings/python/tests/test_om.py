@@ -31,6 +31,20 @@ ROOT = Path(__file__).resolve().parents[3]
 WIDGETS_YAML = (ROOT / "testdata" / "widgets.yaml").read_bytes()
 
 
+def _mcp_headers(version: str = "2026-07-28", **extra: str) -> dict[str, str]:
+    return {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": version,
+        **extra,
+    }
+
+
+def _mcp_body(method: str, params: dict[str, object], id: int = 1) -> bytes:
+    meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+    return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": {"_meta": meta, **params}}).encode()
+
+
 def test_openapi_compile_roundtrip_and_call() -> None:
     seen: list[HttpRequest] = []
 
@@ -88,31 +102,10 @@ def test_call_tool_async_and_handle_mcp_async() -> None:
             assert not result.get("isError")
             assert result["content"] == [{"type": "text", "text": '"async-ok"'}]
 
-            body = json.dumps(
-                {
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "tools/call",
-                    "params": {
-                        "_meta": {
-                            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                            "io.modelcontextprotocol/clientCapabilities": {},
-                        },
-                        "name": "_constructor",
-                        "arguments": {"id": "abc"},
-                    },
-                }
-            ).encode()
             resp = await doc.handle_mcp_async(
                 "POST",
-                headers={
-                    "Content-Type": "application/json",
-                    "Accept": "application/json, text/event-stream",
-                    "MCP-Protocol-Version": "2026-07-28",
-                    "Mcp-Method": "tools/call",
-                    "Mcp-Name": "_constructor",
-                },
-                body=body,
+                headers=_mcp_headers("2026-07-28", **{"Mcp-Method": "tools/call", "Mcp-Name": "_constructor"}),
+                body=_mcp_body("tools/call", {"name": "_constructor", "arguments": {"id": "abc"}}),
                 inputs={"OM_X_WIDGET_KEY": "secret"},
                 transport=mock_async,
             )
@@ -121,7 +114,7 @@ def test_call_tool_async_and_handle_mcp_async() -> None:
 
             search_resp = doc.handle_mcp(
                 "POST",
-                headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-11-25"},
+                headers=_mcp_headers("2025-11-25"),
                 body=b'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}',
                 search=True,
             )
@@ -314,18 +307,8 @@ def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -
         '"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":'
         '{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}'
     )
-    req_body = (
-        b'{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":'
-        b'{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},'
-        b'"name":"updates","arguments":{}}}'
-    )
-    req_headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json, text/event-stream",
-        "MCP-Protocol-Version": "2026-07-28",
-        "Mcp-Method": "events/stream",
-        "Mcp-Name": "updates",
-    }
+    req_body = _mcp_body("events/stream", {"name": "updates", "arguments": {}})
+    req_headers = _mcp_headers("2026-07-28", **{"Mcp-Method": "events/stream", "Mcp-Name": "updates"})
 
     skew = 0
 
