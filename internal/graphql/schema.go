@@ -132,8 +132,6 @@ func (b inputSchemas) object(definition *ast.Definition) map[string]any {
 // description. A use inside a list or an input object passes the variable to no argument, so to no description.
 func passedTo(operation *ast.OperationDefinition) map[string]string {
 	described := map[string]string{}
-	// A fragment passes the same variables to the same arguments wherever it is spread, so one walk of it is enough.
-	walked := map[string]bool{}
 	var value func(*ast.Value, string)
 	value = func(v *ast.Value, description string) {
 		if v.Kind == ast.Variable {
@@ -156,29 +154,16 @@ func passedTo(operation *ast.OperationDefinition) map[string]string {
 			arguments(directive.Arguments, directive.Definition.Arguments)
 		}
 	}
-	var selections func(ast.SelectionSet)
-	selections = func(set ast.SelectionSet) {
-		for _, selection := range set {
-			switch selection := selection.(type) {
-			case *ast.Field:
-				directives(selection.Directives)
-				arguments(selection.Arguments, selection.Definition.Arguments)
-				selections(selection.SelectionSet)
-			case *ast.InlineFragment:
-				directives(selection.Directives)
-				selections(selection.SelectionSet)
-			case *ast.FragmentSpread:
-				directives(selection.Directives)
-				if fragment := selection.Definition; !walked[fragment.Name] {
-					walked[fragment.Name] = true
-					directives(fragment.Directives)
-					selections(fragment.SelectionSet)
-				}
-			}
-		}
-	}
 	directives(operation.Directives)
-	selections(operation.SelectionSet)
+	walkSelections(operation.SelectionSet, true, spreadDef, func(s ast.Selection, entered *ast.FragmentDefinition) {
+		directives(selectionDirectives(s))
+		if f, ok := s.(*ast.Field); ok {
+			arguments(f.Arguments, f.Definition.Arguments)
+		}
+		if entered != nil {
+			directives(entered.Directives)
+		}
+	})
 	return described
 }
 

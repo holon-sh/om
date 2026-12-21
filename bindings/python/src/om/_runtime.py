@@ -14,6 +14,7 @@ import urllib.error
 import urllib.request
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from concurrent.futures import Future, wait
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -113,26 +114,30 @@ def _headers_dict(msg: Any) -> dict[str, list[str]]:
     return _headers_from_pairs(msg.items()) if msg is not None else {}
 
 
-def _urllib_request(request: HttpRequest) -> urllib.request.Request:
+def _shutdown_socket(sock: Any) -> None:
+    with suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def _urllib_open(request: HttpRequest, timeout: float | None) -> Any:
     req = urllib.request.Request(url=request.url, data=request.body, method=request.method)
     for k, vs in request.headers.items():
         for v in vs:
             req.add_header(k, v)
-    return req
+    return _OPENER.open(req, timeout=timeout) if timeout is not None else _OPENER.open(req)
 
 
 def _read_http_error(err: urllib.error.HTTPError) -> tuple[int, dict[str, list[str]], bytes]:
     try:
-        body = err.read()
+        return err.code, _headers_dict(err.headers), err.read()
     finally:
         err.close()
-    return err.code, _headers_dict(err.headers), body
 
 
 def urllib_transport(request: HttpRequest, *, timeout: float = 30.0) -> HttpResponse:
     """Default synchronous HTTP transport backed by stdlib urllib (redirects disabled)."""
     try:
-        with _OPENER.open(_urllib_request(request), timeout=timeout) as resp:
+        with _urllib_open(request, timeout) as resp:
             return HttpResponse(resp.status, _headers_dict(resp.headers), resp.read())
     except urllib.error.HTTPError as err:
         return HttpResponse(*_read_http_error(err))
@@ -144,10 +149,9 @@ async def default_async_transport(request: HttpRequest) -> HttpResponse:
 
 def urllib_stream_transport(request: HttpRequest, *, timeout: float | None = None) -> HttpStream:
     """Default synchronous streaming HTTP transport backed by stdlib urllib (redirects disabled)."""
-    req = _urllib_request(request)
     open_timeout = timeout if timeout is not None else (None if request.stream else 30.0)
     try:
-        resp = _OPENER.open(req, timeout=open_timeout) if open_timeout is not None else _OPENER.open(req)
+        resp = _urllib_open(request, open_timeout)
     except urllib.error.HTTPError as err:
         status, headers, body = _read_http_error(err)
         return HttpStream(status, headers, iter((body,) if body else ()))
@@ -161,9 +165,7 @@ def urllib_stream_transport(request: HttpRequest, *, timeout: float | None = Non
         if not resp.isclosed():
             sock = socket.socket(fileno=resp.fileno())
             try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
+                _shutdown_socket(sock)
             finally:
                 sock.detach()
         resp.close()
@@ -201,15 +203,16 @@ def _httpx_send(client: Any, request: HttpRequest, stream: bool = False) -> Any:
     return client.send(built, stream=stream, follow_redirects=False)
 
 
-def _httpx_response(resp: Any) -> HttpResponse:
-    return HttpResponse(resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.content)
+def _httpx_headers(resp: Any) -> dict[str, list[str]]:
+    return _headers_from_pairs(resp.headers.multi_items())
 
 
 def httpx_transport(client: Any) -> Transport:
     """Adapt an httpx.Client into a synchronous om Transport (with redirects disabled)."""
 
     def send(request: HttpRequest) -> HttpResponse:
-        return _httpx_response(_httpx_send(client, request))
+        resp = _httpx_send(client, request)
+        return HttpResponse(resp.status_code, _httpx_headers(resp), resp.content)
 
     return send
 
@@ -218,7 +221,8 @@ def httpx_async_transport(client: Any) -> AsyncTransport:
     """Adapt an httpx.AsyncClient into an asynchronous om AsyncTransport (with redirects disabled)."""
 
     async def send(request: HttpRequest) -> HttpResponse:
-        return _httpx_response(await _httpx_send(client, request))
+        resp = await _httpx_send(client, request)
+        return HttpResponse(resp.status_code, _httpx_headers(resp), resp.content)
 
     return send
 
@@ -231,13 +235,10 @@ def httpx_stream_transport(client: Any) -> StreamTransport:
 
         def close() -> None:
             if (stream := resp.extensions.get("network_stream")) and not resp.is_closed and resp.http_version != "HTTP/2":
-                try:
-                    stream.get_extra_info("socket").shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
+                _shutdown_socket(stream.get_extra_info("socket"))
             resp.close()
 
-        return HttpStream(resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.iter_bytes(), close)
+        return HttpStream(resp.status_code, _httpx_headers(resp), resp.iter_bytes(), close)
 
     return send
 
@@ -247,9 +248,7 @@ def httpx_async_stream_transport(client: Any) -> AsyncStreamTransport:
 
     async def send(request: HttpRequest) -> AsyncHttpStream:
         resp = await _httpx_send(client, request, stream=True)
-        return AsyncHttpStream(
-            resp.status_code, _headers_from_pairs(resp.headers.multi_items()), resp.aiter_bytes(), resp.aclose
-        )
+        return AsyncHttpStream(resp.status_code, _httpx_headers(resp), resp.aiter_bytes(), resp.aclose)
 
     return send
 
@@ -270,9 +269,9 @@ def _decode_frame(raw: bytes) -> tuple[dict[str, Any], bytes]:
 
 
 def _is_timeout(exc: BaseException) -> bool:
-    if isinstance(exc, TimeoutError):
-        return True
-    if isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError):
+    if isinstance(exc, TimeoutError) or (
+        isinstance(exc, urllib.error.URLError) and isinstance(exc.reason, TimeoutError)
+    ):
         return True
     timeout_exc = getattr(sys.modules.get("httpx"), "TimeoutException", None)
     return isinstance(timeout_exc, type) and isinstance(exc, timeout_exc)
@@ -303,8 +302,6 @@ _module_cache: dict[tuple[Path, Path | None], tuple[Engine, Module]] = {}
 
 def default_runtime() -> Runtime:
     global _default_runtime
-    if _default_runtime is not None:
-        return _default_runtime
     with _default_lock:
         if _default_runtime is None:
             _default_runtime = Runtime()
@@ -314,11 +311,10 @@ def default_runtime() -> Runtime:
 def _resolve_wasm(wasm_path: str | os.PathLike[str] | None) -> Path:
     if wasm_path is not None:
         return Path(wasm_path)
-    if _BUNDLED_WASM.is_file():
-        return _BUNDLED_WASM
-    parents = Path(__file__).resolve().parents
-    if len(parents) > 4 and (dev := parents[4] / "build" / "om.wasm").is_file():
-        return dev
+    if not _BUNDLED_WASM.is_file():
+        parents = Path(__file__).resolve().parents
+        if len(parents) > 4 and (dev := parents[4] / "build" / "om.wasm").is_file():
+            return dev
     return _BUNDLED_WASM
 
 
@@ -343,10 +339,8 @@ def _write_cache(cache_path: Path, data: bytes | bytearray) -> None:
         os.replace(tmp_path, cache_path)
     except OSError:
         if tmp_path is not None:
-            try:
+            with suppress(OSError):
                 tmp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
 
 
 def _load_module(wasm_path: Path, cache_dir: Path | None) -> tuple[Engine, Module]:
@@ -356,34 +350,26 @@ def _load_module(wasm_path: Path, cache_dir: Path | None) -> tuple[Engine, Modul
             return cached
 
     engine = Engine()
-    if cache_dir is None:
-        pair = (engine, Module.from_file(engine, str(wasm_path)))
-        with _module_lock:
-            return _module_cache.setdefault(key, pair)
-
-    st = wasm_path.stat()
-    try:
-        wt_ver = importlib.metadata.version("wasmtime")
-    except importlib.metadata.PackageNotFoundError:
-        wt_ver = "unknown"
-
-    cache_path = cache_dir / f"om-{st.st_size}-{st.st_mtime_ns}-wt{wt_ver}-{sys.platform}-{platform.machine()}.cwasm"
     module: Module | None = None
-    try:
-        module = Module.deserialize_file(engine, str(cache_path))
-    except (WasmtimeError, OSError):
-        pass
+    cache_path: Path | None = None
+    if cache_dir is not None:
+        st = wasm_path.stat()
+        try:
+            wt_ver = importlib.metadata.version("wasmtime")
+        except importlib.metadata.PackageNotFoundError:
+            wt_ver = "unknown"
+        cache_path = cache_dir / f"om-{st.st_size}-{st.st_mtime_ns}-wt{wt_ver}-{sys.platform}-{platform.machine()}.cwasm"
+        with suppress(WasmtimeError, OSError):
+            module = Module.deserialize_file(engine, str(cache_path))
 
     if module is None:
         module = Module.from_file(engine, str(wasm_path))
-        try:
-            _write_cache(cache_path, module.serialize())
-        except WasmtimeError:
-            pass
+        if cache_path is not None:
+            with suppress(WasmtimeError):
+                _write_cache(cache_path, module.serialize())
 
-    pair = (engine, module)
     with _module_lock:
-        return _module_cache.setdefault(key, pair)
+        return _module_cache.setdefault(key, (engine, module))
 
 
 class Runtime:
@@ -433,44 +419,39 @@ class Runtime:
         with self._lock:
             in_ptr = self._alloc(self._store, len(encoded))
             try:
-                if encoded:
-                    self._memory.write(self._store, encoded, in_ptr)
+                self._memory.write(self._store, encoded, in_ptr)
                 packed = fn(self._store, in_ptr, len(encoded)) & 0xFFFFFFFFFFFFFFFF
             finally:
-                if in_ptr:
-                    self._free(self._store, in_ptr)
+                self._free(self._store, in_ptr)
             out_ptr, out_len = (packed >> 32) & 0xFFFFFFFF, packed & 0xFFFFFFFF
             if out_len == 0:
                 return {}, b""
             try:
                 raw = bytes(self._memory.read(self._store, out_ptr, out_ptr + out_len))
             finally:
-                if out_ptr:
-                    self._free(self._store, out_ptr)
+                self._free(self._store, out_ptr)
         return _decode_frame(raw)
 
     def _cancel(self, task_id: int) -> None:
-        try:
+        with suppress(Exception):
             self._raw(self._resume_fn, {"task": task_id, "cancel": True})
-        except Exception:
-            pass
 
     def call_frame(
         self, payload: dict[str, Any], *, body: bytes = b"", transport: Transport | None = None
     ) -> tuple[Any, bytes]:
         send = transport or urllib_transport
-        step, step_body = self._raw(self._call_fn, payload, body)
-        active: int | None = step.get("task") if step.get("state") == "http" else None
+        active: int | None = None
         try:
+            step, step_body = self._raw(self._call_fn, payload, body)
             while step.get("state") == "http":
-                active = task_id = int(step["task"])
+                active = int(step["task"])
                 try:
                     resp = send(_decode_request(step["request"], step_body))
-                    r_meta, r_body = {"task": task_id, "status": resp.status, "headers": resp.headers}, resp.body
+                    r_meta, r_body = {"task": active, "status": resp.status, "headers": resp.headers}, resp.body
                 except Exception as exc:
-                    r_meta, r_body = _resume_error(task_id, exc), b""
+                    r_meta, r_body = _resume_error(active, exc), b""
                 step, step_body = self._raw(self._resume_fn, r_meta, r_body)
-                active = step.get("task") if step.get("state") == "http" else None
+            active = None
         except BaseException:
             if active is not None:
                 self._cancel(active)
@@ -481,18 +462,18 @@ class Runtime:
         self, payload: dict[str, Any], *, body: bytes = b"", transport: AsyncTransport | None = None
     ) -> tuple[Any, bytes]:
         send = transport or default_async_transport
-        step, step_body = await asyncio.to_thread(self._raw, self._call_fn, payload, body)
-        active: int | None = step.get("task") if step.get("state") == "http" else None
+        active: int | None = None
         try:
+            step, step_body = await asyncio.to_thread(self._raw, self._call_fn, payload, body)
             while step.get("state") == "http":
-                active = task_id = int(step["task"])
+                active = int(step["task"])
                 try:
                     resp = await send(_decode_request(step["request"], step_body))
-                    r_meta, r_body = {"task": task_id, "status": resp.status, "headers": resp.headers}, resp.body
+                    r_meta, r_body = {"task": active, "status": resp.status, "headers": resp.headers}, resp.body
                 except Exception as exc:
-                    r_meta, r_body = _resume_error(task_id, exc), b""
+                    r_meta, r_body = _resume_error(active, exc), b""
                 step, step_body = await asyncio.to_thread(self._raw, self._resume_fn, r_meta, r_body)
-                active = step.get("task") if step.get("state") == "http" else None
+            active = None
         except BaseException:
             if active is not None:
                 await asyncio.to_thread(self._cancel, active)
@@ -510,15 +491,16 @@ class Runtime:
     def stream(
         self, payload: dict[str, Any], *, body: bytes = b"", transport: StreamTransport | None = None
     ) -> MCPStream:
-        s = MCPStream(self, payload, body, transport or urllib_stream_transport)
-        s._open()
+        s = MCPStream(self, transport or urllib_stream_transport)
+        s._pending = s._advance(*self._raw(self._call_fn, payload, body)) or None
         return s
 
     async def stream_async(
         self, payload: dict[str, Any], *, body: bytes = b"", transport: AsyncStreamTransport | None = None
     ) -> AsyncMCPStream:
-        s = AsyncMCPStream(self, payload, body, transport or default_async_stream_transport)
-        await s._open()
+        s = AsyncMCPStream(self, transport or default_async_stream_transport)
+        step, step_body = await asyncio.to_thread(self._raw, self._call_fn, payload, body)
+        s._pending = await s._advance(step, step_body) or None
         return s
 
 
@@ -545,13 +527,11 @@ def _pull(chunks: Iterator[bytes]) -> Future[bytes | None]:
 
 
 class _BaseMCPStream:
-    def __init__(self, runtime: Runtime, payload: dict[str, Any], body: bytes) -> None:
+    def __init__(self, runtime: Runtime) -> None:
         self._runtime = runtime
-        self._payload = payload
-        self._body = body
         self._task_id: int | None = None
         self._pending: bytes | None = None
-        self._next: Future[bytes | None] | asyncio.Future[bytes | None] | None = None
+        self._next: Any = None
         self._done = False
         self.status: int = 200
         self.headers: dict[str, list[str]] = {}
@@ -567,8 +547,7 @@ class _BaseMCPStream:
     def _on_terminal(self, step: dict[str, Any], body: bytes) -> None:
         self._task_id = None
         self._done = True
-        if step.get("state") != "done":
-            _finish(step, body)
+        _finish(step, body)
 
     def _take_pending(self) -> bytes | None:
         chunk, self._pending = self._pending, None
@@ -588,8 +567,8 @@ class _BaseMCPStream:
 class MCPStream(_BaseMCPStream):
     """Synchronous streaming MCP HTTP response (supports SSE events/stream and unary responses)."""
 
-    def __init__(self, runtime: Runtime, payload: dict[str, Any], body: bytes, send: StreamTransport) -> None:
-        super().__init__(runtime, payload, body)
+    def __init__(self, runtime: Runtime, send: StreamTransport) -> None:
+        super().__init__(runtime)
         self._send = send
         self._upstream: HttpStream | None = None
         self._upstream_it: Iterator[bytes] | None = None
@@ -597,10 +576,8 @@ class MCPStream(_BaseMCPStream):
     def _close_upstream(self) -> None:
         upstream, self._upstream, self._upstream_it, self._next = self._upstream, None, None, None
         if upstream is not None:
-            try:
+            with suppress(Exception):
                 upstream.close()
-            except Exception:
-                pass
 
     def _advance(self, step: dict[str, Any], body: bytes) -> bytes | None:
         try:
@@ -616,31 +593,22 @@ class MCPStream(_BaseMCPStream):
                     else:
                         self._upstream, self._upstream_it = upstream, iter(upstream.chunks)
                         r_meta, r_body = {"task": task_id, "status": upstream.status, "headers": upstream.headers, "more": True}, b""
-                    step, body = self._runtime._raw(self._runtime._resume_fn, r_meta, r_body)
                 elif state == "http_read":
                     task_id = self._task_id = int(step["task"])
-                    r_meta, r_body = self._read(task_id)
-                    step, body = self._runtime._raw(self._runtime._resume_fn, r_meta, r_body)
+                    if self._next is None:
+                        self._next = _pull(self._upstream_it)
+                    wait((self._next,), _TICK)
+                    r_meta, r_body = self._reply(task_id)
                 elif state == "write":
                     return self._on_write(step, body)
                 else:
                     self._close_upstream()
                     self._on_terminal(step, body)
                     return None
+                step, body = self._runtime._raw(self._runtime._resume_fn, r_meta, r_body)
         except BaseException:
             self.close()
             raise
-
-    def _read(self, task_id: int) -> tuple[dict[str, Any], bytes]:
-        if self._next is None:
-            self._next = _pull(self._upstream_it)
-        wait((self._next,), _TICK)
-        return self._reply(task_id)
-
-    def _open(self) -> None:
-        step, body = self._runtime._raw(self._runtime._call_fn, self._payload, self._body)
-        if first := self._advance(step, body):
-            self._pending = first
 
     def __iter__(self) -> Iterator[bytes]:
         return self
@@ -672,8 +640,8 @@ class MCPStream(_BaseMCPStream):
 class AsyncMCPStream(_BaseMCPStream):
     """Asynchronous streaming MCP HTTP response (supports SSE events/stream and unary responses)."""
 
-    def __init__(self, runtime: Runtime, payload: dict[str, Any], body: bytes, send: AsyncStreamTransport) -> None:
-        super().__init__(runtime, payload, body)
+    def __init__(self, runtime: Runtime, send: AsyncStreamTransport) -> None:
+        super().__init__(runtime)
         self._send = send
         self._upstream: AsyncHttpStream | None = None
         self._upstream_it: AsyncIterator[bytes] | None = None
@@ -683,10 +651,8 @@ class AsyncMCPStream(_BaseMCPStream):
             self._next.cancel()
         upstream, self._upstream, self._upstream_it, self._next = self._upstream, None, None, None
         if upstream is not None:
-            try:
+            with suppress(Exception):
                 await upstream.aclose()
-            except Exception:
-                pass
 
     async def _advance(self, step: dict[str, Any], body: bytes) -> bytes | None:
         try:
@@ -702,31 +668,22 @@ class AsyncMCPStream(_BaseMCPStream):
                     else:
                         self._upstream, self._upstream_it = upstream, upstream.chunks.__aiter__()
                         r_meta, r_body = {"task": task_id, "status": upstream.status, "headers": upstream.headers, "more": True}, b""
-                    step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, r_meta, r_body)
                 elif state == "http_read":
                     task_id = self._task_id = int(step["task"])
-                    r_meta, r_body = await self._read(task_id)
-                    step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, r_meta, r_body)
+                    if self._next is None:
+                        self._next = asyncio.ensure_future(anext(self._upstream_it, None))
+                    await asyncio.wait((self._next,), timeout=_TICK)
+                    r_meta, r_body = self._reply(task_id)
                 elif state == "write":
                     return self._on_write(step, body)
                 else:
                     await self._close_upstream()
                     self._on_terminal(step, body)
                     return None
+                step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, r_meta, r_body)
         except BaseException:
             await self.aclose()
             raise
-
-    async def _read(self, task_id: int) -> tuple[dict[str, Any], bytes]:
-        if self._next is None:
-            self._next = asyncio.ensure_future(anext(self._upstream_it, None))
-        await asyncio.wait((self._next,), timeout=_TICK)
-        return self._reply(task_id)
-
-    async def _open(self) -> None:
-        step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._call_fn, self._payload, self._body)
-        if first := await self._advance(step, body):
-            self._pending = first
 
     def __aiter__(self) -> AsyncIterator[bytes]:
         return self

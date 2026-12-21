@@ -4,6 +4,7 @@ import asyncio
 import json
 import weakref
 from collections.abc import Iterator, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -162,46 +163,22 @@ def _normalize_headers(headers: Mapping[str, str | Sequence[str]] | None) -> dic
 
 
 def _close_handle(runtime: Runtime, handle: int) -> None:
-    try:
+    with suppress(Exception):
         runtime.call({"op": "close_document", "document": handle})
-    except Exception:
-        pass
 
 
 class Document:
     """An immutable compiled API model held in-process in the om WASM runtime."""
 
-    def __init__(
-        self,
-        runtime: Runtime,
-        handle: int,
-        *,
-        title: str,
-        version: str,
-        description: str,
-        server: str,
-        inputs: tuple[Input, ...],
-    ) -> None:
+    def __init__(self, runtime: Runtime, meta: dict[str, Any]) -> None:
         self._runtime = runtime
-        self._handle = handle
-        self.title = title
-        self.version = version
-        self.description = description
-        self.server = server
-        self.inputs = inputs
-        self._finalizer = weakref.finalize(self, _close_handle, runtime, handle)
-
-    @classmethod
-    def _from_meta(cls, runtime: Runtime, meta: dict[str, Any]) -> Document:
-        return cls(
-            runtime,
-            int(meta["document"]),
-            title=meta.get("title", ""),
-            version=meta.get("version", ""),
-            description=meta.get("description", ""),
-            server=meta.get("server", ""),
-            inputs=tuple(Input._from_wire(i) for i in (meta.get("inputs") or ())),
-        )
+        self._handle = int(meta["document"])
+        self.title: str = meta.get("title", "")
+        self.version: str = meta.get("version", "")
+        self.description: str = meta.get("description", "")
+        self.server: str = meta.get("server", "")
+        self.inputs: tuple[Input, ...] = tuple(Input._from_wire(i) for i in (meta.get("inputs") or ()))
+        self._finalizer = weakref.finalize(self, _close_handle, runtime, self._handle)
 
     @classmethod
     def from_json(
@@ -217,7 +194,7 @@ class Document:
         if server is not None:
             payload["server"] = server
         raw = json.dumps(dict(model)).encode("utf-8") if isinstance(model, Mapping) else _as_bytes(model)
-        return cls._from_meta(rt, rt.call(payload, body=raw))
+        return cls(rt, rt.call(payload, body=raw))
 
     def close(self) -> None:
         self._finalizer()
@@ -315,10 +292,6 @@ class Document:
             payload["search"] = True
         return payload
 
-    @staticmethod
-    def _parse_mcp(res: dict[str, Any], body: bytes) -> MCPResponse:
-        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=body)
-
     def handle_mcp(
         self,
         method: str = "POST",
@@ -335,7 +308,7 @@ class Document:
             body=body,
             transport=transport,
         )
-        return self._parse_mcp(res, resp_body)
+        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=resp_body)
 
     async def handle_mcp_async(
         self,
@@ -353,7 +326,7 @@ class Document:
             body=body,
             transport=transport,
         )
-        return self._parse_mcp(res, resp_body)
+        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=resp_body)
 
     def handle_mcp_stream(
         self,
@@ -409,10 +382,6 @@ def _parse_omissions(res: dict[str, Any]) -> list[Omission]:
     return [Omission(o["operation"], o["reason"]) for o in (res.get("omitted") or ())]
 
 
-def _parse_compiled(rt: Runtime, res: dict[str, Any]) -> Compiled:
-    return Compiled(document=Document._from_meta(rt, res), omitted=_parse_omissions(res))
-
-
 def compile_openapi(
     data: bytes | bytearray | str,
     *,
@@ -428,7 +397,8 @@ def compile_openapi(
         res = tmp.call(payload, body=raw, transport=transport)
         _, model = tmp.call_frame({"op": "document_json", "document": int(res["document"])})
         return Compiled(document=Document.from_json(model, runtime=rt), omitted=_parse_omissions(res))
-    return _parse_compiled(rt, rt.call(payload, body=raw, transport=transport))
+    res = rt.call(payload, body=raw, transport=transport)
+    return Compiled(document=Document(rt, res), omitted=_parse_omissions(res))
 
 
 async def compile_openapi_async(
@@ -446,8 +416,9 @@ async def compile_openapi_async(
         res = await tmp.call_async(payload, body=raw, transport=transport)
         _, model = await tmp.call_frame_async({"op": "document_json", "document": int(res["document"])})
         meta = await rt.call_async({"op": "load_document"}, body=model)
-        return Compiled(document=Document._from_meta(rt, meta), omitted=_parse_omissions(res))
-    return _parse_compiled(rt, await rt.call_async(payload, body=raw, transport=transport))
+        return Compiled(document=Document(rt, meta), omitted=_parse_omissions(res))
+    res = await rt.call_async(payload, body=raw, transport=transport)
+    return Compiled(document=Document(rt, res), omitted=_parse_omissions(res))
 
 
 def compile_graphql(
@@ -466,7 +437,8 @@ def compile_graphql(
     }
     if credential is not None:
         payload["credential"] = credential._to_wire()
-    return _parse_compiled(rt, rt.call(payload, body=_as_bytes(schema)))
+    res = rt.call(payload, body=_as_bytes(schema))
+    return Compiled(document=Document(rt, res), omitted=_parse_omissions(res))
 
 
 def _introspect_payload(

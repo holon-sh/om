@@ -7,6 +7,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"fmt"
 	"math"
 	"os"
@@ -89,29 +90,17 @@ func main() {
 		}
 		slices.SortStableFunc(rows, func(a, b entry) int {
 			if desc {
-				if a.value > b.value {
-					return -1
-				}
-				if a.value < b.value {
-					return 1
-				}
-				return 0
+				return cmp.Compare(b.value, a.value)
 			}
-			if a.value < b.value {
-				return -1
-			}
-			if a.value > b.value {
-				return 1
-			}
-			return 0
+			return cmp.Compare(a.value, b.value)
 		})
 		return rows
 	}
 
 	barCharts := []chartSpec{
 		{file: "benchmark", rows: makeRows(0, false), cut: 5.0, pace: 1.0, format: formatTime},
-		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, static: true, format: formatRate},
-		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, right: 156, format: formatCPU},
+		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, static: true, format: suffix("/s")},
+		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, right: 156, format: suffix(" calls/CPU-sec")},
 		{file: "benchmark-memory", rows: makeRows(3, false), cut: 1024, stacked: true, format: formatMemory},
 		{
 			file:    "benchmark-context",
@@ -207,24 +196,12 @@ func writeBarChart(c chartSpec) {
 			drawnDur := drawn * pace
 			length := max(drawn/scale*float64(plot), 2)
 			radius := min(4, length/2)
-			if c.static {
-				if value > scale {
-					length = float64(plot) + 30
-					fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s"/>`+"\n", left, y, plot+8, barH, fill)
-					for _, x := range []int{left + plot + 9, left + plot + 13} {
-						fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5"/>`+"\n", x, y+float64(barH), barH, fill)
-					}
-					fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s"/>`+"\n",
-						left+plot+18, y, length-float64(plot)-22, barH-8, length-float64(plot)-22, fill)
-				} else {
-					fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s"/>`+"\n",
-						left, y, length-radius, radius, radius, radius, radius, float64(barH)-2*radius, radius, radius, radius, radius, length-radius, fill)
+			anim := func(spec string) string {
+				if c.static {
+					return ""
 				}
-				fmt.Fprintf(&svg, `<text x="%.1f" y="%.1f" font-size="13" font-weight="%d" fill="%s">%s</text>`+"\n",
-					float64(left)+length+8, y+float64(barH)/2+4.5, weight, t.ink, c.format(value))
-				continue
+				return ` style="animation:` + spec + `"`
 			}
-
 			moves := []move{{0, -length}, {drawnDur, 0}}
 			end := drawnDur
 			if value > scale {
@@ -232,15 +209,20 @@ func writeBarChart(c chartSpec) {
 				rest := end - drawnDur - pause
 				length = float64(plot) + 30
 				moves = []move{{0, -length}, {drawnDur, -22}, {drawnDur + pause, -12}, {end, 0}}
-				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s" style="animation:grow %ss linear"/>`+"\n", left, y, plot+8, barH, fill, seconds(drawnDur))
+				fmt.Fprintf(&svg, `<rect x="%d" y="%.0f" width="%d" height="%d" fill="%s"%s/>`+"\n", left, y, plot+8, barH, fill, anim("grow "+seconds(drawnDur)+"s linear"))
 				for _, x := range []int{left + plot + 9, left + plot + 13} {
-					fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5" style="animation:off %ss"/>`+"\n", x, y+float64(barH), barH, fill, seconds(drawnDur))
+					fmt.Fprintf(&svg, `<path d="M%d %.0fl4 -%d" stroke="%s" stroke-width="1.5"%s/>`+"\n", x, y+float64(barH), barH, fill, anim("off "+seconds(drawnDur)+"s"))
 				}
-				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s" style="animation:grow %ss linear %ss backwards"/>`+"\n",
-					left+plot+18, y, length-float64(plot)-22, barH-8, length-float64(plot)-22, fill, seconds(rest), seconds(drawnDur+pause))
+				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.0fa4 4 0 0 1 4 4v%da4 4 0 0 1 -4 4h-%.0fz" fill="%s"%s/>`+"\n",
+					left+plot+18, y, length-float64(plot)-22, barH-8, length-float64(plot)-22, fill, anim("grow "+seconds(rest)+"s linear "+seconds(drawnDur+pause)+"s backwards"))
 			} else {
-				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s" style="animation:grow %ss linear"/>`+"\n",
-					left, y, length-radius, radius, radius, radius, radius, float64(barH)-2*radius, radius, radius, radius, radius, length-radius, fill, seconds(drawnDur))
+				fmt.Fprintf(&svg, `<path d="M%d %.0fh%.1fa%.1f %.1f 0 0 1 %.1f %.1fv%.1fa%.1f %.1f 0 0 1 -%.1f %.1fh-%.1fz" fill="%s"%s/>`+"\n",
+					left, y, length-radius, radius, radius, radius, radius, float64(barH)-2*radius, radius, radius, radius, radius, length-radius, fill, anim("grow "+seconds(drawnDur)+"s linear"))
+			}
+			if c.static {
+				fmt.Fprintf(&svg, `<text x="%.1f" y="%.1f" font-size="13" font-weight="%d" fill="%s">%s</text>`+"\n",
+					float64(left)+length+8, y+float64(barH)/2+4.5, weight, t.ink, c.format(value))
+				continue
 			}
 
 			fmt.Fprintf(&svg, `<style>@keyframes m%d{`, i)
@@ -308,19 +290,12 @@ func seconds(s float64) string {
 
 func commas(n int64) string {
 	s := strconv.FormatInt(n, 10)
-	if len(s) <= 3 {
-		return s
-	}
 	var b strings.Builder
-	rem := len(s) % 3
-	if rem > 0 {
-		b.WriteString(s[:rem])
-	}
-	for i := rem; i < len(s); i += 3 {
-		if b.Len() > 0 {
+	for i := range len(s) {
+		if i > 0 && (len(s)-i)%3 == 0 {
 			b.WriteByte(',')
 		}
-		b.WriteString(s[i : i+3])
+		b.WriteByte(s[i])
 	}
 	return b.String()
 }
@@ -335,6 +310,10 @@ func sig(value float64) string {
 	return commas(int64(math.Round(value)))
 }
 
+func suffix(unit string) func(float64) string {
+	return func(v float64) string { return commas(int64(math.Round(v))) + unit }
+}
+
 func formatTime(ms float64) string {
 	switch {
 	case ms < 1:
@@ -343,14 +322,6 @@ func formatTime(ms float64) string {
 		return sig(ms) + " ms"
 	}
 	return sig(ms/1000) + " s"
-}
-
-func formatRate(v float64) string {
-	return commas(int64(math.Round(v))) + "/s"
-}
-
-func formatCPU(v float64) string {
-	return commas(int64(math.Round(v))) + " calls/CPU-sec"
 }
 
 func formatMemory(mb float64) string {

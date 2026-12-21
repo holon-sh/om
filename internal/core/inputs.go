@@ -121,15 +121,10 @@ func (s *Security) UnmarshalJSON(data []byte) error {
 }
 
 func secret(name string, lookup func(string) (string, bool)) (string, error) {
-	value, _ := lookup(name)
-	if value == "" {
-		return "", missing(name)
+	if value, _ := lookup(name); value != "" {
+		return value, nil
 	}
-	return value, nil
-}
-
-func missing(name string) error {
-	return Refusal(fmt.Sprintf("Missing credential environment variable %s.", name))
+	return "", Refusal(fmt.Sprintf("Missing credential environment variable %s.", name))
 }
 
 // cookieValue matches a cookie-value: https://www.rfc-editor.org/rfc/rfc6265#section-4.1.1

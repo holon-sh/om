@@ -45,19 +45,27 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 	draft := core.Draft{
 		Title: doc.Info.Title, Version: doc.Info.Version, Description: doc.Info.Description, Server: server, Inputs: inputs,
 	}
-	discoverIssuers(ctx, doc, server, transport)
-	builder := schemaBuilder{doc: doc, location: location, server: server, short: shortSchemes(doc), definitions: map[string]any{}, added: &[]string{}}
+	builder := schemaBuilder{
+		doc: doc, location: location, server: server, short: shortSchemes(doc),
+		issuers: discoverIssuers(ctx, doc, server, transport), definitions: map[string]any{}, added: &[]string{},
+	}
 	paths := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
 		item := paths[path]
 		methods := item.Operations()
 		for _, method := range slices.Sorted(maps.Keys(methods)) {
 			where := method + " " + path
-			operation, needs, err := compileOperation(builder, item, methods[method], method, path)
+			op := methods[method]
+			var operation rest.Operation
 			var event *rest.Subscription
+			var needs []core.Need
+			var err error
 			tool := true
-			if err == nil {
-				event, tool, err = eventStream(builder, item, methods[method], method, path)
+			if method == http.MethodGet {
+				event, tool, needs, err = eventStream(builder, item, op, method, path)
+			}
+			if err == nil && tool {
+				operation, needs, err = compileOperation(builder, item, op, method, path)
 			}
 			if err != nil {
 				draft.Omitted = append(draft.Omitted, core.Omission{Operation: where, Reason: err.Error()})

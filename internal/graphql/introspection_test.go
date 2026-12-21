@@ -148,7 +148,8 @@ func (x introspector) object(value any, set ast.SelectionSet) map[string]any {
 	for _, selection := range set {
 		switch s := selection.(type) {
 		case *ast.Field:
-			object[s.Alias] = x.complete(x.field(value, s.Name, s.ArgumentMap(nil)), s.SelectionSet)
+			include, _ := s.ArgumentMap(nil)["includeDeprecated"].(bool)
+			object[s.Alias] = x.complete(x.fields(value, include)[s.Name], s.SelectionSet)
 		case *ast.FragmentSpread:
 			maps.Copy(object, x.object(value, s.Definition.SelectionSet))
 		}
@@ -172,131 +173,73 @@ func (x introspector) complete(value any, set ast.SelectionSet) any {
 	return x.object(value, set)
 }
 
-func (x introspector) field(value any, name string, arguments map[string]any) any {
-	include, _ := arguments["includeDeprecated"].(bool)
+func (x introspector) fields(value any, include bool) map[string]any {
 	switch v := value.(type) {
 	case queryRoot:
-		switch name {
-		case "__schema":
-			return x.schema
-		case "__type":
-			return x.named(arguments["name"].(string))
-		}
+		return map[string]any{"__schema": x.schema}
 	case *ast.Schema:
-		switch name {
-		case "description":
-			return orNull(v.Description)
-		case "types":
-			return inSourceOrder(v.Types)
-		case "queryType":
-			return x.named(v.Query.Name)
-		case "mutationType":
-			if v.Mutation != nil {
-				return v.Mutation
-			}
-		case "directives":
-			return listed(slices.Collect(maps.Values(v.Directives)), include)
+		ordered := slices.SortedFunc(maps.Values(v.Types), func(a, b *ast.Definition) int {
+			return cmp.Or(cmp.Compare(a.Position.Src.Name, b.Position.Src.Name), cmp.Compare(a.Position.Start, b.Position.Start))
+		})
+		return map[string]any{
+			"description":  orNull(v.Description),
+			"types":        listOf(ordered, func(d *ast.Definition) any { return d }),
+			"queryType":    x.named(v.Query.Name),
+			"mutationType": nonNil(v.Mutation),
+			"directives":   listed(slices.Collect(maps.Values(v.Directives)), include, func(d *ast.DirectiveDefinition) ast.DirectiveList { return d.Directives }),
 		}
 	case *ast.Type:
 		switch {
 		case v.NonNull:
 			inner := *v
 			inner.NonNull = false
-			return map[string]any{"kind": "NON_NULL", "name": nil, "ofType": &inner}[name]
+			return map[string]any{"kind": "NON_NULL", "ofType": &inner}
 		case v.Elem != nil:
-			return map[string]any{"kind": "LIST", "name": nil, "ofType": v.Elem}[name]
+			return map[string]any{"kind": "LIST", "ofType": v.Elem}
 		}
-		return x.field(x.named(v.NamedType), name, arguments)
+		return x.fields(x.named(v.NamedType), include)
 	case *ast.Definition:
-		return x.typeField(v, name, include)
-	case *ast.FieldDefinition: // a __Field, or an input object's __InputValue
-		switch name {
-		case "name":
-			return v.Name
-		case "description":
-			return orNull(v.Description)
-		case "args":
-			return listed(v.Arguments, include)
-		case "type":
-			return v.Type
-		case "defaultValue":
-			return defaultLiteral(v.DefaultValue)
-		}
-		return deprecation(v.Directives, name)
-	case *ast.ArgumentDefinition:
-		switch name {
-		case "name":
-			return v.Name
-		case "description":
-			return orNull(v.Description)
-		case "type":
-			return v.Type
-		case "defaultValue":
-			return defaultLiteral(v.DefaultValue)
-		}
-		return deprecation(v.Directives, name)
-	case *ast.EnumValueDefinition:
-		switch name {
-		case "name":
-			return v.Name
-		case "description":
-			return orNull(v.Description)
-		}
-		return deprecation(v.Directives, name)
-	case *ast.DirectiveDefinition:
-		switch name {
-		case "name":
-			return v.Name
-		case "description":
-			return orNull(v.Description)
-		case "isRepeatable":
-			return v.IsRepeatable
-		case "locations":
-			return v.Locations
-		case "args":
-			return listed(v.Arguments, include)
-		}
-	}
-	return nil
-}
-
-// typeField is a __Type's field. A server answers null for a list that does not apply to the type's kind; buildSchema
-// reads only the lists that apply, so this serves every kind's.
-func (x introspector) typeField(v *ast.Definition, name string, include bool) any {
-	switch name {
-	case "kind":
-		return string(v.Kind)
-	case "name":
-		return v.Name
-	case "description":
-		return orNull(v.Description)
-	case "specifiedByURL":
+		var specifiedBy any
 		if d := v.Directives.ForName("specifiedBy"); d != nil {
-			return d.Arguments.ForName("url").Value.Raw
+			specifiedBy = d.Arguments.ForName("url").Value.Raw
 		}
-	case "isOneOf":
-		return v.Directives.ForName("oneOf") != nil
-	case "fields", "inputFields":
 		// The query type's __schema and __type are not listed.
-		return listed(slices.DeleteFunc(slices.Clone(v.Fields), func(f *ast.FieldDefinition) bool {
+		fields := listed(slices.DeleteFunc(slices.Clone(v.Fields), func(f *ast.FieldDefinition) bool {
 			return strings.HasPrefix(f.Name, "__")
-		}), include)
-	case "interfaces":
-		return listOf(v.Interfaces, x.named)
-	case "possibleTypes":
-		return listOf(v.Types, x.named)
-	case "enumValues":
-		return listed(v.EnumValues, include)
+		}), include, func(f *ast.FieldDefinition) ast.DirectiveList { return f.Directives })
+		return map[string]any{
+			"kind": string(v.Kind), "name": v.Name, "description": orNull(v.Description),
+			"specifiedByURL": specifiedBy, "isOneOf": v.Directives.ForName("oneOf") != nil,
+			"fields": fields, "inputFields": fields,
+			"interfaces":    listOf(v.Interfaces, x.named),
+			"possibleTypes": listOf(v.Types, x.named),
+			"enumValues":    listed(v.EnumValues, include, func(e *ast.EnumValueDefinition) ast.DirectiveList { return e.Directives }),
+		}
+	case *ast.FieldDefinition: // a __Field, or an input object's __InputValue
+		return memberFields(v.Name, v.Description, v.Directives, map[string]any{
+			"args": listed(v.Arguments, include, func(a *ast.ArgumentDefinition) ast.DirectiveList { return a.Directives }),
+			"type": v.Type, "defaultValue": defaultLiteral(v.DefaultValue),
+		})
+	case *ast.ArgumentDefinition:
+		return memberFields(v.Name, v.Description, v.Directives, map[string]any{"type": v.Type, "defaultValue": defaultLiteral(v.DefaultValue)})
+	case *ast.EnumValueDefinition:
+		return memberFields(v.Name, v.Description, v.Directives, nil)
+	case *ast.DirectiveDefinition:
+		return map[string]any{
+			"name": v.Name, "description": orNull(v.Description), "isRepeatable": v.IsRepeatable, "locations": v.Locations,
+			"args": listed(v.Arguments, include, func(a *ast.ArgumentDefinition) ast.DirectiveList { return a.Directives }),
+		}
 	}
 	return nil
 }
 
-// named is the definition of the type called name, or nil: never a nil *ast.Definition, which is not a null.
-func (x introspector) named(name string) any {
-	if d := x.schema.Types[name]; d != nil {
-		return d
+func (x introspector) named(name string) any { return nonNil(x.schema.Types[name]) }
+
+func nonNil[T any](p *T) any {
+	if p == nil {
+		return nil
 	}
-	return nil
+	return p
 }
 
 func defaultLiteral(value *ast.Value) any {
@@ -306,49 +249,24 @@ func defaultLiteral(value *ast.Value) any {
 	return value.String()
 }
 
-// deprecation is isDeprecated or deprecationReason. Every @deprecated in the tests' schemas gives its reason.
-func deprecation(directives ast.DirectiveList, name string) any {
-	d := directives.ForName("deprecated")
-	switch {
-	case name == "isDeprecated":
-		return d != nil
-	case d != nil:
-		return d.Arguments.ForName("reason").Value.Raw
+func memberFields(name, description string, directives ast.DirectiveList, extra map[string]any) map[string]any {
+	out := map[string]any{"name": name, "description": orNull(description), "isDeprecated": false}
+	if d := directives.ForName("deprecated"); d != nil {
+		out["isDeprecated"], out["deprecationReason"] = true, d.Arguments.ForName("reason").Value.Raw
 	}
-	return nil
+	maps.Copy(out, extra)
+	return out
 }
 
-// listed is the fields, enum values, arguments or directives of something, without the deprecated ones unless include:
-// introspection lists those only when asked to.
-func listed[T interface {
-	*ast.FieldDefinition | *ast.EnumValueDefinition | *ast.ArgumentDefinition | *ast.DirectiveDefinition
-}](items []T, include bool) []any {
+// listed returns items without deprecated ones unless include is true: introspection lists those only when asked to.
+func listed[T any](items []T, include bool, directives func(T) ast.DirectiveList) []any {
 	values := []any{}
 	for _, item := range items {
-		var directives ast.DirectiveList
-		switch i := any(item).(type) {
-		case *ast.FieldDefinition:
-			directives = i.Directives
-		case *ast.EnumValueDefinition:
-			directives = i.Directives
-		case *ast.ArgumentDefinition:
-			directives = i.Directives
-		case *ast.DirectiveDefinition:
-			directives = i.Directives
-		}
-		if include || directives.ForName("deprecated") == nil {
+		if include || directives(item).ForName("deprecated") == nil {
 			values = append(values, item)
 		}
 	}
 	return values
-}
-
-// inSourceOrder is a schema's types in the order of their source text, as a server lists them in the order it built
-// them.
-func inSourceOrder(types map[string]*ast.Definition) []any {
-	return listOf(slices.SortedFunc(maps.Values(types), func(a, b *ast.Definition) int {
-		return cmp.Or(cmp.Compare(a.Position.Src.Name, b.Position.Src.Name), cmp.Compare(a.Position.Start, b.Position.Start))
-	}), itself)
 }
 
 func listOf[T any](items []T, f func(T) any) []any {
@@ -358,8 +276,6 @@ func listOf[T any](items []T, f func(T) any) []any {
 	}
 	return values
 }
-
-func itself[T any](item T) any { return item }
 
 func orNull(s string) any {
 	if s == "" {

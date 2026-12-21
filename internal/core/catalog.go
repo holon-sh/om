@@ -44,9 +44,8 @@ const pageBytes = 256 << 10
 //
 // [invalid params]: https://modelcontextprotocol.io/specification/2026-07-28/server/utilities/pagination#error-handling
 func (c *Catalog) Page(cursor string) (*mcp.ListToolsResult, error) {
-	tools, next, err := paged(c.Operations, cursor, func(i int, o Operation) (*mcp.Tool, int, error) {
-		tool, err := c.standalone(i)
-		return listed(tool, o.Annotations()), len(tool.Name) + len(tool.Title) + len(tool.Description) + len(tool.InputSchema) + len(tool.OutputSchema), err
+	tools, next, err := paged(c.Operations, cursor, func(i int, _ Operation) (*mcp.Tool, int, error) {
+		return c.standalone(i)
 	})
 	if err != nil {
 		return nil, err
@@ -84,19 +83,8 @@ func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
 	if index < 0 {
 		return nil, nil
 	}
-	tool, err := c.standalone(index)
-	if err != nil {
-		return nil, err
-	}
-	return listed(tool, c.Operations[index].Annotations()), nil
-}
-
-func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
-	tool := &mcp.Tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, Annotations: annotations}
-	if t.OutputSchema != nil {
-		tool.OutputSchema = t.OutputSchema
-	}
-	return tool
+	tool, _, err := c.standalone(index)
+	return tool, err
 }
 
 // Handler serves the catalog's operations as MCP tools over Streamable HTTP, statelessly, as implementation. It is the
@@ -108,21 +96,17 @@ func listed(t Tool, annotations *mcp.ToolAnnotations) *mcp.Tool {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
-	events, err := c.check()
+	caller, events, err := c.newCaller(upstream)
 	if err != nil {
 		return nil, err
 	}
-	schemas := &schemaCache{catalog: c}
 	objectSchema := json.RawMessage(`{"type":"object"}`)
 	server := mcp.NewServer(implementation, options)
 	for _, o := range c.Operations {
-		t := &tool{Operation: o}
-		if err := addTool(server, &mcp.Tool{Name: o.Listing().Name, InputSchema: objectSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			schemas.ensure(t)
-			return t.call(ctx, upstream, request.Params.Arguments), nil
-		}); err != nil {
-			return nil, err
-		}
+		name := o.Listing().Name
+		server.AddTool(&mcp.Tool{Name: name, InputSchema: objectSchema}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return caller.Call(ctx, name, request.Params.Arguments)
+		})
 	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
@@ -176,14 +160,20 @@ type Caller struct {
 
 // Caller checks the catalog and returns a Caller backed by upstream, compiling each tool's schemas lazily on first call.
 func (c *Catalog) Caller(upstream Upstream) (*Caller, error) {
-	if _, err := c.check(); err != nil {
-		return nil, err
+	caller, _, err := c.newCaller(upstream)
+	return caller, err
+}
+
+func (c *Catalog) newCaller(upstream Upstream) (*Caller, map[string]eventType, error) {
+	events, err := c.check()
+	if err != nil {
+		return nil, nil, err
 	}
 	byName := make(map[string]*tool, len(c.Operations))
 	for _, o := range c.Operations {
 		byName[o.Listing().Name] = &tool{Operation: o}
 	}
-	return &Caller{schemas: schemaCache{catalog: c}, upstream: upstream, byName: byName}, nil
+	return &Caller{schemas: schemaCache{catalog: c}, upstream: upstream, byName: byName}, events, nil
 }
 
 // Call invokes the named tool with arguments and returns its MCP CallToolResult.
@@ -194,16 +184,6 @@ func (c *Caller) Call(ctx context.Context, name string, arguments json.RawMessag
 	}
 	c.schemas.ensure(t)
 	return t.call(ctx, c.upstream, arguments), nil
-}
-
-func addTool(server *mcp.Server, tool *mcp.Tool, handler mcp.ToolHandler) (err error) {
-	defer func() {
-		if refused := recover(); refused != nil {
-			err = fmt.Errorf("%v", refused)
-		}
-	}()
-	server.AddTool(tool, handler)
-	return nil
 }
 
 type tool struct {

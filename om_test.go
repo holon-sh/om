@@ -67,26 +67,13 @@ func TestHandler(t *testing.T) {
 		[]byte("            $ref: '#/components/schemas/Filter'\n        - {name: 'rel[owner]', in: query, schema: {type: string}}\n        - {name: '', in: query, schema: {type: string}}\n"), 1)
 	fixture = bytes.Replace(fixture, []byte("      operationId: constructor\n"),
 		[]byte("      operationId: constructor\n      description: "+strings.Repeat("w", 256<<10)+"\n"), 1)
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
-	if err != nil {
-		t.Fatal(err)
-	}
-	model, err := json.Marshal(compiled.Document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document om.Document
-	if err := json.Unmarshal(model, &document); err != nil {
-		t.Fatal(err)
-	}
-	if again, err := json.Marshal(document); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":4,`)) {
-		t.Fatalf("a model whose parameters are carried by renamed arguments did not round-trip as OpenAPI format 4: %v", err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: fixture})
+	document := roundTripDocument(t, compiled.Document, `{"openapi":4,`)
 	if servers, err := document.Servers(); err != nil || !slices.Equal(servers, []string{"{OM_SERVER}/{OM_VERSION}", "{OM_SERVER}/v2"}) {
 		t.Fatalf("servers: %q, %v", servers, err)
 	}
 	inputs := map[string]string{"OM_X_WIDGET_KEY": "test-key", "OM_SERVER": upstream.URL}
-	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
+	lookup := mapLookup(inputs)
 	const shaped = `{"openapi":%d,"title":"T","version":"1","server":"https://t.test","inputs":[],"operations":[{"name":"a","method":"GET","inputSchema":{"type":"object"},%s}]}`
 	oauth2, inBody := `"path":"/","security":[{"kind":"oauth2"}]`, `"path":"/","parameters":[{"name":"id","in":"body"}]`
 	const graphQLShaped = `{"graphql":%d,"title":"T","version":"","server":"https://t.test","inputs":[],"operations":[{"name":"a","inputSchema":{"type":"object"},%s}]}`
@@ -346,7 +333,7 @@ func TestHandler(t *testing.T) {
 		t.Fatalf("a 2026-07-28 tools/call result went out with resultType %q", reply.Result.ResultType)
 	}
 
-	late, _ := connect(t, document, lookup, timedOut{})
+	late, _ := connect(t, document, lookup, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, os.ErrDeadlineExceeded }))
 	result, err := late.CallTool(t.Context(), &mcp.CallToolParams{Name: "update-widget", Arguments: map[string]any{"id": "a", "body": map[string]string{"name": "next"}}})
 	if err != nil || !result.IsError || result.Content[0].(*mcp.TextContent).Text != "The upstream API did not answer in time." {
 		t.Fatalf("a call that ran out of time: %+v, %v", result, err)
@@ -424,20 +411,10 @@ paths:
 	}))
 	defer upstream.Close()
 
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	model, err := json.Marshal(compiled.Document)
-	var document om.Document
-	if err == nil {
-		err = json.Unmarshal(model, &document)
-	}
-	if err != nil || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
-		t.Fatalf("a model whose operations name no server of their own was not written in OpenAPI format 2: %v", err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api)})
+	document := roundTripDocument(t, compiled.Document, `{"openapi":2,`)
 	document.Server = upstream.URL
-	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
+	session, endpoint := connect(t, document, mapLookup(nil), upstream.Client().Transport)
 	if _, declared := session.InitializeResult().Capabilities.Extensions["io.modelcontextprotocol/events"]; !declared {
 		t.Fatal("a server with event types does not declare the Events extension")
 	}
@@ -638,7 +615,7 @@ paths:
 		<-r.Context().Done()
 	}))
 	defer graphQL.Close()
-	compiled, err = om.Compile(t.Context(), om.GraphQL{
+	compiled = mustCompile(t, om.GraphQL{
 		Endpoint: graphQL.URL,
 		Schema:   []byte("type Query { rate: Float } type Tick { n: Int! } type Subscription { ticks(symbol: String!): Tick! }"),
 		Operations: map[string][]byte{"ticks.graphql": []byte(`
@@ -649,24 +626,11 @@ subscription Typename { __typename }
 fragment Ticks on Subscription { ticks(symbol: "A") { n } }
 `)},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var omitted []string
-	for _, omission := range compiled.Omitted {
-		omitted = append(omitted, omission.Operation)
-	}
-	if want := []string{"subscription Aliased", "subscription Skipped", "subscription Typename"}; !slices.Equal(omitted, want) {
+	if omitted, want := omittedOps(compiled), []string{"subscription Aliased", "subscription Skipped", "subscription Typename"}; !slices.Equal(omitted, want) {
 		t.Fatalf("subscriptions that do not select exactly one root field, whatever the variables: omitted %v, want %v", omitted, want)
 	}
-	model, err = json.Marshal(compiled.Document)
-	if err == nil {
-		err = json.Unmarshal(model, &document)
-	}
-	if again, _ := json.Marshal(document); err != nil || !bytes.Equal(again, model) {
-		t.Fatalf("a GraphQL model with event types did not round-trip: %v", err)
-	}
-	_, endpoint = connect(t, document, func(context.Context, string) (string, bool) { return "", false }, graphQL.Client().Transport)
+	document = roundTripDocument(t, compiled.Document, `{"graphql":2,`)
+	_, endpoint = connect(t, document, mapLookup(nil), graphQL.Client().Transport)
 	var listed struct {
 		Result struct{ Events []struct{ Delivery []string } }
 	}
@@ -753,7 +717,7 @@ func TestGraphQL(t *testing.T) {
 		<-exchanges
 	}
 	long := strings.Repeat("A", 129)
-	compiled, err := om.Compile(t.Context(), om.GraphQL{
+	compiled := mustCompile(t, om.GraphQL{
 		Endpoint: endpoint,
 		Schema:   schema,
 		Operations: map[string][]byte{
@@ -769,24 +733,10 @@ mutation Rename($id: ID!, $name: String!) { rename(id: $id, name: $name) { id na
 		},
 		Credential: om.BearerToken{},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var omitted []string
-	for _, omission := range compiled.Omitted {
-		omitted = append(omitted, omission.Operation)
-	}
-	if want := []string{"query " + long, "query Actors"}; !reflect.DeepEqual(omitted, want) {
+	if omitted, want := omittedOps(compiled), []string{"query " + long, "query Actors"}; !reflect.DeepEqual(omitted, want) {
 		t.Fatalf("omitted %q, want %q", omitted, want)
 	}
-	stored, err := json.Marshal(compiled.Document)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var document om.Document
-	if err := json.Unmarshal(stored, &document); err != nil {
-		t.Fatal(err)
-	}
+	document := roundTripDocument(t, compiled.Document, `{"graphql":2,`)
 	if document.Title != strings.TrimPrefix(upstream.URL, "https://") || document.Version != "" || !reflect.DeepEqual(document.Inputs, []om.Input{{Name: "OM_TOKEN"}}) {
 		t.Fatalf("stored model: %q %q %+v", document.Title, document.Version, document.Inputs)
 	}
@@ -876,6 +826,43 @@ mutation Rename($id: ID!, $name: String!) { rename(id: $id, name: $name) { id na
 		!strings.HasPrefix(result.Content[0].(*mcp.TextContent).Text, "The upstream response does not match the tool's output schema:") {
 		t.Fatalf("a result that violates the output schema reached the agent: %+v", result)
 	}
+}
+
+func mustCompile(t *testing.T, source om.Source) om.Compiled {
+	t.Helper()
+	compiled, err := om.Compile(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return compiled
+}
+
+func roundTripDocument(t *testing.T, doc om.Document, prefix string) om.Document {
+	t.Helper()
+	model, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded om.Document
+	if err := json.Unmarshal(model, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := json.Marshal(decoded); err != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(prefix)) {
+		t.Fatalf("document did not round-trip with prefix %s: %v", prefix, err)
+	}
+	return decoded
+}
+
+func omittedOps(compiled om.Compiled) []string {
+	var ops []string
+	for _, omission := range compiled.Omitted {
+		ops = append(ops, omission.Operation)
+	}
+	return ops
+}
+
+func mapLookup(values map[string]string) func(context.Context, string) (string, bool) {
+	return func(_ context.Context, name string) (string, bool) { v, ok := values[name]; return v, ok }
 }
 
 // connect serves document with Handler at endpoint and is an MCP client session with it, closed when the test ends.
@@ -984,21 +971,13 @@ items:
   - info: {name: Ping, type: http}
     http: {method: GET, url: /ping}
 `
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(collection)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var omitted []string
-	for _, omission := range compiled.Omitted {
-		omitted = append(omitted, omission.Operation)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(collection)})
 	document := compiled.Document
-	if document.Server != "{OM_BASEURL}" || *document.Inputs[0].Default != "https://shop.example.test/api" || !slices.Equal(omitted, []string{"LocalHealth", "listOrders", "Search", "Ping"}) {
+	if document.Server != "{OM_BASEURL}" || *document.Inputs[0].Default != "https://shop.example.test/api" || !slices.Equal(omittedOps(compiled), []string{"LocalHealth", "listOrders", "Search", "Ping"}) {
 		t.Fatalf("server %q, inputs %+v, omitted %v", document.Server, document.Inputs, compiled.Omitted)
 	}
 	inputs := map[string]string{"OM_BASEURL": upstream.URL + "/api", "OM_TOKEN": "secret", "OM_X_UPLOAD_KEY": "up"}
-	lookup := func(_ context.Context, name string) (string, bool) { value, set := inputs[name]; return value, set }
-	session, _ := connect(t, document, lookup, upstream.Client().Transport)
+	session, _ := connect(t, document, mapLookup(inputs), upstream.Client().Transport)
 	for name, arguments := range map[string]map[string]any{
 		"getOrder":      {"id": "42", "verbose": "true", "X-Client": "om"},
 		"createOrder":   {"body": map[string]any{"sku": "b2"}},
@@ -1061,10 +1040,7 @@ components:
     Large: {type: object, properties: {id: {type: string}}, description: %[1]s}
     Small: {type: object, properties: {id: {type: string}}, description: %[2]s}
 `
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fmt.Appendf(nil, api, strings.Repeat("w", 256<<10), strings.Repeat("w", 255<<10))})
-	if err != nil {
-		t.Fatal(err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: fmt.Appendf(nil, api, strings.Repeat("w", 256<<10), strings.Repeat("w", 255<<10))})
 	body := `{"id": "a"}`
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -1073,7 +1049,7 @@ components:
 	defer upstream.Close()
 	document := compiled.Document
 	document.Server = upstream.URL
-	session, endpoint := connect(t, document, func(context.Context, string) (string, bool) { return "", false }, upstream.Client().Transport)
+	session, endpoint := connect(t, document, mapLookup(nil), upstream.Client().Transport)
 	listed := map[string]bool{}
 	for tool, err := range session.Tools(t.Context(), nil) {
 		if err != nil {
@@ -1113,108 +1089,54 @@ components:
 	}
 }
 
-// timedOut is a transport whose every exchange runs out of time, as a host's response-header timeout ends one.
-type timedOut struct{}
+type roundTripFunc func(*http.Request) (*http.Response, error)
 
-func (timedOut) RoundTrip(*http.Request) (*http.Response, error) { return nil, os.ErrDeadlineExceeded }
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// requestlessTransport returns responses with a nil Request, as minimal http.RoundTripper implementations may.
-type requestlessTransport struct{}
-
-func (requestlessTransport) RoundTrip(*http.Request) (*http.Response, error) {
+// requestless returns responses with a nil Request, as minimal http.RoundTripper implementations may.
+var requestless = roundTripFunc(func(*http.Request) (*http.Response, error) {
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Header:     http.Header{"Content-Type": {"application/json"}},
 		Body:       io.NopCloser(strings.NewReader(`{"ok":true}`)),
 	}, nil
-}
+})
 
 func TestRequestlessTransportResponse(t *testing.T) {
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
-		"openapi": "3.1.0",
-		"info": {"title": "Ping", "version": "1"},
-		"servers": [{"url": "https://api.example.com"}],
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(`{
+		"openapi": "3.1.0", "info": {"title": "Ping", "version": "1"}, "servers": [{"url": "https://api.example.com"}],
 		"paths": {"/ping": {"get": {"operationId": "ping", "responses": {"200": {"description": "ok"}}}}}
 	}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	handler, err := compiled.Document.Handler(nil, requestlessTransport{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
-	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "ping"})
-	if err != nil || result.IsError {
+	session, _ := connect(t, compiled.Document, nil, requestless)
+	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "ping"}); err != nil || result.IsError {
 		t.Fatalf("CallTool(ping) = %+v, %v", result, err)
 	}
 }
 
 func TestECMA262PatternValidation(t *testing.T) {
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(`{
-		"openapi": "3.1.0",
-		"info": {"title": "Search", "version": "1"},
-		"servers": [{"url": "https://api.example.com"}],
-		"paths": {
-			"/search": {
-				"post": {
-					"operationId": "search",
-					"requestBody": {
-						"required": true,
-						"content": {
-							"application/json": {
-								"schema": {
-									"type": "object",
-									"patternProperties": {"^utm_(?!medium|tt_session$).+$": {"type": "string"}},
-									"additionalProperties": false
-								}
-							}
-						}
-					},
-					"responses": {"200": {"description": "ok"}}
-				}
-			}
-		}
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(`{
+		"openapi": "3.1.0", "info": {"title": "Search", "version": "1"}, "servers": [{"url": "https://api.example.com"}],
+		"paths": {"/search": {"post": {"operationId": "search",
+			"requestBody": {"required": true, "content": {"application/json": {"schema": {
+				"type": "object", "patternProperties": {"^utm_(?!medium|tt_session$).+$": {"type": "string"}}, "additionalProperties": false
+			}}}},
+			"responses": {"200": {"description": "ok"}}}}}
 	}`)})
-	if err != nil || len(compiled.Omitted) != 0 {
-		t.Fatalf("Compile() = omitted %v, err %v", compiled.Omitted, err)
+	if len(compiled.Omitted) != 0 {
+		t.Fatalf("Compile() omitted %v", compiled.Omitted)
 	}
-	handler, err := compiled.Document.Handler(nil, requestlessTransport{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(handler)
-	t.Cleanup(server.Close)
-	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: server.URL}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer session.Close()
+	session, _ := connect(t, compiled.Document, nil, requestless)
 	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      "search",
-		Arguments: map[string]any{"body": map[string]any{"utm_source": "web"}},
+		Name: "search", Arguments: map[string]any{"body": map[string]any{"utm_source": "web"}},
 	}); err != nil || result.IsError {
 		t.Fatalf("valid ECMA-262 property rejected: %+v, %v", result, err)
 	}
 	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
-		Name:      "search",
-		Arguments: map[string]any{"body": map[string]any{"utm_medium": "cpc"}},
+		Name: "search", Arguments: map[string]any{"body": map[string]any{"utm_medium": "cpc"}},
 	}); err != nil || !result.IsError {
 		t.Fatalf("disallowed lookahead property accepted: %+v, %v", result, err)
 	}
 }
-
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestCaller(t *testing.T) {
 	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
@@ -1224,11 +1146,8 @@ func TestCaller(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: fixture})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lookup := func(_ context.Context, name string) (string, bool) { return "test-key", name == "OM_X_WIDGET_KEY" }
+	compiled := mustCompile(t, om.OpenAPI{Data: fixture})
+	lookup := mapLookup(map[string]string{"OM_X_WIDGET_KEY": "test-key"})
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() != "https://us.example.test/v1/widgets/abc" || r.Header.Get("X-Widget-Key") != "test-key" {
 			t.Fatalf("unexpected request: %s %v", r.URL, r.Header)
@@ -1269,18 +1188,11 @@ paths:
   /upload: {post: {operationId: uploadMultipart, requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, properties: {meta: {type: object, properties: {id: {type: integer}}}, doc: {type: string, format: binary}}}, encoding: {meta: {contentType: application/vnd.api+json}, doc: {contentType: application/hal+json}}}}}}}
   /form: {post: {operationId: submitForm, requestBody: {required: true, content: {application/x-www-form-urlencoded: {schema: {type: object, properties: {meta: {type: object, properties: {id: {type: integer}}}}}, encoding: {meta: {contentType: application/vnd.api+json}}}}}}}
 `
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
-	if err != nil || len(compiled.Omitted) != 0 {
-		t.Fatalf("Compile: omitted=%v err=%v", compiled.Omitted, err)
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api)})
+	if len(compiled.Omitted) != 0 {
+		t.Fatalf("Compile omitted=%v", compiled.Omitted)
 	}
-	model, err := json.Marshal(compiled.Document)
-	var document om.Document
-	if err == nil {
-		err = json.Unmarshal(model, &document)
-	}
-	if again, mErr := json.Marshal(document); err != nil || mErr != nil || !bytes.Equal(again, model) || !bytes.HasPrefix(model, []byte(`{"openapi":2,`)) {
-		t.Fatalf("Document did not round-trip in format 2: %v %v", err, mErr)
-	}
+	document := roundTripDocument(t, compiled.Document, `{"openapi":2,`)
 	requests := make(chan *http.Request, 10)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
