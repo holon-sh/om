@@ -60,7 +60,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	if err != nil {
 		return rest.Operation{}, nil, err
 	}
-	auth, inputs, err := compileSecurity(builder.doc, builder.short, op)
+	auth, inputs, err := compileSecurity(builder, op)
 	if err != nil {
 		return rest.Operation{}, nil, err
 	}
@@ -94,7 +94,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
 	if op.RequestBody != nil && (op.RequestBody.Value.Required || method != http.MethodGet && method != http.MethodHead) {
 		body := op.RequestBody.Value
-		in, content := bodyContent(body.Content)
+		in, content := pickContent(body.Content, 5)
 		switch {
 		case content == nil:
 			return rest.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, *+json, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), rest.JSON, rest.Form, rest.Multipart)
@@ -193,17 +193,17 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
 }
 
-func bodyContent(content openapi3.Content) (rest.Location, *openapi3.MediaType) {
+func pickContent(content openapi3.Content, maxRank int) (rest.Location, *openapi3.MediaType) {
 	var chosen rest.Location
 	var media *openapi3.MediaType
-	best := -1
+	best := maxRank + 1
 	for _, key := range slices.Sorted(maps.Keys(content)) {
 		parsed, _, err := mime.ParseMediaType(key)
-		if err != nil {
+		if err != nil || content[key] == nil {
 			continue
 		}
 		in := rest.Location(parsed)
-		if r := rank(content[key], in); r >= 0 && (best < 0 || r < best) {
+		if r := rank(content[key], in); r >= 0 && r < best {
 			chosen, media, best = in, content[key], r
 		}
 	}
@@ -311,26 +311,22 @@ func multipartSchema(schema *openapi3.SchemaRef, encodings openapi3.Encodings) (
 	form := *schema.Value
 	form.Properties = maps.Clone(form.Properties)
 	partSchema := func(prop *openapi3.SchemaRef, in rest.Location) *openapi3.SchemaRef {
+		value := *prop.Value
 		switch {
 		case rest.IsJSON(in):
-			value := *prop.Value
 			value.Type, value.Format = nil, ""
-			return &openapi3.SchemaRef{Value: &value}
 		case rest.Textual(in):
-			value := *prop.Value
 			value.Type, value.Format = &openapi3.Types{"string"}, ""
-			return &openapi3.SchemaRef{Value: &value}
+		default:
+			return encoded(prop, in)
 		}
-		return encoded(prop, in)
+		return &openapi3.SchemaRef{Value: &value}
 	}
 	for name, property := range form.Properties {
 		in := rest.Location("application/octet-stream")
 		if encoding := encodings[name]; encoding != nil && encoding.ContentType != "" {
-			if media, _, err := mime.ParseMediaType(encoding.ContentType); err == nil {
-				in = rest.Location(media)
-			} else {
-				in = rest.Location(encoding.ContentType)
-			}
+			media, _, _ := mime.ParseMediaType(encoding.ContentType)
+			in = rest.Location(cmp.Or(media, encoding.ContentType))
 		}
 		switch items := property.Value.Items; {
 		case raw(property):
@@ -358,7 +354,8 @@ func destination(credential core.Credential) string {
 	return string(key.In) + " " + key.Name
 }
 
-func compileSecurity(doc *openapi3.T, short map[string]bool, op *openapi3.Operation) (core.Security, []core.Need, error) {
+func compileSecurity(builder schemaBuilder, op *openapi3.Operation) (core.Security, []core.Need, error) {
+	doc := builder.doc
 	requirements := doc.Security
 	if op.Security != nil {
 		requirements = *op.Security
@@ -377,7 +374,7 @@ func compileSecurity(doc *openapi3.T, short map[string]bool, op *openapi3.Operat
 			if ref == nil {
 				break
 			}
-			value, needed := compileScheme(name, ref.Value, requirement[name], short[name])
+			value, needed := compileScheme(name, ref.Value, requirement[name], builder.short[name], builder.issuers[name])
 			if value == nil || slices.ContainsFunc(auth, func(c core.Credential) bool { return destination(c) == destination(value) }) {
 				break
 			}
@@ -400,12 +397,12 @@ func compileSecurity(doc *openapi3.T, short map[string]bool, op *openapi3.Operat
 // [OAuth 2.0]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-oauth2-metadata-url
 // [OpenID Connect]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-open-id-connect-url
 // [security requirement]: https://spec.openapis.org/oas/v3.2.0.html#security-requirement-object
-func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string, short bool) (core.Credential, []core.Need) {
+func compileScheme(name string, scheme *openapi3.SecurityScheme, scopes []string, short bool, discovered string) (core.Credential, []core.Need) {
 	cred, needs := credential(name, scheme, short)
 	if scheme.Type == "oauth2" || scheme.Type == "openIdConnect" {
 		metadata, _ := scheme.Extensions["oauth2MetadataUrl"].(string)
-		server, ok := issuer(cmp.Or(scheme.OpenIdConnectUrl, metadata))
-		if !ok {
+		server := cmp.Or(discovered, issuer(cmp.Or(scheme.OpenIdConnectUrl, metadata)))
+		if server == "" {
 			return nil, nil
 		}
 		needs[0].Authorization = &core.Authorization{Issuer: server, Scopes: scopes}
@@ -469,17 +466,19 @@ func shortSchemes(doc *openapi3.T) map[string]bool {
 // [RFC 8414 §3.1]: https://www.rfc-editor.org/rfc/rfc8414.html#section-3.1
 // [OpenID Connect Discovery 1.0 §4]: https://openid.net/specs/openid-connect-discovery-1_0.html#ProviderConfig
 // [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
-func issuer(location string) (string, bool) {
+func issuer(location string) string {
 	address, err := url.Parse(location)
 	if err != nil || address.Scheme != "https" {
-		return "", false
+		return ""
 	}
 	origin, path := address.Scheme+"://"+address.Host, address.EscapedPath()
 	if suffix, inserted := strings.CutPrefix(path, "/.well-known/oauth-authorization-server"); inserted && (suffix == "" || suffix[0] == '/') {
-		return origin + suffix, true
+		return origin + suffix
 	}
-	suffix, appended := strings.CutSuffix(path, "/.well-known/openid-configuration")
-	return origin + suffix, appended
+	if suffix, appended := strings.CutSuffix(path, "/.well-known/openid-configuration"); appended {
+		return origin + suffix
+	}
+	return ""
 }
 
 // resultSchema is the type of an operation's result: the union of the JSON schemas (application/json or concrete +json
@@ -532,7 +531,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 			}
 			described[in] = append(described[in], text)
 		}
-		media := jsonContent(content)
+		_, media := pickContent(content, 1)
 		if media == nil {
 			untyped = true
 			continue
@@ -568,21 +567,54 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 	return union[0], texts, nil
 }
 
-// jsonContent returns the preferred JSON MediaType in content: application/json first, else the first concrete +json
-// media type in sorted key order.
-func jsonContent(content openapi3.Content) *openapi3.MediaType {
-	var chosen *openapi3.MediaType
-	for _, key := range slices.Sorted(maps.Keys(content)) {
-		media, _, err := mime.ParseMediaType(key)
-		if err != nil {
+var genericEvent = map[string]any{
+	"type":     "object",
+	"required": []any{"data"},
+	"properties": map[string]any{
+		"data":  map[string]any{"type": "string"},
+		"event": map[string]any{"type": "string"},
+		"id":    map[string]any{"type": "string"},
+	},
+}
+
+func eventStream(builder schemaBuilder, item *openapi3.PathItem, op *openapi3.Operation, method, path string) (event *rest.Subscription, isTool bool, needs []core.Need, err error) {
+	var payload any
+	responses := op.Responses.Map()
+	for _, status := range slices.Sorted(maps.Keys(responses)) {
+		content := responses[status].Value.Content
+		if !strings.HasPrefix(status, "2") {
 			continue
 		}
-		switch in := rest.Location(media); {
-		case in == rest.JSON:
-			return content[key]
-		case chosen == nil && rest.IsJSON(in):
-			chosen = content[key]
+		isTool = isTool || len(content) != 0 && !onlyStream(content)
+		media := content[core.EventStream]
+		if media == nil {
+			continue
 		}
+		var itemSchema any = genericEvent
+		if media.ItemSchema != nil {
+			if itemSchema, err = builder.convert(media.ItemSchema); err != nil {
+				return nil, false, nil, fmt.Errorf("response %s: %w", status, err)
+			}
+		}
+		if payload != nil && !reflect.DeepEqual(payload, itemSchema) {
+			return nil, false, nil, fmt.Errorf("response %s describes another event stream than an earlier 2xx response", status)
+		}
+		payload = itemSchema
 	}
-	return chosen
+	if payload == nil {
+		return nil, true, nil, nil
+	}
+	sent, needs, err := compileOperation(builder, item, op, method, path, "last-event-id")
+	if err != nil {
+		return nil, false, nil, err
+	}
+	payloadSchema, err := json.Marshal(payload)
+	return &rest.Subscription{
+		EventType: core.EventType{Name: sent.Name, Description: sent.Description, InputSchema: sent.InputSchema, PayloadSchema: payloadSchema},
+		Server:    sent.Server, Path: path, Parameters: sent.Parameters, Security: sent.Security,
+	}, isTool, needs, err
+}
+
+func onlyStream(content openapi3.Content) bool {
+	return len(content) == 1 && content[core.EventStream] != nil
 }

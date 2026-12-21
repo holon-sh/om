@@ -14,33 +14,33 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-// discoverIssuers sets [oauth2MetadataUrl] on each OAuth 2.0 scheme in doc that lacks one, which every OpenAPI version
-// before 3.2 does. A scheme's flows name its authorization server's endpoints, as [relative references] resolved against
-// server. Its issuer is the origin or a parent path of an endpoint whose metadata, fetched through transport as an MCP
-// client finds it ([MCP authorization server metadata discovery]), states that issuer ([RFC 8414 §3.3]) and every
-// endpoint the flows name ([RFC 8414 §2]).
+// discoverIssuers finds the issuer for each OAuth 2.0 scheme in doc that lacks [oauth2MetadataUrl], which every OpenAPI
+// version before 3.2 does. A scheme's flows name its authorization server's endpoints, as [relative references]
+// resolved against server. Its issuer is the origin or a parent path of an endpoint whose metadata, fetched through
+// transport as an MCP client finds it ([MCP authorization server metadata discovery]), states that issuer
+// ([RFC 8414 §3.3]) and every endpoint the flows name ([RFC 8414 §2]).
 //
 // [oauth2MetadataUrl]: https://spec.openapis.org/oas/v3.2.0.html#security-scheme-oauth2-metadata-url
 // [relative references]: https://spec.openapis.org/oas/v3.2.0.html#relative-references-in-api-urls
 // [MCP authorization server metadata discovery]: https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization#authorization-server-metadata-discovery
 // [RFC 8414 §3.3]: https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3
 // [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
-func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transport http.RoundTripper) {
+func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transport http.RoundTripper) map[string]string {
 	if transport == nil || doc.Components == nil {
-		return
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, core.DocumentTimeout)
 	defer cancel()
 	client := &http.Client{Transport: transport}
 	metadata := map[string]*oauthex.AuthServerMeta{}
+	discovered := map[string]string{}
 	schemes := doc.Components.SecuritySchemes
 	for _, name := range slices.Sorted(maps.Keys(schemes)) {
 		ref := schemes[name]
 		if ref == nil || ref.Value == nil || ref.Value.Type != "oauth2" || ref.Value.Flows == nil || ref.Value.Extensions["oauth2MetadataUrl"] != nil {
 			continue
 		}
-		scheme := ref.Value
-		endpoints, ok := flowEndpoints(scheme.Flows, server)
+		endpoints, ok := flowEndpoints(ref.Value.Flows, server)
 		if !ok {
 			continue
 		}
@@ -55,16 +55,11 @@ func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transp
 				(endpoints.token != nil && endpoints.token.String() != found.TokenEndpoint) {
 				continue
 			}
-			if scheme.Extensions == nil {
-				scheme.Extensions = map[string]any{}
-			}
-			// RFC 8414 §3.1 inserts /.well-known/oauth-authorization-server between host and path; issuer() inverts this
-			// losslessly, including a trailing slash when the metadata states one.
-			u, _ := url.Parse(found.Issuer)
-			scheme.Extensions["oauth2MetadataUrl"] = u.Scheme + "://" + u.Host + "/.well-known/oauth-authorization-server" + u.EscapedPath()
+			discovered[name] = found.Issuer
 			break
 		}
 	}
+	return discovered
 }
 
 // endpoints are the parsed, absolute https URLs of the authorization and token endpoints a scheme's flows name.

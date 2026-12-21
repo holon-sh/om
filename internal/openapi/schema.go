@@ -19,6 +19,7 @@ type schemaBuilder struct {
 	location    *url.URL
 	server      string
 	short       map[string]bool
+	issuers     map[string]string
 	definitions map[string]any
 	added       *[]string
 }
