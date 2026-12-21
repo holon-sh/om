@@ -75,7 +75,7 @@ func (s *subscription) poll(ctx context.Context, upstream Upstream, deliver bool
 	for next, err := range stream {
 		if err != nil {
 			if errors.Is(err, Oversized) && len(result.Events) == 0 {
-				return nil, eventsError(codeResourceExhausted, string(Oversized), map[string]string{"limit": "eventSize"})
+				return nil, oversizedError
 			}
 			break
 		}

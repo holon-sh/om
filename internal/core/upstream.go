@@ -10,8 +10,13 @@ import (
 	"iter"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
+	"regexp"
+	"runtime"
+	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -229,3 +234,49 @@ func Join(pairs []Pair, delimiter string) string {
 func set(pairs []Pair, name, value string) []Pair {
 	return append(slices.DeleteFunc(pairs, func(p Pair) bool { return p.Name == name }), Pair{name, value})
 }
+
+var dnsLabel = regexp.MustCompile(`(?i)^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// CheckServer refuses an API server om will not send requests to: anything but an https URL with a host and without
+// credentials, a query or a fragment, whose port is between 1 and 65535 and whose hostname is an IP address or DNS
+// labels. hostname and port are the address's with its server variables filled with their defaults. The error reads
+// after the server's name in its source, such as "OpenAPI server".
+func CheckServer(address *url.URL, hostname, port string) error {
+	if address.Scheme != "https" || address.Hostname() == "" || address.User != nil ||
+		address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
+		return errors.New("must be an HTTPS URL without credentials, query or fragment")
+	}
+	if port != "" {
+		if number, err := strconv.ParseUint(port, 10, 16); err != nil || number == 0 {
+			return errors.New("port must be between 1 and 65535")
+		}
+	}
+	if _, err := netip.ParseAddr(hostname); err != nil && (len(hostname) > 253 || slices.ContainsFunc(strings.Split(hostname, "."), func(l string) bool { return !dnsLabel.MatchString(l) })) {
+		return errors.New("has an invalid hostname")
+	}
+	return nil
+}
+
+// SetUserAgent names om in header's [User-Agent], unless header already has one. It leaves header alone in a browser,
+// which names itself and, in WebKit, sends a CORS preflight for a request whose User-Agent is set.
+//
+// [User-Agent]: https://www.rfc-editor.org/rfc/rfc9110.html#section-10.1.5
+func SetUserAgent(header http.Header) {
+	if _, set := header["User-Agent"]; !set && runtime.GOOS != "js" {
+		header.Set("User-Agent", userAgent)
+	}
+}
+
+// userAgent is om's product, with the version of its module when the build knows it. om is the main module or, in a
+// library host, a dependency.
+var userAgent = func() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, module := range append(info.Deps, &info.Main) {
+			version, known := strings.CutPrefix(cmp.Or(module.Replace, module).Version, "v")
+			if module.Path == "github.com/holon-sh/om" && known {
+				return "om/" + version
+			}
+		}
+	}
+	return "om"
+}()

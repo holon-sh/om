@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/holon-sh/om/internal/schema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // listing is what tools/list and events/list show of a catalog's schemas, kept as normalized as the catalog. A tool's or
@@ -39,11 +40,18 @@ type listedSchema struct {
 // standalone is the catalog's i-th operation as a tool whose schemas carry the definitions they reach as local $defs,
 // pruned for their direction: readOnly properties are not required of arguments, writeOnly properties are not required
 // of results.
-func (c *Catalog) standalone(i int) (Tool, error) {
-	t := c.Operations[i].Listing()
+func (c *Catalog) standalone(i int) (*mcp.Tool, int, error) {
+	o := c.Operations[i]
+	t := o.Listing()
 	var err error
-	t.InputSchema, t.OutputSchema, err = c.schemas(i)
-	return t, err
+	if t.InputSchema, t.OutputSchema, err = c.schemas(i); err != nil {
+		return nil, 0, err
+	}
+	tool := &mcp.Tool{Name: t.Name, Title: t.Title, Description: t.Description, InputSchema: t.InputSchema, Annotations: o.Annotations()}
+	if t.OutputSchema != nil {
+		tool.OutputSchema = t.OutputSchema
+	}
+	return tool, len(t.Name) + len(t.Title) + len(t.Description) + len(t.InputSchema) + len(t.OutputSchema), nil
 }
 
 // schemas are the i-th of the catalog's operations and then its event types' standalone schemas, pruned as standalone
@@ -70,33 +78,39 @@ func (l *listing) assemble(s schemas, i int) (json.RawMessage, error) {
 	}
 	definitions := map[string]json.RawMessage{}
 	_ = walk(l.references, listed.references, func(name string) (bool, error) {
-		_, carried := definitions[name]
 		definitions[name] = s.forms[name]
-		return !carried, nil
+		return true, nil
 	})
-	fields := make(map[string]any, len(members)+1)
-	for name, member := range members {
-		fields[name] = member
+	defs, err := json.Marshal(definitions)
+	if err != nil {
+		return nil, err
 	}
-	fields["$defs"] = definitions
-	return json.Marshal(fields)
+	members["$defs"] = defs
+	return json.Marshal(members)
 }
 
-// walk enters each of names and, when enter says it is new, the definitions it references, depth first: the order
+// walk enters each unseen name and, when visit returns true, the definitions it references, depth first: the order
 // [schema.Reach] meets them in.
-func walk(references map[string][]string, names []string, enter func(name string) (bool, error)) error {
-	for _, name := range names {
-		entered, err := enter(name)
-		if err != nil {
-			return err
-		}
-		if entered {
-			if err := walk(references, references[name], enter); err != nil {
+func walk(references map[string][]string, names []string, visit func(name string) (bool, error)) error {
+	seen := map[string]bool{}
+	var step func([]string) error
+	step = func(names []string) error {
+		for _, name := range names {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if deeper, err := visit(name); err != nil {
 				return err
+			} else if deeper {
+				if err := step(references[name]); err != nil {
+					return err
+				}
 			}
 		}
+		return nil
 	}
-	return nil
+	return step(names)
 }
 
 func (c *Catalog) list() *listing {
@@ -142,12 +156,7 @@ func (l *lister) add(root json.RawMessage) listedSchema {
 	// A page counts a result's root and the definitions it reaches as the model stores them, in the order a walk meets
 	// them. Past a page it is not listed, and the walk decodes nothing more.
 	left := pageBytes - len(root)
-	seen := map[string]bool{}
 	err = walk(l.references, own, func(name string) (bool, error) {
-		if seen[name] {
-			return false, nil
-		}
-		seen[name] = true
 		if left -= len(l.catalog.Definitions[name]); l.result && left < 0 {
 			return false, nil
 		}
