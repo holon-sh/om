@@ -248,6 +248,11 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 		heartbeat.Reset(s.heartbeat)
 		return s.notify(w, n) == nil
 	}
+	fail := func(method string, refusal *jsonrpc.Error) {
+		if send(notification{method, map[string]any{"error": refusal}}) {
+			_ = s.end(w)
+		}
+	}
 	if !send(notification{"active", map[string]any{"cursor": s.at, "truncated": s.truncated, "heartbeatMs": s.heartbeat.Milliseconds()}}) {
 		return
 	}
@@ -263,9 +268,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 			if refusal.Code == codeForbidden {
 				method = "terminated"
 			}
-			if send(notification{method, map[string]any{"error": refusal}}) {
-				_ = s.end(w)
-			}
+			fail(method, refusal)
 			return
 		case next, open := <-reads:
 			switch {
@@ -273,10 +276,7 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 				_ = s.end(w)
 				return
 			case errors.Is(next.err, Oversized):
-				exhausted := eventsError(codeResourceExhausted, string(Oversized), map[string]string{"limit": "eventSize"})
-				if send(notification{"terminated", map[string]any{"error": exhausted}}) {
-					_ = s.end(w)
-				}
+				fail("terminated", oversizedError)
 				return
 			case next.err != nil:
 				return
@@ -346,7 +346,7 @@ func (s *subscription) occurred(next dispatched) (message *notification, complet
 	case errors.Is(err, io.EOF):
 		return nil, true
 	case err != nil:
-		return failed(refusalOf(err)), false
+		return &notification{"error", map[string]any{"error": upstreamError(refusalOf(err))}}, false
 	case occurrence == nil:
 		return nil, false
 	}
@@ -368,10 +368,6 @@ func (s *subscription) occurrence(next dispatched) (map[string]any, error) {
 		return nil, Refusal(fmt.Sprintf("The upstream event does not match the event type's payload schema: %v", err))
 	}
 	return map[string]any{"eventId": cmp.Or(next.ID, rand.Text()), "name": s.event.Listing().Name, "timestamp": at.UTC(), "data": data}, nil
-}
-
-func failed(reason Refusal) *notification {
-	return &notification{"error", map[string]any{"error": upstreamError(reason)}}
 }
 
 func (s *subscription) advance(at time.Time, cursor string) {

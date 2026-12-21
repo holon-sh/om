@@ -116,6 +116,8 @@ func unsupported(mode string) *jsonrpc.Error {
 	return eventsError(codeUnsupported, "Unsupported delivery mode", map[string]string{"feature": "deliveryMode", "value": mode})
 }
 
+var oversizedError = eventsError(codeResourceExhausted, string(Oversized), map[string]string{"limit": "eventSize"})
+
 func (c *Catalog) offerEvents(server *mcp.Server, s streams) error {
 	refuse := func(method string, refusal *jsonrpc.Error) error {
 		return mcp.AddReceivingCustomMethod(server, method, func(context.Context, *mcp.ServerSession, *streamParams) (*admitted, error) {
