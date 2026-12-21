@@ -2,7 +2,6 @@ package om_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,10 +23,7 @@ func TestCompile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: data})
-	if err != nil {
-		t.Fatal(err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: data})
 	document, omitted := compiled.Document, compiled.Omitted
 	if document.Title != "Widgets" || document.Version != "1" {
 		t.Fatalf("wrong identity: %s, %s", document.Title, document.Version)
@@ -157,10 +153,7 @@ components:
 		t.Fatal(err)
 	}
 	transport := server.Client().Transport
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
-	if err != nil {
-		t.Fatal(err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
 	if len(compiled.Omitted) != 0 {
 		t.Fatalf("omitted %v", compiled.Omitted)
 	}
@@ -435,46 +428,11 @@ servers:
     variables:
       api-key: {default: eu}
 %s`, test.doc)
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(document), Transport: oauthMetadata})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var omitted []string
-			for _, omission := range compiled.Omitted {
-				omitted = append(omitted, omission.Operation)
-			}
-			if !slices.Equal(omitted, []string{test.omitted}) {
+			compiled := mustCompile(t, om.OpenAPI{Data: []byte(document), Transport: oauthMetadata})
+			if omitted := omittedOps(compiled); !slices.Equal(omitted, []string{test.omitted}) {
 				t.Fatalf("omitted %q, want [%q]", omitted, test.omitted)
 			}
 		})
-	}
-}
-
-func TestInputNames(t *testing.T) {
-	const api = `openapi: 3.2.0
-info: {title: Test, version: '1'}
-servers: [{url: 'https://api.example.test'}]
-paths:
-  /items:
-    get:
-      security: [{basic: []}]
-  /other:
-    get:
-      servers: [{url: 'https://{username}.example.test', variables: {username: {default: me}}}]
-components:
-  securitySchemes:
-    basic: {type: http, scheme: basic}
-`
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var inputs []string
-	for _, input := range compiled.Document.Inputs {
-		inputs = append(inputs, input.Name)
-	}
-	if want := []string{"OM_BASIC_PASSWORD", "OM_BASIC_USERNAME", "OM_USERNAME"}; !slices.Equal(inputs, want) {
-		t.Fatalf("inputs %q, want %q", inputs, want)
 	}
 }
 
@@ -488,7 +446,7 @@ paths:
       security: [{sign-in: [items.read]}]
     post:
       security: [{sign-in: [items.write]}]
-components:
+%scomponents:
   securitySchemes:
     sign-in: %s
 `
@@ -497,31 +455,32 @@ components:
 	}
 	accessToken := map[string]string{"OM_TOKEN": "access-token"}
 	basic := []om.Input{{Name: "OM_PASSWORD"}, {Name: "OM_USERNAME"}}
+	me := "me"
 	for _, test := range []struct {
-		name, scheme string
-		inputs       []om.Input
-		values       map[string]string
-		sent         string
+		name, extraPath, scheme string
+		inputs                  []om.Input
+		values                  map[string]string
+		sent                    string
 	}{
-		{"OAuth 2.0", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
+		{"OAuth 2.0", "", `{type: oauth2, oauth2MetadataUrl: 'https://as.example.test/.well-known/oauth-authorization-server/tenant', flows: {}}`,
 			oauth("https://as.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"OAuth 2.0, discovered", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}`,
+		{"OAuth 2.0, discovered", "", `{type: oauth2, flows: {authorizationCode: {authorizationUrl: 'https://auth.example.test/authorize', tokenUrl: 'https://as.example.test/oauth/token', scopes: {}}}}`,
 			oauth("https://as.example.test"), accessToken, "Bearer access-token"},
-		{"OAuth 2.0, discovered at parent path", `{type: oauth2, flows: {implicit: {authorizationUrl: '/login/oauth/authorize', scopes: {}}, authorizationCode: {authorizationUrl: 'https://api.example.test/login/oauth/authorize', tokenUrl: '/login/oauth/token', scopes: {}}}}`,
+		{"OAuth 2.0, discovered at parent path", "", `{type: oauth2, flows: {implicit: {authorizationUrl: '/login/oauth/authorize', scopes: {}}, authorizationCode: {authorizationUrl: 'https://api.example.test/login/oauth/authorize', tokenUrl: '/login/oauth/token', scopes: {}}}}`,
 			oauth("https://api.example.test/login/oauth/"), accessToken, "Bearer access-token"},
-		{"OpenID Connect", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
+		{"OpenID Connect", "", `{type: openIdConnect, openIdConnectUrl: 'https://id.example.test/tenant/.well-known/openid-configuration'}`,
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
-		{"Basic, password not set", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, "Basic a2V5Og=="},
-		{"Bearer, beside another declared scheme that sends a token", `{type: http, scheme: bearer}
+		{"Basic, password not set", "", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, "Basic a2V5Og=="},
+		{"Basic, beside a server variable named username", "  /other:\n    get:\n      servers: [{url: 'https://{username}.example.test', variables: {username: {default: me}}}]\n",
+			`{type: http, scheme: basic}`, []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}, {Name: "OM_USERNAME", Default: &me}},
+			map[string]string{"OM_SIGN_IN_USERNAME": "key"}, "Basic a2V5Og=="},
+		{"Bearer, beside another declared scheme that sends a token", "", `{type: http, scheme: bearer}
     admin: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "token"}, "Bearer token"},
-		{"API key, beside a scheme named like it", `{type: apiKey, name: Authorization, in: header}
+		{"API key, beside a scheme named like it", "", `{type: apiKey, name: Authorization, in: header}
     authorization: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "key"}, "key"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.scheme)), Transport: oauthMetadata})
-			if err != nil {
-				t.Fatal(err)
-			}
+			compiled := mustCompile(t, om.OpenAPI{Data: []byte(fmt.Sprintf(api, test.extraPath, test.scheme)), Transport: oauthMetadata})
 			document := compiled.Document
 			if !reflect.DeepEqual(document.Inputs, test.inputs) {
 				t.Fatalf("inputs %+v, want %+v", document.Inputs, test.inputs)
@@ -531,27 +490,15 @@ components:
 			}))
 			defer upstream.Close()
 			document.Server = upstream.URL
-			lookup := func(_ context.Context, name string) (string, bool) {
-				value, set := test.values[name]
-				return value, set
-			}
-			session, _ := connect(t, document, lookup, upstream.Client().Transport)
-			called := 0
-			for tool, err := range session.Tools(t.Context(), nil) {
-				if err != nil {
-					t.Fatal(err)
-				}
-				called++
-				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: tool.Name})
+			session, _ := connect(t, document, mapLookup(test.values), upstream.Client().Transport)
+			for _, name := range []string{"get_items", "post_items"} {
+				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
 				if err != nil || result.IsError != (test.sent == "") {
-					t.Fatalf("%s: %+v, %v", tool.Name, result, err)
+					t.Fatalf("%s: %+v, %v", name, result, err)
 				}
 				if got := result.Content[0].(*mcp.TextContent).Text; !result.IsError && got != test.sent {
-					t.Fatalf("%s sent Authorization %q, want %q", tool.Name, got, test.sent)
+					t.Fatalf("%s sent Authorization %q, want %q", name, got, test.sent)
 				}
-			}
-			if called != 2 {
-				t.Fatalf("called %d tools, want both operations", called)
 			}
 		})
 	}
@@ -643,10 +590,7 @@ components:
     Job: {type: object, properties: {id: {type: integer}}}
     Error: {type: object, properties: {message: {type: string}}}
 `
-	compiled, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(api)})
-	if err != nil {
-		t.Fatal(err)
-	}
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api)})
 	tools, err := compiled.Document.Tools("")
 	if err != nil {
 		t.Fatal(err)
