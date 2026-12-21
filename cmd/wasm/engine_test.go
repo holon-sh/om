@@ -41,18 +41,34 @@ func resumeStep(t *testing.T, e *Engine, req resumeRequest) stepResponse {
 	return decodeStep(t, e.Resume(encodeFrame(meta, req.Body)))
 }
 
+func compileSpec(t *testing.T, e *Engine, data []byte) uint64 {
+	t.Helper()
+	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, data)
+	if compiled.State != "done" {
+		t.Fatalf("compile_openapi: %+v", compiled)
+	}
+	return uint64(compiled.Result.(map[string]any)["document"].(float64))
+}
+
+func mcpHeaders(version string, extra ...string) map[string][]string {
+	h := map[string][]string{
+		"Content-Type":         {"application/json"},
+		"Accept":               {"application/json, text/event-stream"},
+		"MCP-Protocol-Version": {version},
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		h[extra[i]] = []string{extra[i+1]}
+	}
+	return h
+}
+
 func TestABIDocumentLifecycleAndCall(t *testing.T) {
 	fixture, err := os.ReadFile("../../testdata/widgets.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	e := NewEngine()
-
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, fixture)
-	if compiled.State != "done" {
-		t.Fatalf("compile_openapi: %+v", compiled)
-	}
-	origID := uint64(compiled.Result.(map[string]any)["document"].(float64))
+	origID := compileSpec(t, e, fixture)
 
 	dumped := callStep(t, e, map[string]any{"op": "document_json", "document": origID}, nil)
 	if dumped.State != "done" || len(dumped.Body) == 0 {
@@ -104,20 +120,10 @@ func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 func TestABIHandleMCPStreamingEvents(t *testing.T) {
 	spec := []byte(`{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}`)
 	e := NewEngine()
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, spec)
-	if compiled.State != "done" {
-		t.Fatalf("compile_openapi: %+v", compiled)
-	}
-	docID := uint64(compiled.Result.(map[string]any)["document"].(float64))
+	docID := compileSpec(t, e, spec)
 
 	streamBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"updates","arguments":{}}}`)
-	headers := map[string][]string{
-		"Content-Type":         {"application/json"},
-		"Accept":               {"application/json, text/event-stream"},
-		"MCP-Protocol-Version": {"2026-07-28"},
-		"Mcp-Method":           {"events/stream"},
-		"Mcp-Name":             {"updates"},
-	}
+	headers := mcpHeaders("2026-07-28", "Mcp-Method", "events/stream", "Mcp-Name", "updates")
 
 	// Non-streaming handle_mcp refuses what reads the API's event stream immediately (via header or legacy JSON-RPC body).
 	for _, method := range []string{"events/stream", "events/poll"} {
@@ -165,16 +171,8 @@ func TestABIHandleMCPLegacyAndSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := NewEngine()
-	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, fixture)
-	if compiled.State != "done" {
-		t.Fatalf("compile_openapi: %+v", compiled)
-	}
-	docID := uint64(compiled.Result.(map[string]any)["document"].(float64))
-	hdrs := map[string][]string{
-		"Content-Type":         {"application/json"},
-		"Accept":               {"application/json, text/event-stream"},
-		"MCP-Protocol-Version": {"2025-11-25"},
-	}
+	docID := compileSpec(t, e, fixture)
+	hdrs := mcpHeaders("2025-11-25")
 
 	// Legacy 2025 client tools/call reaches upstream and returns the tool result.
 	step := callStep(t, e, map[string]any{
