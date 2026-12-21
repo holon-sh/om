@@ -1,6 +1,7 @@
 package discover_test
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -144,6 +145,10 @@ func fixture(t *testing.T, name string) reply {
 	return reply{contentType: profile, body: string(data)}
 }
 
+// TestOffers covers description sniffing, Link headers, API catalogs (including the informative examples of
+// [RFC 9727 Appendix A]), redirects, budgets, and fallback entry documents.
+//
+// [RFC 9727 Appendix A]: https://www.rfc-editor.org/rfc/rfc9727.html#appendix-A
 func TestOffers(t *testing.T) {
 	var crowded []string
 	for i := range 20 {
@@ -307,6 +312,36 @@ func TestGet(t *testing.T) {
 	for _, path := range []string{"/missing", "/huge"} {
 		if _, _, err := discover.Get(t.Context(), s, target(t, a+path)); err == nil {
 			t.Errorf("Get(%s) succeeded", path)
+		}
+	}
+}
+
+func TestParseTargetRefuses(t *testing.T) {
+	for _, raw := range []string{
+		"http://api.example.test",
+		"https://user:secret@api.example.test",
+		"https://api.example.test/#top",
+		"https:///v1",
+		"https://api.example.test/%zz",
+	} {
+		if _, err := discover.ParseTarget(raw); err == nil {
+			t.Errorf("ParseTarget(%q) succeeded", raw)
+		}
+	}
+}
+
+func TestRead(t *testing.T) {
+	const limit = 32 << 20
+	for _, test := range []struct {
+		size int
+		ok   bool
+	}{
+		{limit, true},
+		{limit + 1, false},
+	} {
+		data, err := discover.Read(bytes.NewReader(make([]byte, test.size)))
+		if ok := err == nil; ok != test.ok || ok && len(data) != test.size {
+			t.Errorf("Read(%d bytes) = %d bytes, %v", test.size, len(data), err)
 		}
 	}
 }

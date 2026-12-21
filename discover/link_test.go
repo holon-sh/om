@@ -3,7 +3,6 @@ package discover
 import (
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strconv"
 	"testing"
@@ -88,38 +87,6 @@ func TestLinksetMalformed(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			if links := linkset(base, []byte(test.body)); links != nil {
 				t.Fatalf("parsed a malformed linkset: %q", render(links))
-			}
-		})
-	}
-}
-
-// TestLinksetRFC9727 parses the informative examples of [RFC 9727 Appendix A].
-//
-// [RFC 9727 Appendix A]: https://www.rfc-editor.org/rfc/rfc9727.html#appendix-A
-func TestLinksetRFC9727(t *testing.T) {
-	const catalog = "https://www.example.com/.well-known/api-catalog"
-	for _, test := range []struct {
-		file string
-		want []string
-	}{
-		{"rfc9727-a1.json", []string{
-			"https://developer.example.com/apis/foo_api https://developer.example.com/apis/foo_api/spec",
-			"https://developer.example.com/apis/bar_api https://developer.example.com/apis/bar_api/spec",
-			"https://apis.example.net/apis/cantona_api https://apis.example.net/apis/cantona_api/spec",
-		}},
-		{"rfc9727-a2.json", []string{
-			catalog + " https://developer.example.com/apis/foo_api",
-			catalog + " https://developer.example.com/apis/bar_api",
-			catalog + " https://developer.example.com/apis/cantona_api",
-		}},
-	} {
-		t.Run(test.file, func(t *testing.T) {
-			body, err := os.ReadFile("testdata/" + test.file)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := render(linkset(base, body)); !slices.Equal(got, test.want) {
-				t.Fatalf("got %q, want %q", got, test.want)
 			}
 		})
 	}
