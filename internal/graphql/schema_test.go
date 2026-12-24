@@ -162,9 +162,10 @@ func TestVariablesSchema(t *testing.T) {
 			"flag":   {"type": "boolean", "description": "Included when true."}}}`,
 	}} {
 		t.Run(test.name, func(t *testing.T) {
-			input, definitions := variablesSchema(api, parse(t, api, test.operation))
-			if len(definitions) != 0 {
-				input["$defs"] = definitions
+			inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
+			input := variablesSchema(inputs, parse(t, api, test.operation))
+			if len(inputs.definitions) != 0 {
+				input["$defs"] = inputs.definitions
 			}
 			compiled := check(t, input, test.want)
 			validates(t, compiled, test.accept, test.reject)
@@ -526,9 +527,10 @@ query Viewer("How many repositories, at most 100." $count: Int = 10) {
   }
 }`)
 
-	input, definitions := variablesSchema(api, operation)
-	if len(definitions) != 0 {
-		t.Errorf("definitions: %v", definitions)
+	inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
+	input := variablesSchema(inputs, operation)
+	if len(inputs.definitions) != 0 {
+		t.Errorf("definitions: %v", inputs.definitions)
 	}
 	check(t, input, `{"type": "object", "additionalProperties": false, "properties": {
 		"count": {"description": "How many repositories, at most 100.", "type": "integer", `+int32Schema+`, "default": 10}}}`)

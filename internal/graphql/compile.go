@@ -63,11 +63,9 @@ func Draft(source Source) (core.Draft, error) {
 		Title: server.Host, Description: strings.Clone(api.Description), Server: server.String(),
 		Inputs: source.Needs, Definitions: map[string]json.RawMessage{}, Omitted: omitted,
 	}
+	inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
 	for _, o := range kept {
-		input, definitions := variablesSchema(api, o.definition)
-		for name, definition := range definitions {
-			draft.Definitions[name] = json.RawMessage(marshal(definition))
-		}
+		input := variablesSchema(inputs, o.definition)
 		tool := core.Tool{
 			Name: o.definition.Name, Description: describe(o.definition),
 			InputSchema: json.RawMessage(marshal(input)), OutputSchema: json.RawMessage(marshal(resultSchema(api, o.definition))),
@@ -86,6 +84,9 @@ func Draft(source Source) (core.Draft, error) {
 			Value: Operation{Tool: tool, Document: o.document, Security: source.Security},
 			Where: label(o.definition),
 		})
+	}
+	for name, definition := range inputs.definitions {
+		draft.Definitions[name] = json.RawMessage(marshal(definition))
 	}
 	return draft, nil
 }

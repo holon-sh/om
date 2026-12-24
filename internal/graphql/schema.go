@@ -20,8 +20,8 @@ import (
 // its nodes, such as FragmentSpread.Definition. Field collection alone reads each field's definition from the object
 // type it collects for, whose field may return a narrower type than the interface's it implements.
 
-// variablesSchema is a tool's input schema, from the variables of operation, and the definitions it references as
-// "#/$defs/<Name>": the input objects and enums its variables reach, by type name.
+// variablesSchema is a tool's input schema, from the variables of operation. It adds to inputs the definitions the
+// schema references as "#/$defs/<Name>": the input objects and enums its variables reach, by type name.
 //
 // The schema is an object with one property per variable, closed, so the validated arguments are the variables
 // verbatim. A variable is required when it is non-null and has no default. A variable with a default is optional and,
@@ -29,8 +29,7 @@ import (
 // an agent rarely means (https://spec.graphql.org/September2025/#sec-Coercing-Variable-Values). A variable's
 // description is its own (September 2025 allows one on a variable definition); without one, when every use passes it
 // to an argument of one description, it is that description, so the agent reads what the schema says the value means.
-func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schema map[string]any, definitions map[string]map[string]any) {
-	inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
+func variablesSchema(inputs inputSchemas, operation *ast.OperationDefinition) map[string]any {
 	arguments := passedTo(operation)
 	properties := map[string]any{}
 	required := []any{}
@@ -52,7 +51,7 @@ func variablesSchema(api *ast.Schema, operation *ast.OperationDefinition) (schem
 		setDescription(property, cmp.Or(variable.Description, arguments[variable.Variable]))
 		properties[variable.Variable] = property
 	}
-	return closed(properties, required), inputs.definitions
+	return closed(properties, required)
 }
 
 // inputSchemas builds the schemas of values an agent sends, adding each input object and enum they reach to
