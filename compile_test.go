@@ -119,6 +119,9 @@ components:
 	requested := map[string]int{}
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requested[r.URL.Path]++
+		if !strings.HasPrefix(r.Header.Get("User-Agent"), "om") {
+			t.Errorf("User-Agent %q", r.Header.Get("User-Agent"))
+		}
 		body, found := site[r.URL.Path]
 		if !found {
 			w.WriteHeader(http.StatusNotFound)
