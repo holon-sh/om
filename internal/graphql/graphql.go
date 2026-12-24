@@ -16,6 +16,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/holon-sh/om/internal/core"
@@ -200,24 +201,47 @@ func read(response core.Response) (envelope, error) {
 //	- Field "nmae" is not defined by type "Repository". (GRAPHQL_VALIDATION_FAILED)
 //	- Could not resolve to a Repository with the name 'octocat/nope'. (NOT_FOUND) at repository
 func failed(status int, errors []fieldError) string {
-	var text strings.Builder
-	fmt.Fprintf(&text, "The GraphQL API answered HTTP %d:", status)
+	const few = 5 // up to here the pieces of the text fit a small buffer on the stack and are joined once
+	const header = "The GraphQL API answered HTTP "
+	var pieces []string
+	var long *strings.Builder
+	if len(errors) <= few {
+		pieces = append(make([]string, 0, 3+9*few), header, strconv.Itoa(status), ":")
+	} else {
+		long = new(strings.Builder)
+		fmt.Fprintf(long, header+"%d:", status)
+	}
+	write := func(before, s, after string) {
+		switch {
+		case long == nil:
+			pieces = append(pieces, before, s, after)
+		case long.Len()+len(before)+len(s)+len(after) > long.Cap():
+			long.WriteString(before + s + after) // one write, so that the builder grows at most once
+		default:
+			long.WriteString(before)
+			long.WriteString(s)
+			long.WriteString(after)
+		}
+	}
 	for _, e := range errors {
-		text.WriteString("\n- " + e.Message)
+		write("\n- ", e.Message, "")
 		var code string
 		json.Unmarshal(e.Extensions["code"], &code)
 		if code != "" {
-			text.WriteString(" (" + code + ")")
+			write(" (", code, ")")
 		}
 		if len(e.Path) != 0 {
 			segments := make([]string, len(e.Path))
 			for i, segment := range e.Path {
 				segments[i] = fmt.Sprint(segment)
 			}
-			text.WriteString(" at " + strings.Join(segments, "."))
+			write(" at ", strings.Join(segments, "."), "")
 		}
 	}
-	return text.String()
+	if long == nil {
+		return strings.Join(pieces, "")
+	}
+	return long.String()
 }
 
 // Subscription is a named subscription, served as an event type over [GraphQL over SSE] in its distinct connections
