@@ -41,7 +41,7 @@ func TestCompileURL(t *testing.T) {
 	}{
 		{"The target itself", "https://api.example.com/spec", map[string]string{"/spec": document("own")}, "own", nil},
 		{"A document discovery does not recognise", "https://api.example.com/spec",
-			map[string]string{"/spec": `{"x-first": 1, ` + strings.TrimPrefix(document("own"), "{")}, "own", nil},
+			map[string]string{"/spec": `{"x-first": "` + strings.Repeat("w", 64<<10) + `", ` + strings.TrimPrefix(document("own"), "{")}, "own", nil},
 		{"The API that is the target, ignoring case and a trailing slash", "HTTPS://API.example.com/apis/billing/", several, "billing", nil},
 		{"The only offer", "https://api.example.com", map[string]string{
 			catalog: `{"linkset": [` + orders + `]}`, "/orders.json": document("orders")}, "orders", nil},
@@ -90,7 +90,7 @@ func TestCompileFile(t *testing.T) {
 		"openapi.json": `{"openapi": "3.1.1", "info": {"title": "T", "version": "1"}, "servers": [{"url": "https://api.test"}],
 			"paths": {"/pets": {"get": {"operationId": "listPets", "responses": {"200": {"$ref": "responses.yaml#/Pets"}}}}},
 			"components": {"schemas": {"Pet": {"$ref": "pet.yaml"}}}}`,
-		"responses.yaml": "Pets: {description: ok, content: {application/json: {schema: {type: array, items: {$ref: 'openapi.json#/components/schemas/Pet'}}}}}",
+		"responses.yaml": "Pets: {description: ok, content: {application/json: {schema: {type: array, items: {$ref: 'openapi.json#/components/schemas/Pet'}}}, application/xml: null}}",
 		"pet.yaml":       "{type: object, properties: {name: {type: string, pattern: '^pet'}}}",
 	} {
 		if err := os.WriteFile(filepath.Join(directory, name), []byte(text), 0o600); err != nil {
