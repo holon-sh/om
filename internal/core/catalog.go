@@ -9,7 +9,6 @@ import (
 	"mime"
 	"net/http"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,7 +23,7 @@ import (
 // Catalog is a compiled API's tools and event types as core serves them: its operations, its subscriptions and the
 // definitions their schemas share. Operations are sorted by name, and names are unique MCP tool names, when [Finish]
 // built the catalog; a decoded model is checked again by [Catalog.Handler]. None changes once a tool or event type has
-// been listed, since every holder of the catalog shares the listing it derives from them.
+// been listed or looked up, since every holder of the catalog shares what it derives from them.
 type Catalog struct {
 	Definitions map[string]json.RawMessage
 	Operations  []Operation
@@ -34,6 +33,11 @@ type Catalog struct {
 	listing *listing
 	checked bool
 	events  map[string]eventType
+
+	index sync.Once
+	// tools are the index of the first operation under each tool name, kept apart from the listing so that looking up a
+	// name the catalog lacks does not derive every schema.
+	tools map[string]int
 }
 
 // pageBytes bounds the name, title, description and schema bytes of a tools/list page, and an output schema on it.
@@ -79,8 +83,17 @@ func paged[T, L any](items []T, cursor string, list func(int, T) (L, int, error)
 // Tool is the MCP tool named name, standalone: its schemas carry the definitions they reach as local $defs. It is nil
 // when the catalog has no such tool.
 func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
-	index := slices.IndexFunc(c.Operations, func(o Operation) bool { return o.Listing().Name == name })
-	if index < 0 {
+	c.index.Do(func() {
+		c.tools = make(map[string]int, len(c.Operations))
+		for i, o := range c.Operations {
+			name := o.Listing().Name
+			if _, listed := c.tools[name]; !listed {
+				c.tools[name] = i
+			}
+		}
+	})
+	index, listed := c.tools[name]
+	if !listed {
 		return nil, nil
 	}
 	tool, _, err := c.standalone(index)
