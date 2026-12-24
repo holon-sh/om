@@ -95,12 +95,14 @@ class AsyncStreamTransport(Protocol):
     def __call__(self, request: HttpRequest) -> Awaitable[AsyncHttpStream]: ...
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        return None
+class _AnyStatus(urllib.request.HTTPErrorProcessor):
+    def http_response(self, request: Any, response: Any) -> Any:
+        return response
+
+    https_response = http_response
 
 
-_OPENER = urllib.request.build_opener(_NoRedirect())
+_OPENER = urllib.request.build_opener(_AnyStatus())
 
 
 def _headers_from_pairs(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]]:
@@ -108,10 +110,6 @@ def _headers_from_pairs(pairs: Iterable[tuple[str, str]]) -> dict[str, list[str]
     for k, v in pairs:
         out.setdefault(k, []).append(v)
     return out
-
-
-def _headers_dict(msg: Any) -> dict[str, list[str]]:
-    return _headers_from_pairs(msg.items()) if msg is not None else {}
 
 
 def _shutdown_socket(sock: Any) -> None:
@@ -127,20 +125,10 @@ def _urllib_open(request: HttpRequest, timeout: float | None) -> Any:
     return _OPENER.open(req, timeout=timeout) if timeout is not None else _OPENER.open(req)
 
 
-def _read_http_error(err: urllib.error.HTTPError) -> tuple[int, dict[str, list[str]], bytes]:
-    try:
-        return err.code, _headers_dict(err.headers), err.read()
-    finally:
-        err.close()
-
-
 def urllib_transport(request: HttpRequest, *, timeout: float = 30.0) -> HttpResponse:
     """Default synchronous HTTP transport backed by stdlib urllib (redirects disabled)."""
-    try:
-        with _urllib_open(request, timeout) as resp:
-            return HttpResponse(resp.status, _headers_dict(resp.headers), resp.read())
-    except urllib.error.HTTPError as err:
-        return HttpResponse(*_read_http_error(err))
+    with _urllib_open(request, timeout) as resp:
+        return HttpResponse(resp.status, _headers_from_pairs(resp.headers.items()), resp.read())
 
 
 async def default_async_transport(request: HttpRequest) -> HttpResponse:
@@ -150,15 +138,10 @@ async def default_async_transport(request: HttpRequest) -> HttpResponse:
 def urllib_stream_transport(request: HttpRequest, *, timeout: float | None = None) -> HttpStream:
     """Default synchronous streaming HTTP transport backed by stdlib urllib (redirects disabled)."""
     open_timeout = timeout if timeout is not None else (None if request.stream else 30.0)
-    try:
-        resp = _urllib_open(request, open_timeout)
-    except urllib.error.HTTPError as err:
-        status, headers, body = _read_http_error(err)
-        return HttpStream(status, headers, iter((body,) if body else ()))
+    resp = _urllib_open(request, open_timeout)
 
     def chunks() -> Iterator[bytes]:
-        read = getattr(resp, "read1", resp.read)
-        while data := read(8192):
+        while data := resp.read1(8192):
             yield data
 
     def close() -> None:
@@ -170,7 +153,7 @@ def urllib_stream_transport(request: HttpRequest, *, timeout: float | None = Non
                 sock.detach()
         resp.close()
 
-    return HttpStream(resp.status, _headers_dict(resp.headers), chunks(), close)
+    return HttpStream(resp.status, _headers_from_pairs(resp.headers.items()), chunks(), close)
 
 
 async def default_async_stream_transport(request: HttpRequest) -> AsyncHttpStream:
@@ -262,8 +245,6 @@ def _encode_frame(payload: dict[str, Any], body: bytes = b"") -> bytes:
 
 
 def _decode_frame(raw: bytes) -> tuple[dict[str, Any], bytes]:
-    if not raw:
-        return {}, b""
     meta_len = struct.unpack_from("<I", raw, 0)[0]
     return json.loads(raw[4 : 4 + meta_len]), raw[4 + meta_len :]
 
@@ -401,8 +382,7 @@ class Runtime:
         linker = Linker(engine)
         linker.define_wasi()
         exports = linker.instantiate(self._store, module).exports(self._store)
-        if "_initialize" in exports:
-            exports["_initialize"](self._store)
+        exports["_initialize"](self._store)
 
         self._memory = exports["memory"]
         self._alloc = exports["om_alloc"]
@@ -424,8 +404,6 @@ class Runtime:
             finally:
                 self._free(self._store, in_ptr)
             out_ptr, out_len = (packed >> 32) & 0xFFFFFFFF, packed & 0xFFFFFFFF
-            if out_len == 0:
-                return {}, b""
             try:
                 raw = bytes(self._memory.read(self._store, out_ptr, out_ptr + out_len))
             finally:
@@ -451,7 +429,6 @@ class Runtime:
                 except Exception as exc:
                     r_meta, r_body = _resume_error(active, exc), b""
                 step, step_body = self._raw(self._resume_fn, r_meta, r_body)
-            active = None
         except BaseException:
             if active is not None:
                 self._cancel(active)
@@ -473,7 +450,6 @@ class Runtime:
                 except Exception as exc:
                     r_meta, r_body = _resume_error(active, exc), b""
                 step, step_body = await asyncio.to_thread(self._raw, self._resume_fn, r_meta, r_body)
-            active = None
         except BaseException:
             if active is not None:
                 await asyncio.to_thread(self._cancel, active)
@@ -620,9 +596,7 @@ class MCPStream(_BaseMCPStream):
             return pending
         while not self._done and self._task_id is not None:
             step, body = self._runtime._raw(self._runtime._resume_fn, {"task": self._task_id})
-            if (chunk := self._advance(step, body)) is None:
-                raise StopIteration
-            if chunk:
+            if chunk := self._advance(step, body):
                 return chunk
         raise StopIteration
 
@@ -697,9 +671,7 @@ class AsyncMCPStream(_BaseMCPStream):
             return pending
         while not self._done and self._task_id is not None:
             step, body = await asyncio.to_thread(self._runtime._raw, self._runtime._resume_fn, {"task": self._task_id})
-            if (chunk := await self._advance(step, body)) is None:
-                raise StopAsyncIteration
-            if chunk:
+            if chunk := await self._advance(step, body):
                 return chunk
         raise StopAsyncIteration
 

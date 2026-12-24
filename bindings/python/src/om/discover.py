@@ -13,10 +13,7 @@ class Offer:
 
 
 def _parse_offers(res: dict) -> list[Offer]:
-    return [
-        Offer(url=o["url"], title=o.get("title"), api=o.get("api"))
-        for o in (res.get("offers") or ())
-    ]
+    return [Offer(**o) for o in res["offers"]]
 
 
 def offers(

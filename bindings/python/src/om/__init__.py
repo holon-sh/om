@@ -173,11 +173,11 @@ class Document:
     def __init__(self, runtime: Runtime, meta: dict[str, Any]) -> None:
         self._runtime = runtime
         self._handle = int(meta["document"])
-        self.title: str = meta.get("title", "")
-        self.version: str = meta.get("version", "")
+        self.title: str = meta["title"]
+        self.version: str = meta["version"]
         self.description: str = meta.get("description", "")
-        self.server: str = meta.get("server", "")
-        self.inputs: tuple[Input, ...] = tuple(Input._from_wire(i) for i in (meta.get("inputs") or ()))
+        self.server: str = meta["server"]
+        self.inputs: tuple[Input, ...] = tuple(Input._from_wire(i) for i in meta["inputs"])
         self._finalizer = weakref.finalize(self, _close_handle, runtime, self._handle)
 
     @classmethod
@@ -190,11 +190,8 @@ class Document:
     ) -> Document:
         """Load a serialized Document JSON model, optionally overriding its server URL."""
         rt = runtime or default_runtime()
-        payload: dict[str, Any] = {"op": "load_document"}
-        if server is not None:
-            payload["server"] = server
         raw = json.dumps(dict(model)).encode("utf-8") if isinstance(model, Mapping) else _as_bytes(model)
-        return cls(rt, rt.call(payload, body=raw))
+        return cls(rt, rt.call({"op": "load_document", "server": server}, body=raw))
 
     def close(self) -> None:
         self._finalizer()
@@ -210,14 +207,11 @@ class Document:
         return body
 
     def tools(self, cursor: str = "") -> ToolsPage:
-        payload: dict[str, Any] = {"op": "document_tools", "document": self._handle}
-        if cursor:
-            payload["cursor"] = cursor
-        res = self._runtime.call(payload)
+        res = self._runtime.call({"op": "document_tools", "document": self._handle, "cursor": cursor})
         return ToolsPage(
-            tools=res.get("tools") or [],
-            next_cursor=res.get("nextCursor") or None,
-            cache_scope=res.get("cacheScope") or None,
+            tools=res["tools"],
+            next_cursor=res.get("nextCursor"),
+            cache_scope=res["cacheScope"],
         )
 
     def iter_tools(self) -> Iterator[dict[str, Any]]:
@@ -230,7 +224,7 @@ class Document:
 
     def tool(self, name: str) -> dict[str, Any] | None:
         res = self._runtime.call({"op": "document_tool", "document": self._handle, "name": name})
-        return res.get("tool")
+        return res["tool"]
 
     def _call_payload(
         self,
@@ -278,19 +272,16 @@ class Document:
         stream: bool = False,
         search: bool = False,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
+        return {
             "op": "handle_mcp",
             "document": self._handle,
             "method": method,
             "path": path,
             "headers": _normalize_headers(headers),
             "inputs": _pick_inputs([i.name for i in self.inputs], inputs),
+            "stream": stream,
+            "search": bool(search),
         }
-        if stream:
-            payload["stream"] = True
-        if search:
-            payload["search"] = True
-        return payload
 
     def handle_mcp(
         self,
@@ -308,7 +299,7 @@ class Document:
             body=body,
             transport=transport,
         )
-        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=resp_body)
+        return MCPResponse(status=int(res["status"]), headers=res["headers"], body=resp_body)
 
     async def handle_mcp_async(
         self,
@@ -326,7 +317,7 @@ class Document:
             body=body,
             transport=transport,
         )
-        return MCPResponse(status=int(res["status"]), headers=res.get("headers") or {}, body=resp_body)
+        return MCPResponse(status=int(res["status"]), headers=res["headers"], body=resp_body)
 
     def handle_mcp_stream(
         self,
@@ -369,17 +360,8 @@ class Compiled:
     omitted: list[Omission]
 
 
-def _compile_openapi_payload(location: str | None, *, fetch: bool) -> dict[str, Any]:
-    payload: dict[str, Any] = {"op": "compile_openapi"}
-    if location is not None:
-        payload["location"] = location
-    if fetch:
-        payload["fetch"] = True
-    return payload
-
-
 def _parse_omissions(res: dict[str, Any]) -> list[Omission]:
-    return [Omission(o["operation"], o["reason"]) for o in (res.get("omitted") or ())]
+    return [Omission(**o) for o in res["omitted"]]
 
 
 def compile_openapi(
@@ -391,7 +373,7 @@ def compile_openapi(
 ) -> Compiled:
     raw = _as_bytes(data)
     rt = runtime or default_runtime()
-    payload = _compile_openapi_payload(location, fetch=transport is not None)
+    payload = {"op": "compile_openapi", "location": location, "fetch": transport is not None}
     if runtime is None and len(raw) >= _EPHEMERAL_COMPILE_BYTES:
         tmp = rt.spawn()
         res = tmp.call(payload, body=raw, transport=transport)
@@ -410,7 +392,7 @@ async def compile_openapi_async(
 ) -> Compiled:
     raw = _as_bytes(data)
     rt = runtime or default_runtime()
-    payload = _compile_openapi_payload(location, fetch=transport is not None)
+    payload = {"op": "compile_openapi", "location": location, "fetch": transport is not None}
     if runtime is None and len(raw) >= _EPHEMERAL_COMPILE_BYTES:
         tmp = await asyncio.to_thread(rt.spawn)
         res = await tmp.call_async(payload, body=raw, transport=transport)
@@ -430,13 +412,12 @@ def compile_graphql(
     runtime: Runtime | None = None,
 ) -> Compiled:
     rt = runtime or default_runtime()
-    payload: dict[str, Any] = {
+    payload = {
         "op": "compile_graphql",
         "endpoint": endpoint,
         "operations": {name: _as_str(doc) for name, doc in operations.items()},
+        "credential": credential._to_wire() if credential is not None else None,
     }
-    if credential is not None:
-        payload["credential"] = credential._to_wire()
     res = rt.call(payload, body=_as_bytes(schema))
     return Compiled(document=Document(rt, res), omitted=_parse_omissions(res))
 
@@ -446,10 +427,12 @@ def _introspect_payload(
     credential: Credential | None,
     inputs: Mapping[str, str] | None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {"op": "introspect", "endpoint": endpoint, "inputs": _om_inputs(inputs)}
-    if credential is not None:
-        payload["credential"] = credential._to_wire()
-    return payload
+    return {
+        "op": "introspect",
+        "endpoint": endpoint,
+        "inputs": _om_inputs(inputs),
+        "credential": credential._to_wire() if credential is not None else None,
+    }
 
 
 def introspect(
