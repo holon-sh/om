@@ -135,8 +135,8 @@ func TestABIHandleMCPLegacy(t *testing.T) {
 		"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp",
 		"headers": hdrs, "inputs": map[string]string{"OM_X_WIDGET_KEY": "secret"},
 	}, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"_constructor","arguments":{"id":"abc"}}}`))
-	if step.State != "http" || step.Request == nil || step.Request.URL != "https://us.example.test/v1/widgets/abc" {
-		t.Fatalf("expected upstream http step, got %+v", step)
+	if step.State != "http" || step.Request == nil || step.Request.URL != "https://us.example.test/v1/widgets/abc" || step.Request.Deadline == 0 {
+		t.Fatalf("expected upstream http step with a deadline, got %+v", step)
 	}
 	done := resumeStep(t, e, resumeRequest{
 		Task: step.Task, Status: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`42`),
