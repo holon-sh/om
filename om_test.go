@@ -1089,6 +1089,29 @@ components:
 	}
 }
 
+// TestMissingDefinition loads a model that lacks a definition: each tool whose arguments reach it is refused by name,
+// also when an earlier tool reached it through the same definition, and the other tools are still described.
+func TestMissingDefinition(t *testing.T) {
+	const model = `{"openapi":3,"title":"T","version":"1","server":"https://t.test","inputs":[],
+		"definitions":{"Pet":{"type":"object","properties":{"owner":{"$ref":"#/$defs/Owner"}}},"Toy":{"type":"object"}},
+		"operations":[
+			{"name":"createPet","method":"POST","path":"/pets","inputSchema":{"$ref":"#/$defs/Pet"}},
+			{"name":"createToy","method":"POST","path":"/toys","inputSchema":{"$ref":"#/$defs/Toy"}},
+			{"name":"updatePet","method":"PUT","path":"/pets","inputSchema":{"$ref":"#/$defs/Pet"}}]}`
+	var document om.Document
+	if err := json.Unmarshal([]byte(model), &document); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"createPet", "updatePet"} {
+		if tool, err := document.Tool(name); err == nil || !strings.Contains(err.Error(), `"Owner"`) {
+			t.Errorf("%s was not refused for its missing definition: %+v, %v", name, tool, err)
+		}
+	}
+	if tool, err := document.Tool("createToy"); err != nil || tool == nil {
+		t.Errorf("a tool that does not reach the missing definition was refused: %+v, %v", tool, err)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
