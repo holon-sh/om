@@ -75,7 +75,9 @@ func (b schemaBuilder) normalize(value any) error {
 		delete(fields, "$schema")
 	}
 	if pattern, ok := fields["pattern"].(string); ok {
-		if _, err := regexp.Compile(pattern); err != nil {
+		_, re2 := regexp.Compile(pattern)
+		_, ecma := schema.CompileRegexp(pattern)
+		if re2 != nil || ecma != nil {
 			delete(fields, "pattern")
 		}
 	}
