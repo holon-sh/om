@@ -65,6 +65,13 @@ func TestIntrospect(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// buildSchema drops deprecation, but the result, which a host may keep, reports it.
+			members := len(deprecated.FindAllString(sdl, -1))
+			for _, report := range []string{`"isDeprecated":true`, `"deprecationReason":"`} {
+				if n := strings.Count(string(result), report); n != members {
+					t.Fatalf("the introspection result has %s %d times, want %d", report, n, members)
+				}
+			}
 			got, err := buildSchema(result)
 			if err != nil {
 				t.Fatal(err)
@@ -106,7 +113,7 @@ func introspectionServer(t *testing.T, lacks ...string) *httptest.Server {
 		t.Fatal(err)
 	}
 	served := full.Data["__schema"].(map[string]any)
-	// The server deprecates @cost. buildSchema keeps no directive's deprecation, which no tool reads.
+	// The server deprecates @cost, so it lists it only when asked to.
 	member(served, "directives", "cost")["isDeprecated"] = true
 	if len(lacks) == 0 {
 		served["types"] = append(served["types"].([]any), map[string]any{"kind": "SCALAR", "name": "Large", "description": large})

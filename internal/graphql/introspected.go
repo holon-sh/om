@@ -15,8 +15,8 @@ import (
 // (vektah/gqlparser#125), so om turns each __Type into the definition it describes, in the result's order, and lets
 // validSchema drop the built-in ones, validate the rest and resolve possible types and implementations, as it does for
 // SDL. An introspection result reports no applied directive except those the specification gives fields of
-// their own, so it keeps descriptions, default values, specifiedByURL as @specifiedBy, isOneOf as @oneOf, and
-// deprecation as @deprecated on fields, arguments, input fields and enum values.
+// their own, so it keeps descriptions, default values, specifiedByURL as @specifiedBy and isOneOf as @oneOf. It drops
+// deprecation, which no tool reads.
 // https://spec.graphql.org/September2025/#sec-Schema-Introspection
 //
 // Input that is not an introspection result, or describes no valid schema, is an error.
@@ -58,7 +58,7 @@ func readIntrospection(data []byte) (*ast.Schema, error) {
 }
 
 // The introspection result as the September 2025 edition shapes it. A field an older server does not report decodes
-// as its zero value, which says the same thing: no description, not deprecated, not OneOf.
+// as its zero value, which says the same thing: no description, not OneOf.
 type (
 	introspectionSchema struct {
 		Description      string
@@ -85,19 +85,16 @@ type (
 		Description string
 		Args        []introspectionInputValue
 		Type        *introspectionTypeRef
-		introspectionDeprecation
 	}
 	introspectionInputValue struct {
 		Name         string
 		Description  string
 		Type         *introspectionTypeRef
 		DefaultValue *string
-		introspectionDeprecation
 	}
 	introspectionEnumValue struct {
 		Name        string
 		Description string
-		introspectionDeprecation
 	}
 	introspectionDirective struct {
 		Name         string
@@ -111,10 +108,6 @@ type (
 		Kind   string
 		Name   string
 		OfType *introspectionTypeRef
-	}
-	introspectionDeprecation struct {
-		IsDeprecated      bool
-		DeprecationReason *string
 	}
 )
 
@@ -161,7 +154,9 @@ func (t introspectionType) definition() (*ast.Definition, error) {
 	switch t.Kind {
 	case ast.Scalar:
 		if t.SpecifiedByURL != nil {
-			definition.Directives = ast.DirectiveList{appliedDirective("specifiedBy", "url", t.SpecifiedByURL)}
+			definition.Directives = ast.DirectiveList{{Name: "specifiedBy", Arguments: ast.ArgumentList{
+				{Name: "url", Value: &ast.Value{Raw: *t.SpecifiedByURL, Kind: ast.StringValue}},
+			}}}
 		}
 	case ast.Object, ast.Interface:
 		for _, i := range t.Interfaces {
@@ -183,7 +178,6 @@ func (t introspectionType) definition() (*ast.Definition, error) {
 			}
 			definition.Fields = append(definition.Fields, &ast.FieldDefinition{
 				Name: f.Name, Description: f.Description, Arguments: arguments, Type: typ,
-				Directives: f.directives(),
 			})
 		}
 	case ast.Union:
@@ -197,12 +191,12 @@ func (t introspectionType) definition() (*ast.Definition, error) {
 	case ast.Enum:
 		for _, v := range t.EnumValues {
 			definition.EnumValues = append(definition.EnumValues, &ast.EnumValueDefinition{
-				Name: v.Name, Description: v.Description, Directives: v.directives(),
+				Name: v.Name, Description: v.Description,
 			})
 		}
 	case ast.InputObject:
 		if t.IsOneOf {
-			definition.Directives = ast.DirectiveList{appliedDirective("oneOf", "", nil)}
+			definition.Directives = ast.DirectiveList{{Name: "oneOf"}}
 		}
 		for _, f := range t.InputFields {
 			coordinate := t.Name + "." + f.Name
@@ -212,7 +206,6 @@ func (t introspectionType) definition() (*ast.Definition, error) {
 			}
 			definition.Fields = append(definition.Fields, &ast.FieldDefinition{
 				Name: f.Name, Description: f.Description, Type: typ, DefaultValue: value,
-				Directives: f.directives(),
 			})
 		}
 	default:
@@ -230,7 +223,6 @@ func introspectedArguments(coordinate string, arguments []introspectionInputValu
 		}
 		definitions = append(definitions, &ast.ArgumentDefinition{
 			Name: a.Name, Description: a.Description, Type: typ, DefaultValue: value,
-			Directives: a.directives(),
 		})
 	}
 	return definitions, nil
@@ -287,20 +279,4 @@ func (r introspectionTypeRef) named(coordinate string) (string, error) {
 		return "", fmt.Errorf("%s: the type reference names no type", coordinate)
 	}
 	return r.Name, nil
-}
-
-func (d introspectionDeprecation) directives() ast.DirectiveList {
-	if !d.IsDeprecated {
-		return nil
-	}
-	return ast.DirectiveList{appliedDirective("deprecated", "reason", d.DeprecationReason)}
-}
-
-// appliedDirective is @name, with the string argument named argument when value is not nil.
-func appliedDirective(name, argument string, value *string) *ast.Directive {
-	d := &ast.Directive{Name: name}
-	if value != nil {
-		d.Arguments = ast.ArgumentList{{Name: argument, Value: &ast.Value{Raw: *value, Kind: ast.StringValue}}}
-	}
-	return d
 }
