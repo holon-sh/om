@@ -200,23 +200,24 @@ func read(response core.Response) (envelope, error) {
 //	- Field "nmae" is not defined by type "Repository". (GRAPHQL_VALIDATION_FAILED)
 //	- Could not resolve to a Repository with the name 'octocat/nope'. (NOT_FOUND) at repository
 func failed(status int, errors []fieldError) string {
-	text := fmt.Sprintf("The GraphQL API answered HTTP %d:", status)
+	var text strings.Builder
+	fmt.Fprintf(&text, "The GraphQL API answered HTTP %d:", status)
 	for _, e := range errors {
-		text += "\n- " + e.Message
+		text.WriteString("\n- " + e.Message)
 		var code string
 		json.Unmarshal(e.Extensions["code"], &code)
 		if code != "" {
-			text += " (" + code + ")"
+			text.WriteString(" (" + code + ")")
 		}
 		if len(e.Path) != 0 {
 			segments := make([]string, len(e.Path))
 			for i, segment := range e.Path {
 				segments[i] = fmt.Sprint(segment)
 			}
-			text += " at " + strings.Join(segments, ".")
+			text.WriteString(" at " + strings.Join(segments, "."))
 		}
 	}
-	return text
+	return text.String()
 }
 
 // Subscription is a named subscription, served as an event type over [GraphQL over SSE] in its distinct connections
