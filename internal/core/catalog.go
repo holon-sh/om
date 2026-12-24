@@ -124,9 +124,6 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 			if request, ok := request.(*mcp.ListToolsRequest); ok {
-				if request.Params == nil {
-					return c.Page("")
-				}
 				return c.Page(request.Params.Cursor)
 			}
 			return next(ctx, method, request)
