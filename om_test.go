@@ -84,6 +84,9 @@ func TestHandler(t *testing.T) {
 			t.Fatalf("encoded a model this version does not know: %s", unserved)
 		}
 	}
+	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
+		t.Fatal("zero Document returned a Caller")
+	}
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
 		fmt.Sprintf(shaped, 3, `"path":"/"`),
