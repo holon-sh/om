@@ -167,21 +167,15 @@ func (in Location) payload(value any) ([]byte, string, error) {
 // with a missing or unknown parameter location, an unknown credential, a method not every host sends, or a path that
 // does not begin with "/", fails the whole model.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
-	var operations []Operation
-	if err := json.Unmarshal(data, &operations); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Operation, len(operations))
-	for i, o := range operations {
+	return core.Decode(data, func(o Operation) (core.Operation, error) {
 		if err := sendable(o.Name, o.Path, o.Parameters); err != nil {
 			return nil, err
 		}
 		if !core.SendableMethod(o.Method) {
 			return nil, fmt.Errorf("operation %s: HTTP method %q is unsupported", o.Name, o.Method)
 		}
-		decoded[i] = o
-	}
-	return decoded, nil
+		return o, nil
+	})
 }
 
 func sendable(name, path string, parameters []Parameter) error {
@@ -216,18 +210,9 @@ type Subscription struct {
 }
 
 func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
-	var subscriptions []Subscription
-	if err := json.Unmarshal(data, &subscriptions); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Subscription, len(subscriptions))
-	for i, s := range subscriptions {
-		if err := sendable(s.Name, s.Path, s.Parameters); err != nil {
-			return nil, err
-		}
-		decoded[i] = s
-	}
-	return decoded, nil
+	return core.Decode(data, func(s Subscription) (core.Subscription, error) {
+		return s, sendable(s.Name, s.Path, s.Parameters)
+	})
 }
 
 func (s Subscription) Request(arguments json.RawMessage) (core.Request, error) {

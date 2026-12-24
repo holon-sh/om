@@ -59,18 +59,12 @@ func (o Operation) Kind() ast.Operation {
 // Decode reads the operations of a model whose format is Format. It refuses an operation it could not send as stored:
 // one whose document is not a query or a mutation, including one with no document.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
-	var operations []Operation
-	if err := json.Unmarshal(data, &operations); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Operation, len(operations))
-	for i, o := range operations {
+	return core.Decode(data, func(o Operation) (core.Operation, error) {
 		if kind := o.Kind(); kind != ast.Query && kind != ast.Mutation {
 			return nil, fmt.Errorf("GraphQL operation %q is not a query or a mutation", o.Name)
 		}
-		decoded[i] = o
-	}
-	return decoded, nil
+		return o, nil
+	})
 }
 
 // Annotations mark a query read-only, which the GraphQL specification makes it: "a read-only fetch". A mutation gets
@@ -229,18 +223,12 @@ type Subscription struct {
 }
 
 func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
-	var subscriptions []Subscription
-	if err := json.Unmarshal(data, &subscriptions); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Subscription, len(subscriptions))
-	for i, s := range subscriptions {
+	return core.Decode(data, func(s Subscription) (core.Subscription, error) {
 		if s.operation().Kind() != ast.Subscription {
 			return nil, fmt.Errorf("GraphQL event type %q is not a subscription", s.Name)
 		}
-		decoded[i] = s
-	}
-	return decoded, nil
+		return s, nil
+	})
 }
 
 func (s Subscription) operation() Operation {
