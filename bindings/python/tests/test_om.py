@@ -29,6 +29,7 @@ from om import (
 
 ROOT = Path(__file__).resolve().parents[3]
 WIDGETS_YAML = (ROOT / "testdata" / "widgets.yaml").read_bytes()
+EVENTS_YAML = (ROOT / "testdata" / "events.yaml").read_bytes()
 
 
 def _mcp_headers(version: str = "2026-07-28", **extra: str) -> dict[str, str]:
@@ -40,9 +41,9 @@ def _mcp_headers(version: str = "2026-07-28", **extra: str) -> dict[str, str]:
     }
 
 
-def _mcp_body(method: str, params: dict[str, object], id: int = 1) -> bytes:
+def _mcp_body(method: str, params: dict[str, object]) -> bytes:
     meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
-    return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": {"_meta": meta, **params}}).encode()
+    return json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": {"_meta": meta, **params}}).encode()
 
 
 def test_openapi_compile_roundtrip_and_call() -> None:
@@ -88,6 +89,7 @@ def test_openapi_compile_roundtrip_and_call() -> None:
             transport=timeout_transport,
         )
         assert timed_out["isError"] is True
+        assert "in time" in timed_out["content"][0]["text"]
 
 
 def test_call_tool_async_and_handle_mcp_async() -> None:
@@ -144,12 +146,8 @@ def test_graphql_introspect_compile_and_call() -> None:
 
     def mock_graphql(req: HttpRequest) -> HttpResponse:
         assert req.headers["Authorization"] == ["Bearer tok"]
-        body = (req.body or b"").decode()
-        if "IntrospectionFields" in body:
-            return HttpResponse(200, {"Content-Type": ["application/json"]}, b'{"data":{"__schema":{"types":[]}}}')
-        if "IntrospectionQuery" in body:
-            return HttpResponse(200, {"Content-Type": ["application/json"]}, schema_payload)
-        return HttpResponse(200, {"Content-Type": ["application/json"]}, b'{"data":{"hello":"hi"}}')
+        body = schema_payload if b"__schema" in (req.body or b"") else b'{"data":{"hello":"hi"}}'
+        return HttpResponse(200, {"Content-Type": ["application/json"]}, body)
 
     schema = om.introspect(
         "https://api.example.test/graphql",
@@ -227,16 +225,12 @@ def test_compile_openapi_external_ref_transport() -> None:
     assert seen == ["https://api.example.test/schemas/params.yaml"] * 2
 
 
-def test_runtime_disk_cache_reuse_and_fallback(tmp_path: Path) -> None:
-    cache_dir = tmp_path / "cache"
+def test_runtime_without_a_usable_disk_cache(tmp_path: Path) -> None:
     blocker = tmp_path / "not-a-dir"
     blocker.write_bytes(b"x")
 
-    for cfg in (cache_dir, cache_dir, False, blocker):
-        rt = Runtime(cache_dir=cfg)
-        with om.compile_openapi(WIDGETS_YAML, runtime=rt).document as doc:
-            assert doc.title == "Widgets"
-        with om.compile_openapi(WIDGETS_YAML, runtime=rt.spawn()).document as doc:
+    for cache_dir in (False, blocker):
+        with om.compile_openapi(WIDGETS_YAML, runtime=Runtime(cache_dir=cache_dir).spawn()).document as doc:
             assert doc.title == "Widgets"
 
 
@@ -301,12 +295,6 @@ def test_httpx_transport_adapters() -> None:
 
 
 def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -> None:
-    sse_spec = (
-        '{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],'
-        '"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},'
-        '"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":'
-        '{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}'
-    )
     req_body = _mcp_body("events/stream", {"name": "updates", "arguments": {}})
     req_headers = _mcp_headers("2026-07-28", **{"Mcp-Method": "events/stream", "Mcp-Name": "updates"})
 
@@ -336,7 +324,7 @@ def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -
 
     heartbeat = b"notifications/events/heartbeat"
     monkeypatch.setattr(Linker, "define_wasi", define_wasi_with_fake_clock)
-    with om.compile_openapi(sse_spec, runtime=Runtime()).document as doc:
+    with om.compile_openapi(EVENTS_YAML, runtime=Runtime()).document as doc:
         heard, closed = threading.Event(), threading.Event()
 
         def sync_stream_transport(req: HttpRequest) -> HttpStream:

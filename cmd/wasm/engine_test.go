@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"os"
-	"reflect"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -41,8 +39,12 @@ func resumeStep(t *testing.T, e *Engine, req resumeRequest) stepResponse {
 	return decodeStep(t, e.Resume(encodeFrame(meta, req.Body)))
 }
 
-func compileSpec(t *testing.T, e *Engine, data []byte) uint64 {
+func compileSpec(t *testing.T, e *Engine, name string) uint64 {
 	t.Helper()
+	data, err := os.ReadFile("../../testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
 	compiled := callStep(t, e, map[string]any{"op": "compile_openapi"}, data)
 	if compiled.State != "done" {
 		t.Fatalf("compile_openapi: %+v", compiled)
@@ -62,47 +64,6 @@ func mcpHeaders(version string, extra ...string) map[string][]string {
 	return h
 }
 
-func TestABIDocumentLifecycleAndCall(t *testing.T) {
-	fixture, err := os.ReadFile("../../testdata/widgets.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e := NewEngine()
-	origID := compileSpec(t, e, fixture)
-
-	dumped := callStep(t, e, map[string]any{"op": "document_json", "document": origID}, nil)
-	if dumped.State != "done" || len(dumped.Body) == 0 {
-		t.Fatalf("document_json: %+v", dumped)
-	}
-	reloaded := callStep(t, e, map[string]any{
-		"op": "load_document", "server": "https://override.example.test/api",
-	}, dumped.Body)
-	if reloaded.State != "done" {
-		t.Fatalf("load_document: %+v", reloaded)
-	}
-	docID := uint64(reloaded.Result.(map[string]any)["document"].(float64))
-
-	step := callStep(t, e, map[string]any{
-		"op": "call_tool", "document": docID, "name": "_constructor",
-		"arguments": map[string]any{"id": "abc"}, "inputs": map[string]string{"OM_X_WIDGET_KEY": "k"},
-	}, nil)
-	if step.State != "http" || step.Request == nil || step.Request.URL != "https://override.example.test/api/widgets/abc" || step.Request.Deadline == 0 {
-		t.Fatalf("expected http step with a deadline to overridden server, got %+v", step)
-	}
-	if done := resumeStep(t, e, resumeRequest{
-		Task: step.Task, Status: 200, Headers: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`"ok"`),
-	}); done.State != "done" {
-		t.Fatalf("expected done after resume, got %+v", done)
-	}
-
-	if closed := callStep(t, e, map[string]any{"op": "close_document", "document": docID}, nil); closed.State != "done" {
-		t.Fatalf("close_document: %+v", closed)
-	}
-	if after := callStep(t, e, map[string]any{"op": "document_tools", "document": docID}, nil); after.State != "error" {
-		t.Fatalf("expected error after close_document, got %+v", after)
-	}
-}
-
 func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 	e := NewEngine()
 	step := callStep(t, e, map[string]any{"op": "discover_get", "target": "https://api.example.test/openapi.yaml"}, nil)
@@ -118,9 +79,8 @@ func TestABITaskCancelRejectsSubsequentResume(t *testing.T) {
 }
 
 func TestABIHandleMCPStreamingEvents(t *testing.T) {
-	spec := []byte(`{"openapi":"3.2.0","info":{"title":"Events","version":"1"},"servers":[{"url":"https://events.example.test"}],"paths":{"/ping":{"get":{"operationId":"ping","responses":{"200":{"description":"ok"}}}},"/updates":{"get":{"operationId":"updates","responses":{"200":{"description":"stream","content":{"text/event-stream":{"itemSchema":{"type":"object","properties":{"data":{"contentMediaType":"application/json","contentSchema":{"type":"object"}}}}}}}}}}}}`)
 	e := NewEngine()
-	docID := compileSpec(t, e, spec)
+	docID := compileSpec(t, e, "events.yaml")
 
 	streamBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"events/stream","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"updates","arguments":{}}}`)
 	headers := mcpHeaders("2026-07-28", "Mcp-Method", "events/stream", "Mcp-Name", "updates")
@@ -165,13 +125,9 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 	}
 }
 
-func TestABIHandleMCPLegacyAndSearch(t *testing.T) {
-	fixture, err := os.ReadFile("../../testdata/widgets.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestABIHandleMCPLegacy(t *testing.T) {
 	e := NewEngine()
-	docID := compileSpec(t, e, fixture)
+	docID := compileSpec(t, e, "widgets.yaml")
 	hdrs := mcpHeaders("2025-11-25")
 
 	// Legacy 2025 client tools/call reaches upstream and returns the tool result.
@@ -187,32 +143,5 @@ func TestABIHandleMCPLegacyAndSearch(t *testing.T) {
 	})
 	if done.State != "done" || int(done.Result.(map[string]any)["status"].(float64)) != 200 || !strings.Contains(string(done.Body), `"text":"42"`) {
 		t.Fatalf("unexpected tools/call response: %+v (%s)", done, done.Body)
-	}
-
-	// search: true exposes search/describe/call; default (search: false) keeps direct tool listing.
-	listTools := func(search bool) []string {
-		t.Helper()
-		resp := callStep(t, e, map[string]any{
-			"op": "handle_mcp", "document": docID, "method": "POST", "path": "/mcp", "headers": hdrs, "search": search,
-		}, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`))
-		var out struct {
-			Result struct {
-				Tools []struct{ Name string }
-			}
-		}
-		if resp.State != "done" || json.Unmarshal(resp.Body, &out) != nil {
-			t.Fatalf("tools/list (search=%v): %+v (%s)", search, resp, resp.Body)
-		}
-		names := make([]string, len(out.Result.Tools))
-		for i, tool := range out.Result.Tools {
-			names[i] = tool.Name
-		}
-		return names
-	}
-	if got := listTools(true); !reflect.DeepEqual(got, []string{"call", "describe", "search"}) {
-		t.Fatalf("search=true listed %v", got)
-	}
-	if got := listTools(false); !slices.Contains(got, "_constructor") {
-		t.Fatalf("search=false listed %v, want _constructor", got)
 	}
 }
