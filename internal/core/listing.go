@@ -120,7 +120,7 @@ func (c *Catalog) list() *listing {
 		references[name] = schema.References(definition)
 	}
 	direction := func(result bool) *lister {
-		return &lister{schemas{map[string]json.RawMessage{}, make([]listedSchema, len(c.Operations)+len(c.Events))}, c, decoded, references, result}
+		return &lister{schemas{map[string]json.RawMessage{}, make([]listedSchema, len(c.Operations)+len(c.Events))}, c, decoded, references, result, false}
 	}
 	input, output := direction(false), direction(true)
 	for i, o := range c.Operations {
@@ -144,6 +144,8 @@ type lister struct {
 	decoded    definitions
 	references map[string][]string
 	result     bool
+	// failed is whether a walk ended in an error, so that a form no longer implies one for each definition it reaches.
+	failed bool
 }
 
 // add is root as listed. It makes the forms of the definitions root reaches.
@@ -160,14 +162,17 @@ func (l *lister) add(root json.RawMessage) listedSchema {
 		if left -= len(l.catalog.Definitions[name]); l.result && left < 0 {
 			return false, nil
 		}
-		if _, formed := l.forms[name]; !formed {
-			definition, err := l.catalog.definition(name)
-			if err != nil {
-				return false, err
-			}
-			l.decoded.prune(map[string]any{"$defs": map[string]any{name: definition}}, l.result)
-			l.forms[name] = encoded(definition, l.catalog.Definitions[name])
+		// An earlier walk of arguments formed all that a formed definition reaches. One of results counts it again.
+		if _, formed := l.forms[name]; formed {
+			return l.result || l.failed, nil
 		}
+		definition, err := l.catalog.definition(name)
+		if err != nil {
+			l.failed = true
+			return false, err
+		}
+		l.decoded.prune(map[string]any{"$defs": map[string]any{name: definition}}, l.result)
+		l.forms[name] = encoded(definition, l.catalog.Definitions[name])
 		return true, nil
 	})
 	if err != nil || l.result && left < 0 {
