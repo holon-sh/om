@@ -133,6 +133,7 @@ func TestVariablesSchema(t *testing.T) {
 		name: "a variable's description is its own, else that of the arguments every use passes it to",
 		operation: `query Q(
 			"Its own words." $own: Int,
+			"Its own size." $size: Int = 10,
 			$first: Int,
 			$after: String,
 			$twice: Int,
@@ -149,9 +150,10 @@ func TestVariablesSchema(t *testing.T) {
 			m: more(first: $first)
 			...F
 		}
-		fragment F on Query @tag(name: $tagged) { e: described(after: $after) f: described(after: $tagged) }`,
+		fragment F on Query @tag(name: $tagged) { e: described(first: $size, after: $after) f: described(after: $tagged) }`,
 		want: `{"type": "object", "additionalProperties": false, "required": ["flag"], "properties": {
 			"own":    {"type": ["integer", "null"], ` + int32Schema + `, "description": "Its own words."},
+			"size":   {"type": "integer", ` + int32Schema + `, "default": 10, "description": "Its own size."},
 			"first":  {"type": ["integer", "null"], ` + int32Schema + `, "description": "How many, at most 100."},
 			"after":  {"type": ["string", "null"], "description": "A cursor."},
 			"twice":  {"type": ["integer", "null"], ` + int32Schema + `, "description": "Also a count."},
@@ -225,6 +227,8 @@ func validates(t *testing.T, compiled *jsonschema.Schema, accept, reject []strin
 
 const objectSDL = `
 enum Role { ADMIN MEMBER }
+"Arbitrary JSON."
+scalar JSON
 scalar DateTime @specifiedBy(url: "https://scalars.graphql.org/andimarek/date-time")
 
 type User {
@@ -238,10 +242,12 @@ type User {
   since: DateTime
   cursor: String
   best: User!
+  settings: JSON!
+  friends(first: Int): [User]
 }
 
-type Query { viewer: User! user(id: ID!): User }
-type Mutation { rename(name: String!): User }
+type Query { viewer: User! "Looks up a user." user(id: ID!): User }
+type Mutation { "Renames the viewer." rename(name: String!): User }
 `
 
 // resultCase is an operation, the data schema its output schema holds, and response bodies that do and do not
@@ -510,41 +516,16 @@ func TestResultSchemaOnAbstractTypes(t *testing.T) {
 	}})
 }
 
-// TestViewer is the Viewer operation of om's design note against GitHub's schema: the input and output schemas an
-// agent sees for it, whole.
-func TestViewer(t *testing.T) {
-	api := github(t)
-	operation := parse(t, api, `
-"""
-The signed-in user's login and their most recently pushed repositories.
-"""
-query Viewer("How many repositories, at most 100." $count: Int = 10) {
-  viewer {
-    login
-    repositories(first: $count, orderBy: {field: PUSHED_AT, direction: DESC}) {
-      nodes { name url isPrivate }
-    }
-  }
-}`)
-
-	inputs := inputSchemas{api: api, definitions: map[string]map[string]any{}}
-	input := variablesSchema(inputs, operation)
-	if len(inputs.definitions) != 0 {
-		t.Errorf("definitions: %v", inputs.definitions)
-	}
-	check(t, input, `{"type": "object", "additionalProperties": false, "properties": {
-		"count": {"description": "How many repositories, at most 100.", "type": "integer", `+int32Schema+`, "default": 10}}}`)
-
-	output := check(t, resultSchema(api, operation), `{"type": "object", "additionalProperties": false, "required": ["data"], "properties": {
+// TestResultSchema is a whole output schema: data, never null, the errors of a partial result, and what the API reports
+// beside them.
+func TestResultSchema(t *testing.T) {
+	api := load(t, objectSDL)
+	output := check(t, resultSchema(api, parse(t, api, `query Q { viewer { friends { id settings } } }`)), `{"type": "object", "additionalProperties": false, "required": ["data"], "properties": {
 		"data": {"type": "object", "additionalProperties": false, "required": ["viewer"], "properties": {
-			"viewer": {"type": "object", "additionalProperties": false, "required": ["login", "repositories"], "properties": {
-				"login": {"type": "string"},
-				"repositories": {"type": "object", "additionalProperties": false, "required": ["nodes"], "properties": {
-					"nodes": {"type": ["array", "null"], "items": {"type": ["object", "null"], "additionalProperties": false,
-						"required": ["name", "url", "isPrivate"], "properties": {
-						"name":      {"type": "string"},
-						"url":       {"description": "An RFC 3986, RFC 3987, and RFC 6570 (level 4) compliant URI string.", "not": {"type": "null"}},
-						"isPrivate": {"type": "boolean"}}}}}}}}}},
+			"viewer": {"type": "object", "additionalProperties": false, "required": ["friends"], "properties": {
+				"friends": {"type": ["array", "null"], "items": {"type": ["object", "null"], "additionalProperties": false, "required": ["id", "settings"], "properties": {
+					"id":       {"type": "string"},
+					"settings": {"description": "Arbitrary JSON.", "not": {"type": "null"}}}}}}}}},
 		"errors": {
 			"description": "Present when the result is partial. Each error names the path of a field that failed: data is null there, or at the nearest nullable field above it.",
 			"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["message"], "properties": {
@@ -552,20 +533,17 @@ query Viewer("How many repositories, at most 100." $count: Int = 10) {
 				"path":       {"type": "array", "items": {"type": ["string", "integer"]}},
 				"extensions": {"type": "object"}}}},
 		"extensions": {"description": "What the API reports beside the data, such as query cost or rate-limit state.", "type": "object"}}}`)
-
 	validates(t, output, []string{
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "url": "https://github.com/octocat/Hello-World", "isPrivate": false}]}}}}`,
-		// A partial result: GitHub nulled the repository whose url failed, and says where.
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [null]}}},
-		  "errors": [{"message": "Something went wrong.", "path": ["viewer", "repositories", "nodes", 0, "url"], "extensions": {"code": "INTERNAL"}}],
+		// A partial result: the API nulled the friend whose id failed, and says where.
+		`{"data": {"viewer": {"friends": [{"id": "1", "settings": {"theme": "dark"}}, null]}},
+		  "errors": [{"message": "Something went wrong.", "path": ["viewer", "friends", 1, "id"], "extensions": {"code": "INTERNAL"}}],
 		  "extensions": {"cost": {"requestedQueryCost": 2}}}`,
 	}, []string{
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "isPrivate": false}]}}}}`,
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": [{"name": "Hello-World", "url": "https://github.com/octocat/Hello-World", "isPrivate": false, "id": "R_1"}]}}}}`,
+		`{"data": {"viewer": {"friends": [{"id": "1", "settings": null}]}}}`,
 		`{"data": null, "errors": [{"message": "Bad credentials"}]}`,
 		`{"errors": [{"message": "Bad credentials"}]}`,
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "errors": []}`,
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "errors": [{"message": "x", "locations": [{"line": 1, "column": 2}]}]}`,
-		`{"data": {"viewer": {"login": "octocat", "repositories": {"nodes": []}}}, "extensions": "cost"}`,
+		`{"data": {"viewer": {"friends": []}}, "errors": []}`,
+		`{"data": {"viewer": {"friends": []}}, "errors": [{"message": "x", "locations": [{"line": 1, "column": 2}]}]}`,
+		`{"data": {"viewer": {"friends": []}}, "extensions": "cost"}`,
 	})
 }
