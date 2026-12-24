@@ -1,7 +1,6 @@
 package discover_test
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -29,7 +28,7 @@ const (
 type reply struct {
 	status      int
 	contentType string
-	link        string
+	link        string // Link fields, one per line
 	location    string
 	body        string
 	padding     int  // spaces after body
@@ -41,7 +40,6 @@ type reply struct {
 // a rule every request keeps: the Accept header, om's User-Agent, at most 8 requests, and none twice.
 type site struct {
 	t        *testing.T
-	accept   string
 	routes   map[string]reply
 	cancel   context.CancelFunc
 	requests []string
@@ -56,8 +54,8 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
 	if s.requests = append(s.requests, u); len(s.requests) > 8 {
 		s.t.Errorf("request %d, to %s", len(s.requests), u)
 	}
-	if got := r.Header.Values("Accept"); !slices.Equal(got, []string{s.accept}) {
-		s.t.Errorf("%s sent Accept %q, want %q", u, got, s.accept)
+	if got := r.Header.Values("Accept"); !slices.Equal(got, []string{accept}) {
+		s.t.Errorf("%s sent Accept %q, want %q", u, got, accept)
 	}
 	if got := r.UserAgent(); !strings.HasPrefix(got, "om") {
 		s.t.Errorf("%s sent User-Agent %q", u, got)
@@ -75,7 +73,7 @@ func (s *site) RoundTrip(r *http.Request) (*http.Response, error) {
 	case route.location != "":
 		route.status = http.StatusFound
 	}
-	header := http.Header{"Content-Type": {route.contentType}, "Link": {route.link}, "Location": {route.location}}
+	header := http.Header{"Content-Type": {route.contentType}, "Link": strings.Split(route.link, "\n"), "Location": {route.location}}
 	body := io.MultiReader(strings.NewReader(route.body), io.LimitReader(spaces{&s.read}, int64(route.padding)))
 	return &http.Response{StatusCode: cmp.Or(route.status, http.StatusOK), Header: header, Body: io.NopCloser(body), Request: r}, nil
 }
@@ -105,7 +103,7 @@ func offers(t *testing.T, raw string, routes map[string]reply) ([]string, *site)
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	s := &site{t: t, accept: accept, routes: routes, cancel: cancel}
+	s := &site{t: t, routes: routes, cancel: cancel}
 	var rendered []string
 	for _, offer := range discover.Offers(ctx, s, target(t, raw)) {
 		r := offer.URL.String()
@@ -123,36 +121,14 @@ func offers(t *testing.T, raw string, routes map[string]reply) ([]string, *site)
 	return rendered, s
 }
 
-func described(urls ...string) map[string]reply {
-	routes := map[string]reply{}
-	for _, u := range urls {
-		routes[u] = reply{body: yaml}
-	}
-	return routes
-}
-
-func with(routes map[string]reply, u string, r reply) map[string]reply {
-	routes[u] = r
-	return routes
-}
-
-func fixture(t *testing.T, name string) reply {
-	t.Helper()
-	data, err := os.ReadFile("testdata/" + name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return reply{contentType: profile, body: string(data)}
-}
-
-// TestOffers covers description sniffing, Link headers, API catalogs (including the informative examples of
-// [RFC 9727 Appendix A]), redirects, budgets, and fallback entry documents.
+// TestOffers covers description sniffing, Link headers, API catalogs (including the informative example of
+// [RFC 9727 Appendix A] with several APIs), redirects, the budget, and fallback entry documents.
 //
 // [RFC 9727 Appendix A]: https://www.rfc-editor.org/rfc/rfc9727.html#appendix-A
 func TestOffers(t *testing.T) {
-	var crowded []string
-	for i := range 20 {
-		crowded = append(crowded, `{"href": "/v`+strconv.Itoa(i)+`"}`)
+	several, err := os.ReadFile("testdata/rfc9727-a1.json")
+	if err != nil {
+		t.Fatal(err)
 	}
 	for _, test := range []struct {
 		name, target string
@@ -181,33 +157,36 @@ func TestOffers(t *testing.T) {
 		}, nil},
 		{"Service-desc links with their titles, on any status", a + "/api", map[string]reply{
 			a + "/api": {status: http.StatusUnauthorized, contentType: "application/openapi+yaml", body: yaml,
-				link: `<docs/spec?view=a,b>; rel="alternate Service-Desc"; title="Widgets, API", </guide>; rel="service-doc", ` +
-					`<http://api.example/spec>; rel="service-desc"`},
-			a + "/docs/spec?view=a,b": {body: yaml}, a + "/guide": {body: yaml}, a + "/api/openapi.json": {body: yaml},
-			"http://api.example/spec": {body: yaml},
-		}, []string{a + `/docs/spec?view=a,b "Widgets, API" for ` + a + "/api"}},
+				link: `</guide>; rel="service-doc", <http://api.example/spec>; rel="service-desc", /bare; rel=item, </%zz>; rel=item, ` +
+					`<docs/spec?view=a,b;c>; title="\", b; c"; REL="alternate Service-Desc stylesheet"` + "\n" +
+					`<https://docs.example/two?view=a,b>; rel="service\-desc"; title=One; rel=other; TITLE=Two`},
+			a + "/docs/spec?view=a,b;c": {body: yaml}, "https://docs.example/two?view=a,b": {body: yaml}, a + "/guide": {body: yaml}, a + "/bare": {body: yaml},
+			a + "/api/openapi.json": {body: yaml}, "http://api.example/spec": {body: yaml},
+		}, []string{a + `/docs/spec?view=a,b;c "\", b; c" for ` + a + "/api", `https://docs.example/two?view=a,b "One" for ` + a + "/api"}},
 		{"An API catalog, its items and the catalogs it nests", a + "/api", map[string]reply{
-			a + "/.well-known/api-catalog": {contentType: "application/linkset+json", body: `{"linkset": [{"anchor": "https://api.example/api",
-				"service-desc": [{"href": "/v1.json", "title": "Widgets v1"}], "service-doc": [{"href": "/guide"}],
-				"api-catalog": [{"href": "/catalog/payments"}, {"href": "/.well-known/api-catalog"}], "item": [{"href": "/orders"}]}]}`},
-			a + "/catalog/payments": {body: `{"linkset": [{"service-desc": [{"href": "/payments.json", "title": "Payments"}, {"href": "/v1.json"}]}]}`},
-			a + "/orders":           {link: `</orders.yaml>; rel=service-desc`},
-			a + "/v1.json":          {body: `{"openapi": "3.0.3"}`}, a + "/payments.json": {body: `{"openapi": "3.1.0"}`}, a + "/orders.yaml": {body: yaml},
-			a + "/guide": {body: yaml},
+			a + "/.well-known/api-catalog": {contentType: "application/linkset+json", body: `{"x-extra": true, "linkset": [{"anchor": "../api",
+				"https://rel.test/x": 3, "Service-Desc": [{"href": "v1.json", "title": "Widgets v1"}], "service-doc": [{"href": "/guide"}],
+				"api-catalog": [{"href": "https://pay.example/catalog"}, {"href": ""}], "item": [{"href": "https://shop.example/v2/orders"}]}]}`},
+			"https://pay.example/catalog":    {body: `{"linkset": [{"service-desc": [{"href": "/payments.json", "title": "Payments"}, {"href": "https://api.example/.well-known/v1.json"}, {"href": "/refunds.json"}]}]}`},
+			"https://shop.example/v2/orders": {link: `<orders.yaml>; rel=service-desc`},
+			a + "/.well-known/v1.json":       {body: `{"openapi": "3.0.3"}`}, "https://pay.example/payments.json": {body: `{"openapi": "3.1.0"}`}, "https://shop.example/v2/orders.yaml": {body: yaml},
+			"https://pay.example/refunds.json": {body: yaml}, a + "/guide": {body: yaml},
 		}, []string{
-			a + `/v1.json "Widgets v1" for ` + a + "/api",
-			a + `/payments.json "Payments" for ` + a + "/catalog/payments",
-			a + "/orders.yaml for " + a + "/orders",
+			a + `/.well-known/v1.json "Widgets v1" for ` + a + "/api",
+			`https://pay.example/payments.json "Payments" for https://pay.example/catalog`,
+			"https://pay.example/refunds.json for https://pay.example/catalog",
+			"https://shop.example/v2/orders.yaml for https://shop.example/v2/orders",
 		}},
-		{"The recommended entry document names under the URL", a + "/api/v1", described(a+"/api/v1/openapi.yaml", a+"/openapi.json"),
-			[]string{a + "/api/v1/openapi.yaml for " + a + "/api/v1"}},
-		{"One entry document under the URL", a + "/api/v1", described(a+"/api/v1/openapi.json", a+"/api/v1/openapi.yaml"),
-			[]string{a + "/api/v1/openapi.json for " + a + "/api/v1"}},
-		{"Eight requests", a + "/api", with(described(a+"/v0", a+"/v1", a+"/v2", a+"/v3", a+"/v4", a+"/v5", a+"/v6", a+"/v7", a+"/v8"),
-			a+"/.well-known/api-catalog", reply{body: `{"linkset": [{"service-desc": [` + strings.Join(crowded, ", ") + `]}]}`}),
-			[]string{a + "/v0 for " + a + "/.well-known/api-catalog", a + "/v1 for " + a + "/.well-known/api-catalog",
-				a + "/v2 for " + a + "/.well-known/api-catalog", a + "/v3 for " + a + "/.well-known/api-catalog",
-				a + "/v4 for " + a + "/.well-known/api-catalog", a + "/v5 for " + a + "/.well-known/api-catalog"}},
+		{"The recommended entry document names under the URL", a + "/api/v1", map[string]reply{
+			a + "/api/v1/openapi.yaml": {body: yaml}, a + "/openapi.json": {body: yaml},
+		}, []string{a + "/api/v1/openapi.yaml for " + a + "/api/v1"}},
+		{"One entry document under the URL", a + "/api/v1", map[string]reply{
+			a + "/api/v1/openapi.json": {body: yaml}, a + "/api/v1/openapi.yaml": {body: yaml},
+		}, []string{a + "/api/v1/openapi.json for " + a + "/api/v1"}},
+		{"What was found before the budget was spent", a + "/", map[string]reply{
+			a + "/":     {link: `</spec>; rel=item, </1>; rel=item, </2>; rel=item, </3>; rel=item, </4>; rel=item, </5>; rel=item, </6>; rel=item, </7>; rel=item`},
+			a + "/spec": {body: yaml},
+		}, []string{a + "/spec for " + a + "/"}},
 		{"After a redirect", a + "/latest", map[string]reply{
 			a + "/latest":          {location: "/v2/openapi.yaml"},
 			a + "/v2/openapi.yaml": {body: yaml},
@@ -222,27 +201,19 @@ func TestOffers(t *testing.T) {
 			a + "/spec": {body: yaml},
 		}, nil},
 		{"Not through an anchored link value", a + "/", map[string]reply{
-			a + "/":     {link: `</spec>; anchor="https://evil.example/"; rel=service-desc`},
-			a + "/spec": {body: yaml},
-		}, nil},
-		{"RFC 9727 A.1", "https://www.example.com/", with(described(
-			"https://developer.example.com/apis/foo_api/spec", "https://developer.example.com/apis/bar_api/spec", "https://apis.example.net/apis/cantona_api/spec"),
-			"https://www.example.com/.well-known/api-catalog", fixture(t, "rfc9727-a1.json")), []string{
+			a + "/":     {link: `</spec>; anchor="https://evil.example/"; rel=service-desc, </own>; rel=service-desc`},
+			a + "/spec": {body: yaml}, a + "/own": {body: yaml},
+		}, []string{a + "/own for " + a + "/"}},
+		{"RFC 9727 A.1", "https://www.example.com/", map[string]reply{
+			"https://www.example.com/.well-known/api-catalog": {contentType: profile, body: string(several)},
+			"https://developer.example.com/apis/foo_api/spec": {body: yaml},
+			"https://developer.example.com/apis/bar_api/spec": {body: yaml},
+			"https://apis.example.net/apis/cantona_api/spec":  {body: yaml},
+		}, []string{
 			"https://developer.example.com/apis/foo_api/spec for https://developer.example.com/apis/foo_api",
 			"https://developer.example.com/apis/bar_api/spec for https://developer.example.com/apis/bar_api",
 			"https://apis.example.net/apis/cantona_api/spec for https://apis.example.net/apis/cantona_api",
 		}},
-		{"RFC 9727 A.2, an item with a service-desc link", "https://www.example.com/", map[string]reply{
-			"https://www.example.com/.well-known/api-catalog": fixture(t, "rfc9727-a2.json"),
-			"https://developer.example.com/apis/foo_api":      {link: `</apis/foo_api/spec>; rel=service-desc`},
-			"https://developer.example.com/apis/foo_api/spec": {body: yaml},
-		}, []string{"https://developer.example.com/apis/foo_api/spec for https://developer.example.com/apis/foo_api"}},
-		{"RFC 9727 A.4, nested catalogs", "https://www.example.com/", map[string]reply{
-			"https://www.example.com/.well-known/api-catalog": fixture(t, "rfc9727-a4.json"),
-			"https://ecommerce.example.com/api-catalog": {contentType: profile,
-				body: `{"linkset": [{"anchor": "https://ecommerce.example.com/apis/shop", "service-desc": [{"href": "/shop.yaml", "title": "Shop"}]}]}`},
-			"https://ecommerce.example.com/shop.yaml": {body: yaml},
-		}, []string{`https://ecommerce.example.com/shop.yaml "Shop" for https://ecommerce.example.com/apis/shop`}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			if got, _ := offers(t, test.target, test.routes); !slices.Equal(got, test.want) {
@@ -283,6 +254,27 @@ func TestOffersRequests(t *testing.T) {
 	}
 }
 
+// TestOffersMalformedLinkset follows no link of a Linkset that has a malformed part after a good link.
+func TestOffersMalformedLinkset(t *testing.T) {
+	for _, malformed := range []string{
+		`1`,
+		`{"item": {}}`,
+		`{"anchor": 1}`,
+		`{"anchor": "https://a.test/%zz"}`,
+		`{"item": [{"type": "text/html"}]}`,
+		`{"item": [{"href": 1}]}`,
+		`{"item": [{"href": "https://a.test/%zz"}]}`,
+		`{"item": [{"href": "/x", "title": 1}]}`,
+	} {
+		if got, _ := offers(t, a+"/", map[string]reply{
+			a + "/":     {body: `{"linkset": [{"item": [{"href": "/spec"}]}, ` + malformed + `]}`},
+			a + "/spec": {body: yaml},
+		}); got != nil {
+			t.Errorf("offers = %q beside %s", got, malformed)
+		}
+	}
+}
+
 func TestOffersWhenTheContextEnds(t *testing.T) {
 	got, s := offers(t, a+"/", map[string]reply{
 		a + "/":      {link: `</spec>; rel=service-desc, </slow>; rel=service-desc, </later>; rel=service-desc`},
@@ -299,14 +291,14 @@ func TestOffersWhenTheContextEnds(t *testing.T) {
 }
 
 func TestGet(t *testing.T) {
-	const big = 1 << 20
-	s := &site{t: t, accept: accept, routes: map[string]reply{
+	const limit = 32 << 20
+	s := &site{t: t, routes: map[string]reply{
 		a + "/latest":          {location: "/v2/openapi.yaml"},
-		a + "/v2/openapi.yaml": {body: yaml, padding: big},
-		a + "/huge":            {padding: 32<<20 + 1},
+		a + "/v2/openapi.yaml": {body: yaml, padding: limit - len(yaml)},
+		a + "/huge":            {padding: limit + 1},
 	}}
 	data, at, err := discover.Get(t.Context(), s, target(t, a+"/latest"))
-	if err != nil || len(data) != len(yaml)+big || at.String() != a+"/v2/openapi.yaml" {
+	if err != nil || len(data) != limit || at.String() != a+"/v2/openapi.yaml" {
 		t.Errorf("Get = %d bytes from %s, %v", len(data), at, err)
 	}
 	for _, path := range []string{"/missing", "/huge"} {
@@ -326,22 +318,6 @@ func TestParseTargetRefuses(t *testing.T) {
 	} {
 		if _, err := discover.ParseTarget(raw); err == nil {
 			t.Errorf("ParseTarget(%q) succeeded", raw)
-		}
-	}
-}
-
-func TestRead(t *testing.T) {
-	const limit = 32 << 20
-	for _, test := range []struct {
-		size int
-		ok   bool
-	}{
-		{limit, true},
-		{limit + 1, false},
-	} {
-		data, err := discover.Read(bytes.NewReader(make([]byte, test.size)))
-		if ok := err == nil; ok != test.ok || ok && len(data) != test.size {
-			t.Errorf("Read(%d bytes) = %d bytes, %v", test.size, len(data), err)
 		}
 	}
 }
