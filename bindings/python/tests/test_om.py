@@ -361,6 +361,19 @@ def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -
         assert b"ev2" in seen_sync
         assert closed.is_set()
 
+        def closed_while_read() -> Iterator[bytes]:
+            yield b'id: 3\ndata: {"v":"ev3"}\n\n'
+            time.sleep(0.2)
+            read_stream.close()
+
+        read_stream = doc.handle_mcp_stream(
+            "POST",
+            headers=req_headers,
+            body=req_body,
+            transport=lambda _: HttpStream(200, {"Content-Type": ["text/event-stream"]}, closed_while_read()),
+        )
+        assert b"ev3" in b"".join(read_stream)
+
         async def run_async() -> None:
             aclosed = False
             heard = threading.Event()
@@ -388,5 +401,17 @@ def test_handle_mcp_stream_sse_sync_and_async(monkeypatch: pytest.MonkeyPatch) -
             assert aclosed is True
             assert b"ev8" in chunks
             assert b'"resultType":"complete"' in chunks
+
+            async def aclosed_while_read() -> AsyncIterator[bytes]:
+                yield b'id: 9\ndata: {"v":"ev9"}\n\n'
+                await asyncio.shield(read_stream.aclose())
+
+            async def aclosed_while_read_transport(_: HttpRequest) -> AsyncHttpStream:
+                return AsyncHttpStream(200, {"Content-Type": ["text/event-stream"]}, aclosed_while_read())
+
+            read_stream = await doc.handle_mcp_stream_async(
+                "POST", headers=req_headers, body=req_body, transport=aclosed_while_read_transport
+            )
+            assert b"ev9" in b"".join([chunk async for chunk in read_stream])
 
         asyncio.run(run_async())
