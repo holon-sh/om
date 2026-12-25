@@ -281,13 +281,20 @@ func (s *subscription) deliver(ctx context.Context, w http.ResponseWriter, opene
 			case next.err != nil:
 				return
 			}
-			n, completed := s.occurred(next.dispatched)
+			occurrence, err := s.occurrence(next.dispatched)
 			switch {
-			case completed:
+			case errors.Is(err, io.EOF):
 				_ = s.end(w)
 				return
-			case n != nil && !send(*n):
-				return
+			case err != nil:
+				if !send(notification{"error", map[string]any{"error": upstreamError(refusalOf(err))}}) {
+					return
+				}
+			case occurrence != nil:
+				occurrence["cursor"] = s.at
+				if !send(notification{"event", occurrence}) {
+					return
+				}
 			}
 			pulls <- struct{}{}
 		case <-heartbeat.C:
@@ -338,20 +345,6 @@ func frame(w http.ResponseWriter, message jsonrpc.Message) error {
 		return err
 	}
 	return controller.Flush()
-}
-
-func (s *subscription) occurred(next dispatched) (message *notification, completed bool) {
-	occurrence, err := s.occurrence(next)
-	switch {
-	case errors.Is(err, io.EOF):
-		return nil, true
-	case err != nil:
-		return &notification{"error", map[string]any{"error": upstreamError(refusalOf(err))}}, false
-	case occurrence == nil:
-		return nil, false
-	}
-	occurrence["cursor"] = s.at
-	return &notification{"event", occurrence}, false
 }
 
 // occurrence is the EventOccurrence next delivers, without the cursor that push alone carries on each one, and moves

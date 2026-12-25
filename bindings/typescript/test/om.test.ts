@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Document, OMError, compileGraphQL, compileOpenAPI, discover, introspect } from "@holon-sh/om";
-import { mcpRequest, widgets } from "./mcp.ts";
+import { events, mcpRequest, widgets } from "./mcp.ts";
 
 const json = (body: string) => new Response(body, { headers: { "Content-Type": "application/json", Constructor: "a field named like an Object.prototype key" } });
 
@@ -137,30 +137,6 @@ test("fetches external references only through a given transport", async (t) => 
   assert.equal((document.tool("getPet")!.inputSchema as { properties: { id: { type: string } } }).properties.id.type, "integer");
 });
 
-const eventsSpec = JSON.stringify({
-  openapi: "3.2.0",
-  info: { title: "Events", version: "1" },
-  servers: [{ url: "https://events.example.test" }],
-  paths: {
-    "/ping": { get: { operationId: "ping", responses: { 200: { description: "ok" } } } },
-    "/updates": {
-      get: {
-        operationId: "updates",
-        responses: {
-          200: {
-            description: "stream",
-            content: {
-              "text/event-stream": {
-                itemSchema: { type: "object", properties: { data: { contentMediaType: "application/json", contentSchema: { type: "object" } } } },
-              },
-            },
-          },
-        },
-      },
-    },
-  },
-});
-
 function upstream(events: string[], end = false) {
   const state = { cancelled: false };
   const transport = () => {
@@ -194,7 +170,7 @@ async function readUntil(response: Response, done: (text: string) => boolean, cl
 }
 
 test("streams events/stream through handleMcp until the API or the client ends it", { timeout: 10_000 }, async (t) => {
-  const doc = (await compileOpenAPI(eventsSpec)).document;
+  const doc = (await compileOpenAPI(events)).document;
   const event = 'id: 1\ndata: {"v":"ev1"}\n\n';
   const request = (signal?: AbortSignal) => mcpRequest("events/stream", { name: "updates", arguments: {} }, "updates", signal);
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
@@ -223,7 +199,7 @@ test("streams events/stream through handleMcp until the API or the client ends i
 });
 
 test("answers events/poll through handleMcp once the API is quiet", { timeout: 10_000 }, async (t) => {
-  const doc = (await compileOpenAPI(eventsSpec)).document;
+  const doc = (await compileOpenAPI(events)).document;
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.now() });
   const { transport } = upstream(['id: 1\ndata: {"v":"ev1"}\n\n']);
   const polling = doc.handleMcp(mcpRequest("events/poll", { name: "updates", arguments: {}, cursor: "1000:0" }, "updates"), { transport });

@@ -1,7 +1,6 @@
 package graphql
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -46,35 +45,38 @@ var editions = []struct {
 }
 
 func TestIntrospect(t *testing.T) {
-	// A server of each edition, from the current one back to one before October 2021. The current one's schema is
-	// larger than a tool's result may be, as a large API's is: GitHub's SDL is 1.6 MB.
+	// A server of each edition, from the current one back to one before October 2021.
 	for i := 0; i <= len(editions); i++ {
 		name, sdl := "current", readFile(t, "testdata/schema.graphql")
 		if i == 0 {
-			sdl += `"` + strings.Repeat("x", 1<<20) + `" scalar Large` + "\n"
+			sdl += `"` + large + `" scalar Large` + "\n"
 		}
-		served := sdl
 		var lacks []string
 		for _, e := range editions[:i] {
 			name, lacks = "before "+e.name, append(lacks, e.lacks...)
 			for _, lost := range e.loses {
-				served = strings.ReplaceAll(served, lost, "")
+				sdl = strings.ReplaceAll(sdl, lost, "")
 			}
 		}
-		// The server deprecates @cost. buildSchema keeps no directive's deprecation, which no tool reads.
-		sdl = strings.Replace(sdl, "@cost(value: Int!) on", `@cost(value: Int!) @deprecated(reason: "Costs are not counted.") on`, 1)
 		t.Run(name, func(t *testing.T) {
-			api := introspectionServer(t, sdlSchema(t, sdl), lacks...)
+			api := introspectionServer(t, lacks...)
 			upstream := core.NewUpstream(api.URL, nil, lookupToken, http.DefaultTransport)
 			result, err := Introspect(t.Context(), upstream, bearer)
 			if err != nil {
 				t.Fatal(err)
 			}
+			// buildSchema drops deprecation, but the result, which a host may keep, reports it.
+			members := len(deprecated.FindAllString(sdl, -1))
+			for _, report := range []string{`"isDeprecated":true`, `"deprecationReason":"`} {
+				if n := strings.Count(string(result), report); n != members {
+					t.Fatalf("the introspection result has %s %d times, want %d", report, n, members)
+				}
+			}
 			got, err := buildSchema(result)
 			if err != nil {
 				t.Fatal(err)
 			}
-			want := sdlSchema(t, served)
+			want := sdlSchema(t, sdl)
 			if i == len(editions) {
 				want.Description = "" // An edition before October 2021 has no schema description.
 			}
@@ -85,35 +87,53 @@ func TestIntrospect(t *testing.T) {
 
 // A server that refuses introspection, here without a credential, fails Introspect with its own errors.
 func TestIntrospectRefused(t *testing.T) {
-	api := introspectionServer(t, sdlSchema(t, readFile(t, "testdata/schema.graphql")))
+	api := introspectionServer(t)
 	_, err := Introspect(t.Context(), core.NewUpstream(api.URL, nil, lookupToken, http.DefaultTransport), nil)
 	if err == nil || !strings.Contains(err.Error(), "HTTP 401:\n- Bad credentials") {
 		t.Fatalf("error: %v", err)
 	}
 }
 
+// large is a description that makes the current edition's schema larger than a tool's result may be, as a large API's
+// is: GitHub's SDL is 1.6 MB.
+var large = strings.Repeat("x", 1<<20)
+
 // bearer sends OM_TOKEN, which lookupToken supplies, as the bearer token introspectionServer requires.
 var bearer = core.Security{core.Bearer{Input: "OM_TOKEN"}}
 
 func lookupToken(_ context.Context, name string) (string, bool) { return "secret", name == "OM_TOKEN" }
 
-// introspectionServer is a GraphQL API that serves schema, whose introspection types lack the fields and arguments
-// named by lacks (as schema coordinates). Like any GraphQL server it validates each query against its own schema, so it
-// answers a query for a field it lacks with errors. It answers only introspection, and only with the bearer token "secret".
-func introspectionServer(t *testing.T, schema *ast.Schema, lacks ...string) *httptest.Server {
+// introspectionServer is a GraphQL API that serves testdata/schema.graphql, and a Large scalar when it lacks nothing.
+// Its introspection types lack the fields and arguments named by lacks (as schema coordinates). Like any GraphQL server
+// it validates each query against its own schema, so it answers a query for a field it lacks with errors. It answers
+// only introspection, as graphql-js does, and only with the bearer token "secret".
+func introspectionServer(t *testing.T, lacks ...string) *httptest.Server {
+	var full struct{ Data map[string]any }
+	if err := json.Unmarshal([]byte(readFile(t, "testdata/schema.graphql-js.json")), &full); err != nil {
+		t.Fatal(err)
+	}
+	served := full.Data["__schema"].(map[string]any)
+	// The server deprecates @cost, so it lists it only when asked to.
+	member(served, "directives", "cost")["isDeprecated"] = true
+	if len(lacks) == 0 {
+		served["types"] = append(served["types"].([]any), map[string]any{"kind": "SCALAR", "name": "Large", "description": large})
+	}
+	schema := sdlSchema(t, readFile(t, "testdata/schema.graphql"))
 	// The server has directive deprecation, which gqlparser's prelude, following September 2025, does not.
 	directives := schema.Types["__Schema"].Fields.ForName("directives")
 	directives.Arguments = append(directives.Arguments, &ast.ArgumentDefinition{Name: "includeDeprecated", Type: ast.NamedType("Boolean", nil)})
 	for _, coordinate := range lacks {
-		typ, member, _ := strings.Cut(coordinate, ".")
-		name, argument, isArgument := strings.Cut(strings.TrimSuffix(member, ":)"), "(")
-		definition := schema.Types[typ]
+		typ, field, _ := strings.Cut(coordinate, ".")
+		name, argument, isArgument := strings.Cut(strings.TrimSuffix(field, ":)"), "(")
+		definition, owner, key := schema.Types[typ], member(served, "types", typ), "fields"
 		if isArgument {
 			field := definition.Fields.ForName(name)
 			field.Arguments = slices.DeleteFunc(field.Arguments, func(a *ast.ArgumentDefinition) bool { return a.Name == argument })
+			owner, key, name = member(owner, "fields", name), "args", argument
 		} else {
 			definition.Fields = slices.DeleteFunc(definition.Fields, func(f *ast.FieldDefinition) bool { return f.Name == name })
 		}
+		owner[key] = slices.DeleteFunc(owner[key].([]any), func(m any) bool { return m.(map[string]any)["name"] == name })
 	}
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -130,156 +150,42 @@ func introspectionServer(t *testing.T, schema *ast.Schema, lacks ...string) *htt
 			encoder.Encode(map[string]any{"errors": errs})
 			return
 		}
-		encoder.Encode(map[string]any{"data": introspector{schema}.object(queryRoot{}, document.Operations[0].SelectionSet)})
+		encoder.Encode(map[string]any{"data": selected(full.Data, document.Operations[0].SelectionSet, false)})
 	}))
 	t.Cleanup(api.Close)
 	return api
 }
 
-// introspector executes introspection queries against a schema, with the values
-// https://spec.graphql.org/September2025/#sec-Schema-Introspection gives the fields that buildSchema reads.
-type introspector struct{ schema *ast.Schema }
-
-// queryRoot is the query root, which has only the introspection fields.
-type queryRoot struct{}
-
-func (x introspector) object(value any, set ast.SelectionSet) map[string]any {
-	object := map[string]any{}
-	for _, selection := range set {
-		switch s := selection.(type) {
-		case *ast.Field:
-			include, _ := s.ArgumentMap(nil)["includeDeprecated"].(bool)
-			object[s.Alias] = x.complete(x.fields(value, include)[s.Name], s.SelectionSet)
-		case *ast.FragmentSpread:
-			maps.Copy(object, x.object(value, s.Definition.SelectionSet))
-		}
-	}
-	return object
+// member is the object named name in the list that object holds under key.
+func member(object map[string]any, key, name string) map[string]any {
+	list := object[key].([]any)
+	return list[slices.IndexFunc(list, func(m any) bool { return m.(map[string]any)["name"] == name })].(map[string]any)
 }
 
-func (x introspector) complete(value any, set ast.SelectionSet) any {
+// selected is what set selects of value, a part of an introspection answer. A list holds what is deprecated only when
+// include is true: introspection lists that only when asked to.
+// https://spec.graphql.org/September2025/#sec-Schema-Introspection
+func selected(value any, set ast.SelectionSet, include bool) any {
 	switch v := value.(type) {
-	case nil:
-		return nil
 	case []any:
-		for i := range v {
-			v[i] = x.complete(v[i], set)
+		items := []any{}
+		for _, item := range v {
+			if object, _ := item.(map[string]any); include || object["isDeprecated"] != true {
+				items = append(items, selected(item, set, include))
+			}
 		}
-		return v
-	}
-	if len(set) == 0 {
-		return value
-	}
-	return x.object(value, set)
-}
-
-func (x introspector) fields(value any, include bool) map[string]any {
-	switch v := value.(type) {
-	case queryRoot:
-		return map[string]any{"__schema": x.schema}
-	case *ast.Schema:
-		ordered := slices.SortedFunc(maps.Values(v.Types), func(a, b *ast.Definition) int {
-			return cmp.Or(cmp.Compare(a.Position.Src.Name, b.Position.Src.Name), cmp.Compare(a.Position.Start, b.Position.Start))
-		})
-		return map[string]any{
-			"description":  orNull(v.Description),
-			"types":        listOf(ordered, func(d *ast.Definition) any { return d }),
-			"queryType":    x.named(v.Query.Name),
-			"mutationType": nonNil(v.Mutation),
-			"directives":   listed(slices.Collect(maps.Values(v.Directives)), include, func(d *ast.DirectiveDefinition) ast.DirectiveList { return d.Directives }),
+		return items
+	case map[string]any:
+		object := map[string]any{}
+		for _, selection := range set {
+			switch s := selection.(type) {
+			case *ast.Field:
+				object[s.Alias] = selected(v[s.Name], s.SelectionSet, s.ArgumentMap(nil)["includeDeprecated"] == true)
+			case *ast.FragmentSpread:
+				maps.Copy(object, selected(v, s.Definition.SelectionSet, include).(map[string]any))
+			}
 		}
-	case *ast.Type:
-		switch {
-		case v.NonNull:
-			inner := *v
-			inner.NonNull = false
-			return map[string]any{"kind": "NON_NULL", "ofType": &inner}
-		case v.Elem != nil:
-			return map[string]any{"kind": "LIST", "ofType": v.Elem}
-		}
-		return x.fields(x.named(v.NamedType), include)
-	case *ast.Definition:
-		var specifiedBy any
-		if d := v.Directives.ForName("specifiedBy"); d != nil {
-			specifiedBy = d.Arguments.ForName("url").Value.Raw
-		}
-		// The query type's __schema and __type are not listed.
-		fields := listed(slices.DeleteFunc(slices.Clone(v.Fields), func(f *ast.FieldDefinition) bool {
-			return strings.HasPrefix(f.Name, "__")
-		}), include, func(f *ast.FieldDefinition) ast.DirectiveList { return f.Directives })
-		return map[string]any{
-			"kind": string(v.Kind), "name": v.Name, "description": orNull(v.Description),
-			"specifiedByURL": specifiedBy, "isOneOf": v.Directives.ForName("oneOf") != nil,
-			"fields": fields, "inputFields": fields,
-			"interfaces":    listOf(v.Interfaces, x.named),
-			"possibleTypes": listOf(v.Types, x.named),
-			"enumValues":    listed(v.EnumValues, include, func(e *ast.EnumValueDefinition) ast.DirectiveList { return e.Directives }),
-		}
-	case *ast.FieldDefinition: // a __Field, or an input object's __InputValue
-		return memberFields(v.Name, v.Description, v.Directives, map[string]any{
-			"args": listed(v.Arguments, include, func(a *ast.ArgumentDefinition) ast.DirectiveList { return a.Directives }),
-			"type": v.Type, "defaultValue": defaultLiteral(v.DefaultValue),
-		})
-	case *ast.ArgumentDefinition:
-		return memberFields(v.Name, v.Description, v.Directives, map[string]any{"type": v.Type, "defaultValue": defaultLiteral(v.DefaultValue)})
-	case *ast.EnumValueDefinition:
-		return memberFields(v.Name, v.Description, v.Directives, nil)
-	case *ast.DirectiveDefinition:
-		return map[string]any{
-			"name": v.Name, "description": orNull(v.Description), "isRepeatable": v.IsRepeatable, "locations": v.Locations,
-			"args": listed(v.Arguments, include, func(a *ast.ArgumentDefinition) ast.DirectiveList { return a.Directives }),
-		}
+		return object
 	}
-	return nil
-}
-
-func (x introspector) named(name string) any { return nonNil(x.schema.Types[name]) }
-
-func nonNil[T any](p *T) any {
-	if p == nil {
-		return nil
-	}
-	return p
-}
-
-func defaultLiteral(value *ast.Value) any {
-	if value == nil {
-		return nil
-	}
-	return value.String()
-}
-
-func memberFields(name, description string, directives ast.DirectiveList, extra map[string]any) map[string]any {
-	out := map[string]any{"name": name, "description": orNull(description), "isDeprecated": false}
-	if d := directives.ForName("deprecated"); d != nil {
-		out["isDeprecated"], out["deprecationReason"] = true, d.Arguments.ForName("reason").Value.Raw
-	}
-	maps.Copy(out, extra)
-	return out
-}
-
-// listed returns items without deprecated ones unless include is true: introspection lists those only when asked to.
-func listed[T any](items []T, include bool, directives func(T) ast.DirectiveList) []any {
-	values := []any{}
-	for _, item := range items {
-		if include || directives(item).ForName("deprecated") == nil {
-			values = append(values, item)
-		}
-	}
-	return values
-}
-
-func listOf[T any](items []T, f func(T) any) []any {
-	values := make([]any, len(items))
-	for i, item := range items {
-		values[i] = f(item)
-	}
-	return values
-}
-
-func orNull(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
+	return value
 }

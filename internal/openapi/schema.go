@@ -28,13 +28,6 @@ func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
 	if ref == nil {
 		return map[string]any{}, nil
 	}
-	if ref.Ref != "" && b.doc.IsOpenAPI30() {
-		reference, err := b.reference(ref.Ref)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{"$ref": reference}, nil
-	}
 	data, err := json.Marshal(ref)
 	if err != nil {
 		return nil, err
@@ -132,7 +125,7 @@ func (b schemaBuilder) reference(reference string) (string, error) {
 	}
 	fragment := strings.TrimPrefix(pointer, components)
 	name, _, _ := strings.Cut(fragment, "/")
-	if b.doc.Components == nil || b.doc.Components.Schemas[name] == nil {
+	if b.doc.Components.Schemas[name] == nil {
 		return "", fmt.Errorf("schema reference targets missing component %q", name)
 	}
 	if _, exists := b.definitions[name]; !exists {

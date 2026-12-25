@@ -69,7 +69,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 		Tool:   core.Tool{Name: rest.ToolName(op.OperationID, method, path), Title: op.Summary, Description: cmp.Or(op.Description, op.Summary)},
 		Server: server, Method: method, Path: path, Security: auth,
 	}
-	var args rest.Args
+	args := rest.NewArgs()
 	for _, param := range effectiveParameters(item, op) {
 		if param.In == openapi3.ParameterInHeader && rest.IgnoreHeader(param.Name, ignored...) {
 			continue
@@ -94,7 +94,7 @@ func compileOperation(builder schemaBuilder, item *openapi3.PathItem, op *openap
 	// https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.1
 	if op.RequestBody != nil && (op.RequestBody.Value.Required || method != http.MethodGet && method != http.MethodHead) {
 		body := op.RequestBody.Value
-		in, content := pickContent(body.Content, 5)
+		in, content := pickContent(body.Content, 6)
 		switch {
 		case content == nil:
 			return rest.Operation{}, nil, fmt.Errorf("request body media type %s is unsupported (only %s, *+json, %s, %s, text/* and raw binary are)", strings.Join(slices.Sorted(maps.Keys(body.Content)), ", "), rest.JSON, rest.Form, rest.Multipart)
@@ -193,17 +193,16 @@ func fieldless(schema *openapi3.SchemaRef) bool {
 	return closed != nil && !*closed && len(schema.Value.Properties) == 0 && len(schema.Value.PatternProperties) == 0
 }
 
-func pickContent(content openapi3.Content, maxRank int) (rest.Location, *openapi3.MediaType) {
+func pickContent(content openapi3.Content, best int) (rest.Location, *openapi3.MediaType) {
 	var chosen rest.Location
 	var media *openapi3.MediaType
-	best := maxRank + 1
 	for _, key := range slices.Sorted(maps.Keys(content)) {
 		parsed, _, err := mime.ParseMediaType(key)
 		if err != nil || content[key] == nil {
 			continue
 		}
 		in := rest.Location(parsed)
-		if r := rank(content[key], in, best); r >= 0 && r < best {
+		if r := rank(in); r < best && (r < 5 || raw(content[key].Schema)) {
 			chosen, media, best = in, content[key], r
 		}
 	}
@@ -211,31 +210,27 @@ func pickContent(content openapi3.Content, maxRank int) (rest.Location, *openapi
 }
 
 // rank orders the media types om sends a request body as: application/json, then a concrete +json type
-// ([RFC 6839 §3.1]), then a form, then a multipart form, then a text type, then a type whose schema is raw binary, and
-// is -1 for any other. A media range such as text/* names no type to send:
+// ([RFC 6839 §3.1]), then a form, then a multipart form, then a text type, then any other type, whose schema must be
+// raw binary, and is 6 for a media range such as text/*, which names no type to send:
 // https://spec.openapis.org/oas/v3.2.0.html#media-types
 //
 // [RFC 6839 §3.1]: https://www.rfc-editor.org/rfc/rfc6839.html#section-3.1
-func rank(media *openapi3.MediaType, in rest.Location, limit int) int {
+func rank(in rest.Location) int {
 	switch {
 	case in == rest.JSON:
 		return 0
 	case rest.IsJSON(in):
 		return 1
-	case limit <= 2:
-		return -1
 	case in == rest.Form:
 		return 2
 	case in == rest.Multipart:
 		return 3
 	case !rest.Concrete(in):
-		return -1
+		return 6
 	case rest.Textual(in):
 		return 4
-	case limit > 5 && raw(media.Schema):
-		return 5
 	}
-	return -1
+	return 5
 }
 
 // raw reports whether schema describes raw binary: in [OAS 3.0] a string of format binary, and in [OAS 3.1] and later a
@@ -375,9 +370,6 @@ func compileSecurity(builder schemaBuilder, op *openapi3.Operation) (core.Securi
 		auth := make(core.Security, 0, len(requirement))
 		var inputs []core.Need
 		for _, name := range slices.Sorted(maps.Keys(requirement)) {
-			if doc.Components == nil {
-				break
-			}
 			ref := doc.Components.SecuritySchemes[name]
 			if ref == nil {
 				break
@@ -431,7 +423,7 @@ func credential(name string, scheme *openapi3.SecurityScheme, short bool) (core.
 }
 
 func shortSchemes(doc *openapi3.T) map[string]bool {
-	if doc.Components == nil {
+	if len(doc.Components.SecuritySchemes) == 0 {
 		return nil
 	}
 	sources := map[string]string{}
@@ -539,7 +531,7 @@ func resultSchema(builder schemaBuilder, method string, op *openapi3.Operation) 
 			}
 			described[in] = append(described[in], text)
 		}
-		_, media := pickContent(content, 1)
+		_, media := pickContent(content, 2)
 		if media == nil {
 			untyped = true
 			continue

@@ -51,6 +51,21 @@ type Operation interface {
 	Result(Response) (Outcome, error)
 }
 
+func Decode[T, V any](data json.RawMessage, as func(T) (V, error)) ([]V, error) {
+	var items []T
+	err := json.Unmarshal(data, &items)
+	if err != nil {
+		return nil, err
+	}
+	decoded := make([]V, len(items))
+	for i, item := range items {
+		if decoded[i], err = as(item); err != nil {
+			return nil, err
+		}
+	}
+	return decoded, nil
+}
+
 // Request is what an operation sends, before core fills in the server and the credentials.
 type Request struct {
 	Server string

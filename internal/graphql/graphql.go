@@ -20,6 +20,7 @@ import (
 
 	"github.com/holon-sh/om/internal/core"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/vektah/gqlparser/v2/ast"
 )
 
 // Format is the version of the GraphQL model this package writes and serves. A model stores it under the key
@@ -45,20 +46,12 @@ type Operation struct {
 	Security core.Security `json:"security,omitempty"`
 }
 
-// Kind is an operation's type.
-type Kind string
-
-const (
-	Query    Kind = "query"
-	Mutation Kind = "mutation"
-)
-
 // Kind is the operation type the document begins with, as the grammar begins every operation om stores: om prints
 // it without the description that could come first. Any white space may surround it, as GraphQL ignores it.
 // https://spec.graphql.org/September2025/#OperationDefinition
-func (o Operation) Kind() Kind {
+func (o Operation) Kind() ast.Operation {
 	for word := range strings.FieldsSeq(o.Document) {
-		return Kind(word)
+		return ast.Operation(word)
 	}
 	return ""
 }
@@ -66,25 +59,19 @@ func (o Operation) Kind() Kind {
 // Decode reads the operations of a model whose format is Format. It refuses an operation it could not send as stored:
 // one whose document is not a query or a mutation, including one with no document.
 func Decode(data json.RawMessage) ([]core.Operation, error) {
-	var operations []Operation
-	if err := json.Unmarshal(data, &operations); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Operation, len(operations))
-	for i, o := range operations {
-		if kind := o.Kind(); kind != Query && kind != Mutation {
+	return core.Decode(data, func(o Operation) (core.Operation, error) {
+		if kind := o.Kind(); kind != ast.Query && kind != ast.Mutation {
 			return nil, fmt.Errorf("GraphQL operation %q is not a query or a mutation", o.Name)
 		}
-		decoded[i] = o
-	}
-	return decoded, nil
+		return o, nil
+	})
 }
 
 // Annotations mark a query read-only, which the GraphQL specification makes it: "a read-only fetch". A mutation gets
 // no hints, so clients treat it as possibly destructive and not idempotent.
 // https://spec.graphql.org/September2025/#sec-Language.Operations
 func (o Operation) Annotations() *mcp.ToolAnnotations {
-	if o.Kind() == Query {
+	if o.Kind() == ast.Query {
 		return &mcp.ToolAnnotations{ReadOnlyHint: true}
 	}
 	return nil
@@ -236,18 +223,12 @@ type Subscription struct {
 }
 
 func DecodeEvents(data json.RawMessage) ([]core.Subscription, error) {
-	var subscriptions []Subscription
-	if err := json.Unmarshal(data, &subscriptions); err != nil {
-		return nil, err
-	}
-	decoded := make([]core.Subscription, len(subscriptions))
-	for i, s := range subscriptions {
-		if s.operation().Kind() != "subscription" {
+	return core.Decode(data, func(s Subscription) (core.Subscription, error) {
+		if s.operation().Kind() != ast.Subscription {
 			return nil, fmt.Errorf("GraphQL event type %q is not a subscription", s.Name)
 		}
-		decoded[i] = s
-	}
-	return decoded, nil
+		return s, nil
+	})
 }
 
 func (s Subscription) operation() Operation {
