@@ -26,7 +26,7 @@ func (c *Catalog) compiler() compiler {
 }
 
 func (c *Catalog) check() (map[string]eventType, error) {
-	if c.checked {
+	if c.events != nil {
 		return c.events, nil
 	}
 	compiler := c.compiler()

@@ -49,11 +49,7 @@ func TestHandler(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
-	fixture, err := os.ReadFile("testdata/widgets.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fixture = bytes.Replace(fixture, []byte(`  - url: https://{region}.example.test/v1
+	fixture := bytes.Replace(widgets, []byte(`  - url: https://{region}.example.test/v1
     variables:
       region:
         default: us
@@ -1165,11 +1161,7 @@ func TestCaller(t *testing.T) {
 	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
 		t.Fatal("zero Document returned a Caller")
 	}
-	fixture, err := os.ReadFile("testdata/widgets.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled := mustCompile(t, om.OpenAPI{Data: fixture})
+	compiled := mustCompile(t, om.OpenAPI{Data: widgets})
 	lookup := mapLookup(map[string]string{"OM_X_WIDGET_KEY": "test-key"})
 	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() != "https://us.example.test/v1/widgets/abc" || r.Header.Get("X-Widget-Key") != "test-key" {

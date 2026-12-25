@@ -1,6 +1,9 @@
 import { readFile } from "node:fs/promises";
 
-export const widgets = await readFile(new URL("../../../testdata/widgets.yaml", import.meta.url));
+const testdata = (name: string) => readFile(new URL(`../../../testdata/${name}`, import.meta.url));
+
+export const widgets = await testdata("widgets.yaml");
+export const events = await testdata("events.yaml");
 
 const protocol = "2026-07-28";
 

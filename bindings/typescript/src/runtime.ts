@@ -79,15 +79,11 @@ const SUCCESS = 0;
 const EBADF = 8;
 const ENOSYS = 52;
 const CLOCK_REALTIME = 0;
-const EVENTTYPE_CLOCK = 0;
-const SUBSCRIPTION_CLOCK_ABSTIME = 1;
-const SUBSCRIPTION_SIZE = 48;
-const EVENT_SIZE = 32;
 
 // The [WASI preview1] imports the Go runtime uses, with no arguments, environment or preopened directories, stderr on
 // console.error, the clocks from Date.now and randomness from crypto.getRandomValues when there is one, else
-// Math.random; any other import is ENOSYS. poll_oneoff cannot block, so it moves the monotonic clock to the earliest
-// deadline and a sleep ends at once.
+// Math.random; any other import is ENOSYS. poll_oneoff cannot block, so it moves the monotonic clock past the one
+// timeout the runtime waits for, and a sleep ends at once.
 //
 // [WASI preview1]: https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md
 function wasi(memory: () => WebAssembly.Memory, imports: WebAssembly.ModuleImportDescriptor[]) {
@@ -139,32 +135,8 @@ function wasi(memory: () => WebAssembly.Memory, imports: WebAssembly.ModuleImpor
       return SUCCESS;
     },
     fd_prestat_get: () => EBADF,
-    poll_oneoff(subscriptions: number, events: number, count: number, ready: number) {
-      const v = view();
-      const now = monotonic();
-      const deadlines: (bigint | undefined)[] = [];
-      let wake: bigint | undefined;
-      for (let i = 0; i < count; i++) {
-        const sub = subscriptions + i * SUBSCRIPTION_SIZE;
-        if (v.getUint8(sub + 8) !== EVENTTYPE_CLOCK) continue;
-        const timeout = v.getBigUint64(sub + 24, true);
-        const deadline = v.getUint16(sub + 40, true) & SUBSCRIPTION_CLOCK_ABSTIME ? timeout : now + timeout;
-        deadlines[i] = deadline;
-        if (wake === undefined || deadline < wake) wake = deadline;
-      }
-      if (wake !== undefined && wake > now) skew += wake - now;
-      let n = 0;
-      for (let i = 0; i < count; i++) {
-        const sub = subscriptions + i * SUBSCRIPTION_SIZE;
-        const deadline = deadlines[i];
-        if (deadline !== undefined && deadline > wake!) continue;
-        const event = events + n++ * EVENT_SIZE;
-        bytes(event, EVENT_SIZE).fill(0);
-        v.setBigUint64(event, v.getBigUint64(sub, true), true);
-        v.setUint16(event + 8, deadline === undefined ? EBADF : SUCCESS, true);
-        v.setUint8(event + 10, v.getUint8(sub + 8));
-      }
-      v.setUint32(ready, n, true);
+    poll_oneoff(subscription: number) {
+      skew += view().getBigUint64(subscription + 24, true);
       return SUCCESS;
     },
     proc_exit(code: number) {
@@ -308,19 +280,11 @@ class Upstream {
 
 function abortable(response: Response | Promise<Response>, signal: AbortSignal): Promise<Response> {
   return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    Promise.resolve(response).then(
-      (answer) => {
-        signal.removeEventListener("abort", abort);
-        if (signal.aborted) void answer.body?.cancel().catch(() => {});
-        else resolve(answer);
-      },
-      (error) => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
+    signal.addEventListener("abort", () => reject(signal.reason));
+    Promise.resolve(response).then((answer) => {
+      if (signal.aborted) void answer.body?.cancel().catch(() => {});
+      else resolve(answer);
+    }, reject);
   });
 }
 
@@ -420,16 +384,6 @@ export async function run(runtime: Runtime, meta: object, body: Uint8Array = emp
 // [null body status]: https://fetch.spec.whatwg.org/#null-body-status
 const nullBodyStatus = new Set([204, 205, 304]);
 
-function concat(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(chunks.reduce((length, chunk) => length + chunk.length, 0));
-  let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return out;
-}
-
 // A [Streamable HTTP] answer is either one JSON body, which is read to its end here so the engine task ends with the
 // call, or an event stream, which flows as the handler writes it.
 //
@@ -443,10 +397,9 @@ export async function respond(runtime: Runtime, meta: object, body: Uint8Array, 
   if (head.state !== "write") throw failure(head);
   const init = { status: head.status, headers: headerPairs(head.headers) };
   if (!head.headers?.["Content-Type"]?.[0]?.startsWith("text/event-stream")) {
-    const chunks: Uint8Array[] = [first];
-    for (let chunk; (chunk = await exchange.written()) !== undefined; ) chunks.push(chunk);
+    await exchange.written();
     signal.throwIfAborted();
-    return new Response(nullBodyStatus.has(init.status!) ? null : concat(chunks), init);
+    return new Response(nullBodyStatus.has(init.status!) ? null : first, init);
   }
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {

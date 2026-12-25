@@ -17,12 +17,12 @@ import (
 )
 
 type theme struct {
-	page, ink, muted, grid, om, others string
+	page, ink, grid, om, others string
 }
 
 var themes = map[string]theme{
-	"light": {page: "#ffffff", ink: "#1f2328", muted: "#59636e", grid: "#d1d9e0", om: "#2a78d6", others: "#818b98"},
-	"dark":  {page: "#0d1117", ink: "#f0f6fc", muted: "#9198a1", grid: "#3d444d", om: "#3987e5", others: "#656c76"},
+	"light": {page: "#ffffff", ink: "#1f2328", grid: "#d1d9e0", om: "#2a78d6", others: "#818b98"},
+	"dark":  {page: "#0d1117", ink: "#f0f6fc", grid: "#3d444d", om: "#3987e5", others: "#656c76"},
 }
 
 const (
@@ -102,20 +102,6 @@ func main() {
 		{file: "benchmark-concurrency", rows: makeRows(1, true), stacked: true, static: true, format: suffix("/s")},
 		{file: "benchmark-cpu", rows: makeRows(2, true), stacked: true, right: 156, format: suffix(" calls/CPU-sec")},
 		{file: "benchmark-memory", rows: makeRows(3, false), cut: 1024, stacked: true, format: formatMemory},
-		{
-			file:    "benchmark-context",
-			cut:     1e6,
-			stacked: true,
-			static:  true,
-			rows: []entry{
-				{"holon-sh/om", 291},
-				{"matthewhand/mcp-openapi-proxy", 90_942},
-				{"ivo-toby/mcp-openapi-server", 462_780},
-				{"PrefectHQ/fastmcp", 87_474_981},
-				{"awslabs/mcp", 87_897_615},
-			},
-			format: formatTokens,
-		},
 		{
 			file:    "benchmark-startup",
 			cut:     2_000,
@@ -290,14 +276,10 @@ func seconds(s float64) string {
 
 func commas(n int64) string {
 	s := strconv.FormatInt(n, 10)
-	var b strings.Builder
-	for i := range len(s) {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteByte(s[i])
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
 	}
-	return b.String()
+	return s
 }
 
 func sig(value float64) string {
@@ -329,14 +311,4 @@ func formatMemory(mb float64) string {
 		return commas(int64(math.Round(mb))) + " MB"
 	}
 	return sig(mb/1024) + " GB"
-}
-
-func formatTokens(v float64) string {
-	switch {
-	case v < 1e3:
-		return commas(int64(math.Round(v))) + " tokens"
-	case v < 1e6:
-		return sig(v/1e3) + "k tokens"
-	}
-	return sig(v/1e6) + "M tokens"
 }

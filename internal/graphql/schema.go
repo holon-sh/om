@@ -154,13 +154,13 @@ func passedTo(operation *ast.OperationDefinition) map[string]string {
 		}
 	}
 	directives(operation.Directives)
-	walkSelections(operation.SelectionSet, true, spreadDef, func(s ast.Selection, entered *ast.FragmentDefinition) {
+	walkSelections(operation.SelectionSet, true, func(s ast.Selection) {
 		directives(selectionDirectives(s))
-		if f, ok := s.(*ast.Field); ok {
-			arguments(f.Arguments, f.Definition.Arguments)
-		}
-		if entered != nil {
-			directives(entered.Directives)
+		switch s := s.(type) {
+		case *ast.Field:
+			arguments(s.Arguments, s.Definition.Arguments)
+		case *ast.FragmentSpread:
+			directives(s.Definition.Directives)
 		}
 	})
 	return described
