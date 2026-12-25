@@ -26,7 +26,7 @@ import (
 // [RFC 8414 §3.3]: https://www.rfc-editor.org/rfc/rfc8414.html#section-3.3
 // [RFC 8414 §2]: https://www.rfc-editor.org/rfc/rfc8414.html#section-2
 func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transport http.RoundTripper) map[string]string {
-	if transport == nil || doc.Components == nil {
+	if transport == nil {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, core.DocumentTimeout)
@@ -37,7 +37,7 @@ func discoverIssuers(ctx context.Context, doc *openapi3.T, server string, transp
 	schemes := doc.Components.SecuritySchemes
 	for _, name := range slices.Sorted(maps.Keys(schemes)) {
 		ref := schemes[name]
-		if ref == nil || ref.Value == nil || ref.Value.Type != "oauth2" || ref.Value.Flows == nil || ref.Value.Extensions["oauth2MetadataUrl"] != nil {
+		if ref.Value.Type != "oauth2" || ref.Value.Flows == nil || ref.Value.Extensions["oauth2MetadataUrl"] != nil {
 			continue
 		}
 		endpoints, ok := flowEndpoints(ref.Value.Flows, server)

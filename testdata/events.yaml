@@ -1,0 +1,12 @@
+openapi: 3.2.0
+info: {title: Events, version: '1'}
+servers: [{url: 'https://events.example.test'}]
+paths:
+  /updates:
+    get:
+      operationId: updates
+      responses:
+        '200':
+          description: stream
+          content:
+            text/event-stream: {itemSchema: {type: object}}

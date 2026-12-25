@@ -553,10 +553,12 @@ class _BaseMCPStream:
         chunk, self._pending = self._pending, None
         return chunk
 
-    def _reply(self, task_id: int) -> tuple[dict[str, Any], bytes]:
-        if not self._next.done():
+    def _reply(
+        self, task_id: int, pulled: Future[bytes | None] | asyncio.Future[bytes | None]
+    ) -> tuple[dict[str, Any], bytes]:
+        if not pulled.done():
             return {"task": task_id, "more": True}, b""
-        pulled, self._next = self._next, None
+        self._next = None
         try:
             chunk = pulled.result()
         except Exception as exc:
@@ -581,7 +583,7 @@ class MCPStream(_BaseMCPStream):
 
     def _advance(self, step: dict[str, Any], body: bytes) -> bytes | None:
         try:
-            while True:
+            while not self._done:
                 state = step.get("state")
                 if state == "http":
                     self._close_upstream()
@@ -595,10 +597,10 @@ class MCPStream(_BaseMCPStream):
                         r_meta, r_body = {"task": task_id, "status": upstream.status, "headers": upstream.headers, "more": True}, b""
                 elif state == "http_read":
                     task_id = self._task_id = int(step["task"])
-                    if self._next is None:
-                        self._next = _pull(self._upstream_it)
-                    wait((self._next,), _TICK)
-                    r_meta, r_body = self._reply(task_id)
+                    if (pulled := self._next) is None:
+                        pulled = self._next = _pull(self._upstream_it)
+                    wait((pulled,), _TICK)
+                    r_meta, r_body = self._reply(task_id, pulled)
                 elif state == "write":
                     return self._on_write(step, body)
                 else:
@@ -656,7 +658,7 @@ class AsyncMCPStream(_BaseMCPStream):
 
     async def _advance(self, step: dict[str, Any], body: bytes) -> bytes | None:
         try:
-            while True:
+            while not self._done:
                 state = step.get("state")
                 if state == "http":
                     await self._close_upstream()
@@ -673,7 +675,9 @@ class AsyncMCPStream(_BaseMCPStream):
                     if self._next is None:
                         self._next = asyncio.ensure_future(anext(self._upstream_it, None))
                     await asyncio.wait((self._next,), timeout=_TICK)
-                    r_meta, r_body = self._reply(task_id)
+                    if self._done:
+                        return None
+                    r_meta, r_body = self._reply(task_id, self._next)
                 elif state == "write":
                     return self._on_write(step, body)
                 else:

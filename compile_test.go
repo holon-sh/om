@@ -1,14 +1,13 @@
 package om_test
 
 import (
-	"bytes"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,34 +17,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//go:embed testdata/widgets.yaml
+var widgets []byte
+
 func TestCompile(t *testing.T) {
-	data, err := os.ReadFile("testdata/widgets.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled := mustCompile(t, om.OpenAPI{Data: data})
-	document, omitted := compiled.Document, compiled.Omitted
-	if document.Title != "Widgets" || document.Version != "1" {
-		t.Fatalf("wrong identity: %s, %s", document.Title, document.Version)
-	}
-	if document.Server != "https://{OM_REGION}.example.test/v1" {
-		t.Fatalf("server: %s", document.Server)
-	}
-	if len(document.Inputs) != 2 {
-		t.Fatalf("inputs: %+v", document.Inputs)
-	}
-	region, key := document.Inputs[0], document.Inputs[1]
-	if region.Name != "OM_REGION" || region.Default == nil || *region.Default != "us" || !slices.Equal(region.Choices, []string{"us", "eu"}) {
-		t.Fatalf("region input: %+v", region)
-	}
-	if key.Name != "OM_X_WIDGET_KEY" || key.Default != nil {
-		t.Fatalf("key input: %+v", key)
-	}
-	if len(omitted) != 0 {
-		t.Fatalf("omissions: %+v", omitted)
-	}
-	if model, err := json.Marshal(document); err != nil || !bytes.HasPrefix(model, []byte(`{"openapi":3,`)) {
-		t.Fatalf("a model whose operations name servers of their own was not written in OpenAPI format 3: %v", err)
+	compiled := mustCompile(t, om.OpenAPI{Data: widgets})
+	document := roundTripDocument(t, compiled.Document, `{"openapi":3,`)
+	inputs := []om.Input{{Name: "OM_REGION", Default: new("us"), Choices: []string{"us", "eu"}}, {Name: "OM_X_WIDGET_KEY"}}
+	if document.Title != "Widgets" || document.Version != "1" || document.Server != "https://{OM_REGION}.example.test/v1" ||
+		!reflect.DeepEqual(document.Inputs, inputs) || len(compiled.Omitted) != 0 {
+		t.Fatalf("compiled %+v, omitted %v", document, compiled.Omitted)
 	}
 }
 
@@ -470,7 +451,6 @@ paths:
 	}
 	accessToken := map[string]string{"OM_TOKEN": "access-token"}
 	basic := []om.Input{{Name: "OM_PASSWORD"}, {Name: "OM_USERNAME"}}
-	me := "me"
 	for _, test := range []struct {
 		name, extraPath, scheme string
 		inputs                  []om.Input
@@ -487,7 +467,7 @@ paths:
 			oauth("https://id.example.test/tenant"), accessToken, "Bearer access-token"},
 		{"Basic, password not set", "", `{type: http, scheme: basic}`, basic, map[string]string{"OM_USERNAME": "key"}, "Basic a2V5Og=="},
 		{"Basic, beside a server variable named username", "  /other:\n    get:\n      servers: [{url: 'https://{username}.example.test', variables: {username: {default: me}}}]\n",
-			`{type: http, scheme: basic}`, []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}, {Name: "OM_USERNAME", Default: &me}},
+			`{type: http, scheme: basic}`, []om.Input{{Name: "OM_SIGN_IN_PASSWORD"}, {Name: "OM_SIGN_IN_USERNAME"}, {Name: "OM_USERNAME", Default: new("me")}},
 			map[string]string{"OM_SIGN_IN_USERNAME": "key"}, "Basic a2V5Og=="},
 		{"Bearer, beside another declared scheme that sends a token", "", `{type: http, scheme: bearer}
     admin: {type: http, scheme: bearer}`, []om.Input{{Name: "OM_SIGN_IN"}}, map[string]string{"OM_SIGN_IN": "token"}, "Bearer token"},
@@ -508,10 +488,10 @@ paths:
 			session, _ := connect(t, document, mapLookup(test.values), upstream.Client().Transport)
 			for _, name := range []string{"get_items", "post_items"} {
 				result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: name})
-				if err != nil || result.IsError != (test.sent == "") {
+				if err != nil || result.IsError {
 					t.Fatalf("%s: %+v, %v", name, result, err)
 				}
-				if got := result.Content[0].(*mcp.TextContent).Text; !result.IsError && got != test.sent {
+				if got := result.Content[0].(*mcp.TextContent).Text; got != test.sent {
 					t.Fatalf("%s sent Authorization %q, want %q", name, got, test.sent)
 				}
 			}
