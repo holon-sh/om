@@ -181,7 +181,7 @@ func (c *compiler) request(it item, scopes []scope) (rest.Operation, []core.Need
 		Path:     path,
 		Security: auth,
 	}
-	var args rest.Args
+	args := rest.NewArgs()
 	addParam := func(name string, in rest.Location, f field) error {
 		parameter, err := args.Parameter(name, rest.Style{In: in, Explode: in == rest.Query}, stringSchema(f.Value), string(f.Description), in == rest.Path)
 		op.Parameters = append(op.Parameters, parameter)

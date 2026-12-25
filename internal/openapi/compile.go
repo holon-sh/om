@@ -119,6 +119,9 @@ func load(ctx context.Context, data []byte, location *url.URL, transport http.Ro
 	if err != nil {
 		return nil, err
 	}
+	if doc.Components == nil {
+		doc.Components = &openapi3.Components{}
+	}
 	if len(refs.read) > 1 {
 		internalize(ctx, doc)
 	}
@@ -157,9 +160,6 @@ func internalize(ctx context.Context, doc *openapi3.T) {
 				}
 			}
 		}
-	}
-	if doc.Components == nil {
-		doc.Components = &openapi3.Components{}
 	}
 	if doc.Components.Schemas == nil {
 		doc.Components.Schemas = openapi3.Schemas{}
