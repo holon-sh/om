@@ -1,10 +1,9 @@
 {
   "compilerOptions": {
     "target": "es2022",
-    "lib": ["es2022", "esnext.disposable", "dom", "dom.iterable"],
+    "lib": ["es2022", "dom", "dom.iterable"],
     "types": ["node"],
     "module": "nodenext",
-    "moduleResolution": "nodenext",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "verbatimModuleSyntax": true,

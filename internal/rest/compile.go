@@ -69,6 +69,8 @@ type Args struct {
 	required   []string
 }
 
+func NewArgs() Args { return Args{properties: map[string]any{}} }
+
 // Parameter adds the argument that carries the parameter name, sent in style: name with each character model APIs
 // refuse in a tool's property name as "_", within 64 bytes, and "_" for an empty name.
 func (a *Args) Parameter(name string, style Style, shape any, description string, required bool) (Parameter, error) {
@@ -82,9 +84,6 @@ func (a *Args) Parameter(name string, style Style, shape any, description string
 }
 
 func (a *Args) Add(name string, shape any, description string, required bool) error {
-	if a.properties == nil {
-		a.properties = map[string]any{}
-	}
 	if _, taken := a.properties[name]; taken {
 		return fmt.Errorf("more than one parameter or request body maps to the tool argument %q", name)
 	}
@@ -99,11 +98,7 @@ func (a *Args) Add(name string, shape any, description string, required bool) er
 }
 
 func (a *Args) Marshal() (json.RawMessage, error) {
-	properties := a.properties
-	if properties == nil {
-		properties = map[string]any{}
-	}
-	schema := map[string]any{"type": "object", "properties": properties, "additionalProperties": false}
+	schema := map[string]any{"type": "object", "properties": a.properties, "additionalProperties": false}
 	if len(a.required) != 0 {
 		schema["required"] = a.required
 	}

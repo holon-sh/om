@@ -117,15 +117,17 @@ func (p protocol) formats() string {
 
 // stored is a model's JSON beside the key that names its protocol: the shared fields, then the operations in the
 // protocol's own shape.
-type stored struct {
+type stored fields[json.RawMessage, json.RawMessage]
+
+type fields[O, E any] struct {
 	Title       string                     `json:"title"`
 	Version     string                     `json:"version"`
 	Description string                     `json:"description,omitempty"`
 	Server      string                     `json:"server"`
 	Inputs      []Input                    `json:"inputs"`
 	Definitions map[string]json.RawMessage `json:"definitions,omitempty"`
-	Operations  json.RawMessage            `json:"operations"`
-	Events      json.RawMessage            `json:"events,omitempty"`
+	Operations  O                          `json:"operations"`
+	Events      E                          `json:"events,omitempty"`
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
@@ -134,21 +136,12 @@ func (d Document) MarshalJSON() ([]byte, error) {
 	if _, err := d.served(); err != nil {
 		return nil, err
 	}
-	operations, err := json.Marshal(d.catalog.Operations)
+	model, err := json.Marshal(fields[[]core.Operation, []core.Subscription]{d.Title, d.Version, d.Description, d.Server, d.Inputs,
+		d.catalog.Definitions, d.catalog.Operations, d.catalog.Events})
 	if err != nil {
 		return nil, err
 	}
-	var events json.RawMessage
-	if len(d.catalog.Events) != 0 {
-		if events, err = json.Marshal(d.catalog.Events); err != nil {
-			return nil, err
-		}
-	}
-	fields, err := json.Marshal(stored{d.Title, d.Version, d.Description, d.Server, d.Inputs, d.catalog.Definitions, operations, events})
-	if err != nil {
-		return nil, err
-	}
-	return fmt.Appendf(nil, "{%q:%d,%s", d.format.key, d.format.version, fields[1:]), nil
+	return fmt.Appendf(nil, "{%q:%d,%s", d.format.key, d.format.version, model[1:]), nil
 }
 
 // UnmarshalJSON reads a model. A model of a protocol or format this version of om does not serve decodes without its

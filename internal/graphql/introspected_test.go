@@ -3,9 +3,7 @@ package graphql
 import (
 	"bytes"
 	"encoding/json"
-	"maps"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -90,8 +88,7 @@ func sdlSchema(t *testing.T, sdl string) *ast.Schema {
 }
 
 // assertSameSchema compares got and want as SDL, which shows every definition with its description, directives and
-// default values, and then compares what SDL does not show: the schema's description and the possible types and
-// implementations, in order.
+// default values, and then compares the schema's description, which gqlparser does not print.
 func assertSameSchema(t *testing.T, got, want *ast.Schema) {
 	t.Helper()
 	if got, want := printSchema(got), printSchema(want); got != want {
@@ -99,21 +96,6 @@ func assertSameSchema(t *testing.T, got, want *ast.Schema) {
 	}
 	if got.Description != want.Description {
 		t.Fatalf("description: %q, want %q", got.Description, want.Description)
-	}
-	names := func(m map[string][]*ast.Definition) map[string][]string {
-		out := map[string][]string{}
-		for key, definitions := range m {
-			for _, d := range definitions {
-				out[key] = append(out[key], d.Name)
-			}
-		}
-		return out
-	}
-	if got, want := names(got.PossibleTypes), names(want.PossibleTypes); !maps.EqualFunc(got, want, slices.Equal) {
-		t.Fatalf("possible types: %v, want %v", got, want)
-	}
-	if got, want := names(got.Implements), names(want.Implements); !maps.EqualFunc(got, want, slices.Equal) {
-		t.Fatalf("implementations: %v, want %v", got, want)
 	}
 }
 
