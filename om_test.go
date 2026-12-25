@@ -23,16 +23,7 @@ import (
 )
 
 func TestHandler(t *testing.T) {
-	upstreamCalls := make(chan *http.Request, 8)
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		contents, err := io.ReadAll(r.Body)
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		captured := r.Clone(r.Context())
-		captured.Body = io.NopCloser(bytes.NewReader(contents))
-		upstreamCalls <- captured
+	upstream, upstreamCalls := recorded(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/redirect"):
 			http.Redirect(w, r, "/v1/widgets/elsewhere", http.StatusFound)
@@ -47,8 +38,7 @@ func TestHandler(t *testing.T) {
 		default:
 			fmt.Fprint(w, `"widget"`)
 		}
-	}))
-	defer upstream.Close()
+	})
 	fixture := bytes.Replace(widgets, []byte(`  - url: https://{region}.example.test/v1
     variables:
       region:
@@ -81,6 +71,9 @@ func TestHandler(t *testing.T) {
 		if _, err := stored.Handler(lookup, upstream.Client().Transport); err == nil {
 			t.Fatalf("served a model this version does not know: %s", unserved)
 		}
+		if _, err := stored.Caller(lookup, upstream.Client().Transport); err == nil {
+			t.Fatalf("called a model this version does not know: %s", unserved)
+		}
 		if _, err := stored.Tools(""); err == nil {
 			t.Fatalf("listed a model this version does not know: %s", unserved)
 		}
@@ -90,6 +83,9 @@ func TestHandler(t *testing.T) {
 		if _, err := json.Marshal(stored); err == nil {
 			t.Fatalf("encoded a model this version does not know: %s", unserved)
 		}
+	}
+	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
+		t.Fatal("zero Document returned a Caller")
 	}
 	for _, served := range []string{
 		fmt.Sprintf(shaped, 2, `"path":"/"`),
@@ -262,26 +258,12 @@ func TestHandler(t *testing.T) {
 	if result := call("upload-file", map[string]any{"body": map[string]any{"file": "iVBOR/8=", "purpose": "é x", "expand": []string{"a", "b"}, "meta": map[string]int{"n": 1}}}); result.IsError {
 		t.Fatalf("multipart body rejected: %+v", result.Content[0])
 	}
-	request := <-upstreamCalls
-	reader, err := request.MultipartReader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parts []string
-	for {
-		part, err := reader.NextPart()
-		if err != nil {
-			break
-		}
-		content, _ := io.ReadAll(part)
-		parts = append(parts, fmt.Sprintf("%s %s %q", part.Header.Get("Content-Disposition"), part.Header.Get("Content-Type"), content))
-	}
-	if want := []string{
+	if parts, want := formParts(t, <-upstreamCalls), []string{
 		`form-data; name="expand[0]" text/plain; charset=utf-8 "a"`, `form-data; name="expand[1]" text/plain; charset=utf-8 "b"`,
 		`form-data; name="file" application/octet-stream "\x89PNG\xff"`, `form-data; name="meta" application/json "{\"n\":1}"`,
 		`form-data; name="purpose" text/plain; charset=utf-8 "é x"`,
-	}; !strings.HasPrefix(request.Header.Get("Content-Type"), "multipart/form-data; boundary=") || !slices.Equal(parts, want) {
-		t.Fatalf("multipart body went out as %s:\n%s", request.Header.Get("Content-Type"), strings.Join(parts, "\n"))
+	}; !slices.Equal(parts, want) {
+		t.Fatalf("multipart body went out as:\n%s", strings.Join(parts, "\n"))
 	}
 	for mediaType, want := range map[string]string{
 		"image/png":       `{"type":"image","mimeType":"image/png","data":"iVBOR/8="}`,
@@ -896,6 +878,33 @@ func wire(ctx context.Context, endpoint, method, name string, params map[string]
 	return request
 }
 
+func recorded(t *testing.T, reply http.HandlerFunc) (*httptest.Server, <-chan *http.Request) {
+	t.Helper()
+	requests := make(chan *http.Request, 8)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent := r.Clone(r.Context())
+		sent.Body = io.NopCloser(bytes.NewReader(body))
+		requests <- sent
+		reply(w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server, requests
+}
+
+func formParts(t *testing.T, request *http.Request) (parts []string) {
+	t.Helper()
+	reader, err := request.MultipartReader()
+	if mediaType := request.Header.Get("Content-Type"); err != nil || !strings.HasPrefix(mediaType, "multipart/form-data; boundary=") {
+		t.Fatalf("multipart body went out as %s: %v", mediaType, err)
+	}
+	for part, err := reader.NextPart(); err == nil; part, err = reader.NextPart() {
+		content, _ := io.ReadAll(part)
+		parts = append(parts, fmt.Sprintf("%s %s %q", part.Header.Get("Content-Disposition"), part.Header.Get("Content-Type"), content))
+	}
+	return parts
+}
+
 func answer(t *testing.T, request *http.Request, reply any) int {
 	t.Helper()
 	response, err := http.DefaultClient.Do(request)
@@ -914,14 +923,7 @@ func answer(t *testing.T, request *http.Request, reply any) int {
 // inherits auth sends its folder's or the collection's, one that names none sends none, multipart file parts match
 // their content types, and invalid requests are omitted in source order without blocking valid ones.
 func TestOpenCollection(t *testing.T) {
-	requests := make(chan *http.Request, 3)
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(body))
-		requests <- r
-		fmt.Fprint(w, `{}`)
-	}))
-	defer upstream.Close()
+	upstream, requests := recorded(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, `{}`) })
 	const collection = `info: {name: Shop, version: '2'}
 opencollection: 1.0.0
 tags: [shop]
@@ -984,15 +986,14 @@ items:
 			t.Fatalf("%s: %+v, %v", name, result, err)
 		}
 		r := <-requests
-		body, _ := io.ReadAll(r.Body)
 		if name == "uploadReceipt" {
-			if r.Header.Get("X-Upload-Key") != "up" || r.Header.Get("Authorization") != "" ||
-				!bytes.Contains(body, []byte("Content-Type: image/png")) || !bytes.Contains(body, []byte("png")) ||
-				!bytes.Contains(body, []byte("Content-Type: text/plain; charset=utf-8")) || !bytes.Contains(body, []byte("\r\n\r\nhello\r\n")) {
-				t.Fatalf("uploadReceipt sent key=%q auth=%q body=%q", r.Header.Get("X-Upload-Key"), r.Header.Get("Authorization"), body)
+			parts, want := formParts(t, r), []string{`form-data; name="note" text/plain; charset=utf-8 "hello"`, `form-data; name="receipt" image/png "png"`}
+			if r.Header.Get("X-Upload-Key") != "up" || r.Header.Get("Authorization") != "" || !slices.Equal(parts, want) {
+				t.Fatalf("uploadReceipt sent key=%q auth=%q parts=%q", r.Header.Get("X-Upload-Key"), r.Header.Get("Authorization"), parts)
 			}
 			continue
 		}
+		body, _ := io.ReadAll(r.Body)
 		got := r.Method + " " + r.URL.RequestURI() + " " + r.Header.Get("Authorization") + " " + r.Header.Get("X-Client") + " " + string(body)
 		if want := map[string]string{
 			"getOrder":    "GET /api/orders/42?verbose=true Bearer secret om ",
@@ -1121,17 +1122,6 @@ var requestless = roundTripFunc(func(*http.Request) (*http.Response, error) {
 	}, nil
 })
 
-func TestRequestlessTransportResponse(t *testing.T) {
-	compiled := mustCompile(t, om.OpenAPI{Data: []byte(`{
-		"openapi": "3.1.0", "info": {"title": "Ping", "version": "1"}, "servers": [{"url": "https://api.example.com"}],
-		"paths": {"/ping": {"get": {"operationId": "ping", "responses": {"200": {"description": "ok"}}}}}
-	}`)})
-	session, _ := connect(t, compiled.Document, nil, requestless)
-	if result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "ping"}); err != nil || result.IsError {
-		t.Fatalf("CallTool(ping) = %+v, %v", result, err)
-	}
-}
-
 func TestECMA262PatternValidation(t *testing.T) {
 	compiled := mustCompile(t, om.OpenAPI{Data: []byte(`{
 		"openapi": "3.1.0", "info": {"title": "Search", "version": "1"}, "servers": [{"url": "https://api.example.com"}],
@@ -1157,36 +1147,6 @@ func TestECMA262PatternValidation(t *testing.T) {
 	}
 }
 
-func TestCaller(t *testing.T) {
-	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
-		t.Fatal("zero Document returned a Caller")
-	}
-	compiled := mustCompile(t, om.OpenAPI{Data: widgets})
-	lookup := mapLookup(map[string]string{"OM_X_WIDGET_KEY": "test-key"})
-	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.URL.String() != "https://us.example.test/v1/widgets/abc" || r.Header.Get("X-Widget-Key") != "test-key" {
-			t.Fatalf("unexpected request: %s %v", r.URL, r.Header)
-		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": {"application/json"}},
-			Body:       io.NopCloser(strings.NewReader(`"widget"`)),
-			Request:    r,
-		}, nil
-	})
-	caller, err := compiled.Document.Caller(lookup, transport)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result, err := caller.Call(t.Context(), "_constructor", json.RawMessage(`{"id":"abc"}`))
-	if err != nil || result.IsError || len(result.Content) != 1 || result.Content[0].(*mcp.TextContent).Text != `"widget"` {
-		t.Fatalf("Call: result=%+v err=%v", result, err)
-	}
-	if _, err := caller.Call(t.Context(), "missing", nil); err == nil {
-		t.Fatal("Call accepted an unknown tool")
-	}
-}
-
 func TestJSONMediaTypes(t *testing.T) {
 	const api = `openapi: 3.1.1
 info: {title: Patches, version: '1'}
@@ -1208,12 +1168,7 @@ paths:
 		t.Fatalf("Compile omitted=%v", compiled.Omitted)
 	}
 	document := roundTripDocument(t, compiled.Document, `{"openapi":2,`)
-	requests := make(chan *http.Request, 10)
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		captured := r.Clone(r.Context())
-		captured.Body = io.NopCloser(bytes.NewReader(body))
-		requests <- captured
+	upstream, requests := recorded(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			if accept := r.Header.Get("Accept"); !strings.Contains(accept, "application/vnd.api+json") && !strings.Contains(accept, "*/*") {
 				w.WriteHeader(http.StatusNotAcceptable)
@@ -1224,12 +1179,14 @@ paths:
 			return
 		}
 		fmt.Fprint(w, `{}`)
-	}))
-	defer upstream.Close()
-	document.Server = upstream.URL
-	caller, err := document.Caller(nil, upstream.Client().Transport)
+	})
+	document.Server, document.Inputs = "{OM_SERVER}", []om.Input{{Name: "OM_SERVER", Default: &upstream.URL}}
+	caller, err := document.Caller(mapLookup(nil), upstream.Client().Transport)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := caller.Call(t.Context(), "missing", nil); err == nil {
+		t.Fatal("Call accepted an unknown tool")
 	}
 	for _, tc := range []struct{ tool, args, ct, body string }{
 		{"mergePatch", `{"id":"42","body":{"name":"a&b","n":9007199254740993}}`, "application/merge-patch+json", `{"name":"a&b","n":9007199254740993}`},
@@ -1256,16 +1213,7 @@ paths:
 	if result, err := caller.Call(t.Context(), "uploadMultipart", json.RawMessage(`{"body":{"meta":{"id":9007199254740993},"doc":{"self":"/x"}}}`)); err != nil || result.IsError {
 		t.Fatalf("uploadMultipart: %+v, %v", result, err)
 	}
-	reader, err := (<-requests).MultipartReader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var parts []string
-	for part, err := reader.NextPart(); err == nil; part, err = reader.NextPart() {
-		data, _ := io.ReadAll(part)
-		parts = append(parts, fmt.Sprintf("%s %s %s", part.FormName(), part.Header.Get("Content-Type"), data))
-	}
-	if want := []string{`doc application/hal+json {"self":"/x"}`, `meta application/vnd.api+json {"id":9007199254740993}`}; !slices.Equal(parts, want) {
+	if parts, want := formParts(t, <-requests), []string{`form-data; name="doc" application/hal+json "{\"self\":\"/x\"}"`, `form-data; name="meta" application/vnd.api+json "{\"id\":9007199254740993}"`}; !slices.Equal(parts, want) {
 		t.Fatalf("multipart parts = %q, want %q", parts, want)
 	}
 }
