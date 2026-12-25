@@ -154,7 +154,7 @@ func internalize(ctx context.Context, doc *openapi3.T) {
 		for _, op := range item.Operations() {
 			for _, response := range op.Responses.Map() {
 				for _, media := range response.Value.Content {
-					if media.ItemSchema != nil {
+					if media != nil && media.ItemSchema != nil {
 						held.AnyOf = append(held.AnyOf, media.ItemSchema)
 					}
 				}
