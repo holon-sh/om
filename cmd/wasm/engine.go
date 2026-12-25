@@ -24,7 +24,7 @@ import (
 // framed [uint32 LE metaLen][JSON meta][raw body] protocol shared by the WASM
 // reactor and Go tests.
 type Engine struct {
-	mu      sync.Mutex
+	mu      sync.Mutex // guards nextDoc and docs: a compile past its deadline adds its document while another call runs
 	nextDoc uint64
 	docs    map[uint64]*docEntry
 	nextTsk uint64
@@ -55,17 +55,13 @@ func decodeFrame(raw []byte) (meta, data []byte, err error) {
 }
 
 type docEntry struct {
-	doc om.Document
-
-	mu       sync.Mutex
+	doc      om.Document
 	caller   *om.Caller
 	base     http.Handler
-	handlers [2]http.Handler // [0]: direct, [1]: search
+	handlers map[bool]http.Handler // by whether search is on
 }
 
 func (d *docEntry) getCaller() (*om.Caller, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.caller == nil {
 		caller, err := d.doc.Caller(contextLookup, contextTransport{})
 		if err != nil {
@@ -77,13 +73,7 @@ func (d *docEntry) getCaller() (*om.Caller, error) {
 }
 
 func (d *docEntry) getHandler(search bool) (http.Handler, error) {
-	slot := 0
-	if search {
-		slot = 1
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if h := d.handlers[slot]; h != nil {
+	if h := d.handlers[search]; h != nil {
 		return h, nil
 	}
 	if d.base == nil {
@@ -93,8 +83,8 @@ func (d *docEntry) getHandler(search bool) (http.Handler, error) {
 		}
 		d.base = h
 	}
-	d.handlers[slot] = core.Bridge(d.base, search, d.doc.Tool)
-	return d.handlers[slot], nil
+	d.handlers[search] = core.Bridge(d.base, search, d.doc.Tool)
+	return d.handlers[search], nil
 }
 
 func mcpMethod(hdr http.Header, body []byte) string {
@@ -245,7 +235,7 @@ func (e *Engine) addDoc(doc om.Document) docMeta {
 	e.mu.Lock()
 	e.nextDoc++
 	id := e.nextDoc
-	e.docs[id] = &docEntry{doc: doc}
+	e.docs[id] = &docEntry{doc: doc, handlers: map[bool]http.Handler{}}
 	e.mu.Unlock()
 	inputs := doc.Inputs
 	if inputs == nil {
@@ -469,7 +459,7 @@ type task struct {
 	cancel context.CancelFunc
 	stepCh chan pendingStep
 	doneCh chan stepResponse
-	reply  chan resumeRequest // guarded by Engine.mu; routes each Resume to the yielding goroutine
+	reply  chan resumeRequest // routes each Resume to the yielding goroutine
 }
 
 type timeoutError string
@@ -567,11 +557,9 @@ func (b *streamBody) Close() error {
 func (e *Engine) startTask(inputs map[string]string, fn func(context.Context) (stepResponse, error)) stepResponse {
 	ctx, cancel := context.WithCancel(context.Background())
 	t := &task{inputs: inputs, cancel: cancel, stepCh: make(chan pendingStep), doneCh: make(chan stepResponse, 1)}
-	e.mu.Lock()
 	e.nextTsk++
 	id := e.nextTsk
 	e.tasks[id] = t
-	e.mu.Unlock()
 
 	go func() {
 		defer cancel()
@@ -590,42 +578,28 @@ func (e *Engine) resume(meta, data []byte) (stepResponse, error) {
 		return stepResponse{}, fmt.Errorf("decode request: %w", err)
 	}
 	req.Body = data
-	e.mu.Lock()
 	t, ok := e.tasks[req.Task]
-	var reply chan resumeRequest
-	if ok {
-		reply, t.reply = t.reply, nil
-		if req.Cancel {
-			delete(e.tasks, req.Task)
-		}
-	}
-	e.mu.Unlock()
 	if !ok {
 		return stepResponse{}, fmt.Errorf("unknown task %d", req.Task)
 	}
 	if req.Cancel {
+		delete(e.tasks, req.Task)
 		t.cancel()
 		<-t.doneCh
 		return stepResponse{}, context.Canceled
 	}
-	if reply != nil {
-		reply <- req
-	}
+	t.reply <- req
 	return e.awaitStep(req.Task, t), nil
 }
 
 func (e *Engine) awaitStep(id uint64, t *task) stepResponse {
 	select {
 	case next := <-t.stepCh:
-		e.mu.Lock()
 		t.reply = next.reply
-		e.mu.Unlock()
 		next.step.Task = id
 		return next.step
 	case step := <-t.doneCh:
-		e.mu.Lock()
 		delete(e.tasks, id)
-		e.mu.Unlock()
 		return step
 	}
 }
@@ -652,3 +626,5 @@ func (w *streamingResponseWriter) FlushError() error {
 	w.Body.Reset()
 	return err
 }
+
+func main() {}
