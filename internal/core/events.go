@@ -126,9 +126,6 @@ func (c *Catalog) offerEvents(server *mcp.Server, s streams) error {
 	}
 	return errors.Join(
 		mcp.AddReceivingCustomMethod(server, methodListEvents, func(_ context.Context, _ *mcp.ServerSession, params *listEventsParams) (*listEventsResult, error) {
-			if params == nil {
-				return c.eventPage("")
-			}
 			return c.eventPage(params.Cursor)
 		}),
 		mcp.AddReceivingCustomMethod(server, methodStream, func(context.Context, *mcp.ServerSession, *streamParams) (*admitted, error) {

@@ -42,9 +42,6 @@ type polled struct {
 //
 // [poll delivery]: https://github.com/modelcontextprotocol/modelcontextprotocol/pull/3415
 func (s streams) poll(ctx context.Context, _ *mcp.ServerSession, params *streamParams) (*polled, error) {
-	if params == nil {
-		params = &streamParams{}
-	}
 	subscription, refusal := s.subscribe(jsonrpc.ID{}, *params)
 	switch {
 	case refusal != nil:
