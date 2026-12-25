@@ -406,6 +406,33 @@ components:
 			"GET @evil.test/x",
 		},
 		{
+			"pattern that is not ECMA-262 under not",
+			`paths:
+  /first:
+    get:
+      parameters: [{name: q, in: query, schema: {not: {pattern: '^(?P<name>admin)$'}}}]
+  /second:
+    get:
+      parameters: [{name: q, in: query, schema: {pattern: '^(?P<name>admin)$'}}]
+`,
+			"GET /first",
+		},
+		{
+			"pattern that is not ECMA-262 in a component under oneOf",
+			`paths:
+  /first:
+    get:
+      parameters: [{name: q, in: query, schema: {$ref: '#/components/schemas/Name'}}]
+  /second:
+    get:
+      parameters: [{name: q, in: query, schema: {oneOf: [{pattern: '^a'}, {$ref: '#/components/schemas/Name'}]}}]
+components:
+  schemas:
+    Name: {pattern: '^(?P<name>admin)$'}
+`,
+			"GET /second",
+		},
+		{
 			"unsupported document schema dialect",
 			`jsonSchemaDialect: https://example.test/dialect
 paths:

@@ -1161,61 +1161,6 @@ func TestECMA262PatternValidation(t *testing.T) {
 	}
 }
 
-// TestDroppedPattern sends a value the document accepts to operations whose schema holds a pattern om drops, where a
-// schema that only lost the pattern would refuse it.
-func TestDroppedPattern(t *testing.T) {
-	const reserved = `{"pattern": "^(?P<reserved>admin)$"}`
-	schemas := []string{
-		`{"$ref": "#/components/schemas/Reserved"}`,
-		`{"not": ` + reserved + `}`,
-		`{"not": {"$ref": "#/components/schemas/Reserved"}}`,
-		`{"not": {"anyOf": [{"const": "root"}, ` + reserved + `]}}`,
-		`{"not": {"not": {"not": ` + reserved + `}}}`,
-		`{"if": ` + reserved + `, "then": {"maxLength": 1}}`,
-		`{"items": {"type": "string"}, "contains": ` + reserved + `, "minContains": 0, "maxContains": 0}`,
-		`{"allOf": [{"minLength": 1}], "oneOf": [` + reserved + `, {"pattern": "^a"}]}`,
-	}
-	paths := map[string]any{}
-	for i, schema := range schemas {
-		paths[fmt.Sprintf("/%d", i)] = map[string]any{"post": map[string]any{
-			"operationId": fmt.Sprintf("create%d", i),
-			"requestBody": map[string]any{"required": true, "content": map[string]any{
-				"application/json": map[string]any{"schema": json.RawMessage(schema)},
-			}},
-			"responses": map[string]any{"204": map[string]any{"description": "created"}},
-		}}
-	}
-	data, err := json.Marshal(map[string]any{
-		"openapi": "3.1.0", "info": map[string]any{"title": "Users", "version": "1"},
-		"servers":    []any{map[string]any{"url": "https://api.example.com"}},
-		"components": map[string]any{"schemas": map[string]any{"Reserved": json.RawMessage(reserved)}},
-		"paths":      paths,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	compiled := mustCompile(t, om.OpenAPI{Data: data})
-	if len(compiled.Omitted) != 0 {
-		t.Fatalf("Compile() omitted %v", compiled.Omitted)
-	}
-	caller, err := compiled.Document.Caller(nil, roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: r}, nil
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, schema := range schemas {
-		body := `"alice"`
-		if strings.Contains(schema, "contains") {
-			body = `["alice", "bob"]`
-		}
-		result, err := caller.Call(t.Context(), fmt.Sprintf("create%d", i), json.RawMessage(`{"body": `+body+`}`))
-		if err != nil || result.IsError {
-			t.Errorf("%s refused %s: %+v, %v", schema, body, result, err)
-		}
-	}
-}
-
 func TestCaller(t *testing.T) {
 	if _, err := (om.Document{}).Caller(nil, nil); err == nil {
 		t.Fatal("zero Document returned a Caller")

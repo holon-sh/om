@@ -22,8 +22,8 @@ type schemaBuilder struct {
 	issuers     map[string]string
 	definitions map[string]any
 	added       *[]string
-	dropped     *int            // how many patterns normalize dropped, counted again for each reference to where it did
-	loosened    map[string]bool // the definitions it dropped one from
+	dropped     *int            // how many patterns only RE2 compiles normalize dropped or met a reference to
+	loosened    map[string]bool // the definitions that hold one
 }
 
 func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
@@ -81,10 +81,12 @@ func (b schemaBuilder) normalize(value any) error {
 		_, ecma := schema.CompileRegexp(pattern)
 		if re2 != nil || ecma != nil {
 			delete(fields, "pattern")
-			*b.dropped++
+			if re2 == nil {
+				*b.dropped++
+			}
 		}
 	}
-	// Without its pattern a schema accepts more, and these keywords then refuse what the document accepts: they go too.
+	// A schema accepts more without its pattern, so one of these keywords would then refuse what the document accepts.
 	inverting := []string{"not", "if", "contains", "oneOf"}
 	for _, subschema := range schema.Subschemas(fields, inverting...) {
 		if err := b.normalize(subschema); err != nil {
@@ -98,14 +100,9 @@ func (b schemaBuilder) normalize(value any) error {
 				return err
 			}
 		}
-		if *b.dropped == before {
-			continue
+		if *b.dropped != before {
+			return fmt.Errorf("schema keyword %s depends on a pattern that is not an ECMA-262 regular expression", keyword)
 		}
-		if keyword == "oneOf" {
-			all, _ := fields["allOf"].([]any)
-			fields["allOf"] = append(all, map[string]any{"anyOf": fields["oneOf"]})
-		}
-		delete(fields, keyword)
 	}
 	return nil
 }
