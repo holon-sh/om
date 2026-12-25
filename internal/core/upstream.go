@@ -84,7 +84,6 @@ const Oversized Refusal = "An upstream event exceeds 1 MiB."
 // [Last-Event-ID]: https://html.spec.whatwg.org/multipage/server-sent-events.html#the-last-event-id-header
 // [processing model]: https://html.spec.whatwg.org/multipage/server-sent-events.html#sse-processing-model
 func (u Upstream) Subscribe(ctx context.Context, request Request, lastEventID string) (iter.Seq2[dispatched, error], error) {
-	request.Header, request.Query, request.Cookies = request.Header.Clone(), slices.Clone(request.Query), slices.Clone(request.Cookies)
 	sent, err := u.prepare(ctx, request)
 	if err != nil {
 		return nil, err
@@ -125,12 +124,8 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 	if err != nil {
 		return nil, err
 	}
-	r := request
-	if r.Header == nil {
-		r.Header = http.Header{}
-	}
 	for _, credential := range request.Security {
-		if err := credential.attach(&r, lookup); err != nil {
+		if err := credential.attach(&request, lookup); err != nil {
 			return nil, err
 		}
 	}
@@ -138,8 +133,8 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 	if request.Path == "" {
 		target = server
 	}
-	if len(r.Query) != 0 {
-		target += "?" + Join(r.Query, "&")
+	if len(request.Query) != 0 {
+		target += "?" + Join(request.Query, "&")
 	}
 	var body io.Reader
 	if request.Body != nil {
@@ -149,10 +144,10 @@ func (u Upstream) prepare(ctx context.Context, request Request) (*http.Request, 
 	if err != nil {
 		return nil, err
 	}
-	sent.Header = r.Header
+	sent.Header = request.Header
 	SetUserAgent(sent.Header)
-	if len(r.Cookies) != 0 {
-		sent.Header.Set("Cookie", Join(r.Cookies, "; "))
+	if len(request.Cookies) != 0 {
+		sent.Header.Set("Cookie", Join(request.Cookies, "; "))
 	}
 	return sent, nil
 }
