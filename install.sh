@@ -44,7 +44,6 @@ main() {
         exit 1
     fi
     tar -xzf "$temp/$archive" -C "$temp" om
-    chmod 755 "$temp/om"
     mkdir -p "$directory"
     install -m 755 "$temp/om" "$directory/om"
     echo "Installed om $version to $directory/om"
