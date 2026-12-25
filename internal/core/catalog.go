@@ -31,7 +31,6 @@ type Catalog struct {
 
 	once    sync.Once
 	listing *listing
-	checked bool
 	events  map[string]eventType
 
 	index sync.Once
@@ -109,10 +108,11 @@ func (c *Catalog) Tool(name string) (*mcp.Tool, error) {
 //
 // [MCP 2026-07-28]: https://modelcontextprotocol.io/specification/2026-07-28/server/tools
 func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.ServerOptions, upstream Upstream) (http.Handler, error) {
-	caller, events, err := c.newCaller(upstream)
+	events, err := c.check()
 	if err != nil {
 		return nil, err
 	}
+	caller := c.caller(upstream)
 	objectSchema := json.RawMessage(`{"type":"object"}`)
 	server := mcp.NewServer(implementation, options)
 	for _, o := range c.Operations {
@@ -124,9 +124,6 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, request mcp.Request) (mcp.Result, error) {
 			if request, ok := request.(*mcp.ListToolsRequest); ok {
-				if request.Params == nil {
-					return c.Page("")
-				}
 				return c.Page(request.Params.Cursor)
 			}
 			return next(ctx, method, request)
@@ -145,48 +142,29 @@ func (c *Catalog) Handler(implementation *mcp.Implementation, options *mcp.Serve
 	return s, nil
 }
 
-type schemaCache struct {
-	catalog  *Catalog
-	mu       sync.Mutex
-	compiler *compiler
-}
-
-func (s *schemaCache) ensure(t *tool) {
-	t.once.Do(func() {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.compiler == nil {
-			built := s.catalog.compiler()
-			s.compiler = &built
-		}
-		listing := t.Listing()
-		t.input, t.output, _ = s.compiler.schemas(listing.Name, listing.Name, listing.InputSchema, "output", listing.OutputSchema)
-	})
-}
-
 // Caller invokes a catalog's tools directly, without MCP HTTP framing.
 type Caller struct {
-	schemas  schemaCache
 	upstream Upstream
 	byName   map[string]*tool
+
+	compiling sync.Mutex
+	compiler  func() compiler
 }
 
 // Caller checks the catalog and returns a Caller backed by upstream, compiling each tool's schemas lazily on first call.
 func (c *Catalog) Caller(upstream Upstream) (*Caller, error) {
-	caller, _, err := c.newCaller(upstream)
-	return caller, err
+	if _, err := c.check(); err != nil {
+		return nil, err
+	}
+	return c.caller(upstream), nil
 }
 
-func (c *Catalog) newCaller(upstream Upstream) (*Caller, map[string]eventType, error) {
-	events, err := c.check()
-	if err != nil {
-		return nil, nil, err
-	}
+func (c *Catalog) caller(upstream Upstream) *Caller {
 	byName := make(map[string]*tool, len(c.Operations))
 	for _, o := range c.Operations {
 		byName[o.Listing().Name] = &tool{Operation: o}
 	}
-	return &Caller{schemas: schemaCache{catalog: c}, upstream: upstream, byName: byName}, events, nil
+	return &Caller{upstream: upstream, byName: byName, compiler: sync.OnceValue(c.compiler)}
 }
 
 // Call invokes the named tool with arguments and returns its MCP CallToolResult.
@@ -195,7 +173,12 @@ func (c *Caller) Call(ctx context.Context, name string, arguments json.RawMessag
 	if !ok {
 		return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: fmt.Sprintf("unknown tool %q", name)}
 	}
-	c.schemas.ensure(t)
+	t.once.Do(func() {
+		c.compiling.Lock()
+		defer c.compiling.Unlock()
+		listing := t.Listing()
+		t.input, t.output, _ = c.compiler().schemas(listing.Name, listing.Name, listing.InputSchema, "output", listing.OutputSchema)
+	})
 	return t.call(ctx, c.upstream, arguments), nil
 }
 

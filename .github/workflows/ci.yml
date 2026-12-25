@@ -51,8 +51,6 @@ jobs:
           uv build --wheel --directory bindings/python
           set -- bindings/python/dist/*.whl
           uv run --no-project --with "${1}[dev]" pytest bindings/python/tests -v
-        env:
-          UV_PYTHON_DOWNLOADS: automatic
   typescript:
     needs: [test, wasm]
     strategy:

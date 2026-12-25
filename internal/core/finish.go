@@ -71,7 +71,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		}
 		return nil, nil, nil, err
 	}
-	catalog, needed := &Catalog{Operations: []Operation{}, checked: true, events: events}, []Input{}
+	catalog, needed := &Catalog{Operations: []Operation{}, events: events}, []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		needed = append(needed, inputs[name].Input)
 	}
@@ -143,15 +143,11 @@ func addInputs(inputs map[string]Need, values ...Need) error {
 			if exists && previous.Authorization != nil {
 				held = previous.Authorization.Scopes
 			}
-			value.Authorization = &Authorization{Issuer: value.Authorization.Issuer, Scopes: union(held, value.Authorization.Scopes)}
+			scopes := slices.Sorted(slices.Values(slices.Concat(held, value.Authorization.Scopes)))
+			value.Authorization = &Authorization{Issuer: value.Authorization.Issuer, Scopes: slices.Compact(scopes)}
 		}
 		claimed[value.Name] = value
 	}
 	maps.Copy(inputs, claimed)
 	return nil
-}
-
-// union is the sorted set of every string in sets.
-func union(sets ...[]string) []string {
-	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(sets...))))
 }
