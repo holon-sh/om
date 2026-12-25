@@ -264,23 +264,23 @@ func label(definition *ast.OperationDefinition) string {
 func reach(set ast.SelectionSet, fragments map[string]*ast.FragmentDefinition) (ast.FragmentDefinitionList, string) {
 	var spread ast.FragmentDefinitionList
 	incremental := ""
-	walkSelections(set, true, func(s *ast.FragmentSpread) *ast.FragmentDefinition { return fragments[s.Name] },
-		func(s ast.Selection, entered *ast.FragmentDefinition) {
-			directives := selectionDirectives(s)
-			for _, name := range []string{"defer", "stream"} {
-				if incremental == "" && directives.ForName(name) != nil {
-					incremental = name
-				}
+	walkSelections(set, true, func(s ast.Selection) {
+		directives := selectionDirectives(s)
+		for _, name := range []string{"defer", "stream"} {
+			if incremental == "" && directives.ForName(name) != nil {
+				incremental = name
 			}
-			if entered != nil {
-				spread = append(spread, entered)
+		}
+		if s, ok := s.(*ast.FragmentSpread); ok {
+			s.Definition = fragments[s.Name]
+			if s.Definition != nil {
+				spread = append(spread, s.Definition)
 			}
-		})
+		}
+	})
 	slices.SortFunc(spread, func(a, b *ast.FragmentDefinition) int { return strings.Compare(a.Name, b.Name) })
-	return spread, incremental
+	return slices.Compact(spread), incremental
 }
-
-func spreadDef(s *ast.FragmentSpread) *ast.FragmentDefinition { return s.Definition }
 
 func selectionDirectives(s ast.Selection) ast.DirectiveList {
 	switch s := s.(type) {
@@ -294,27 +294,24 @@ func selectionDirectives(s ast.Selection) ast.DirectiveList {
 	return nil
 }
 
-func walkSelections(set ast.SelectionSet, deep bool, resolve func(*ast.FragmentSpread) *ast.FragmentDefinition, visit func(ast.Selection, *ast.FragmentDefinition)) {
+// walkSelections enters each fragment once. It reads a spread's Definition after the visit, which may set it.
+func walkSelections(set ast.SelectionSet, deep bool, visit func(ast.Selection)) {
 	visited := map[*ast.FragmentDefinition]bool{}
 	var walk func(ast.SelectionSet)
 	walk = func(set ast.SelectionSet) {
 		for _, selection := range set {
+			visit(selection)
 			switch s := selection.(type) {
 			case *ast.Field:
-				visit(s, nil)
 				if deep {
 					walk(s.SelectionSet)
 				}
 			case *ast.InlineFragment:
-				visit(s, nil)
 				walk(s.SelectionSet)
 			case *ast.FragmentSpread:
-				if fragment := resolve(s); fragment != nil && !visited[fragment] {
-					visited[fragment] = true
-					visit(s, fragment)
-					walk(fragment.SelectionSet)
-				} else {
-					visit(s, nil)
+				if s.Definition != nil && !visited[s.Definition] {
+					visited[s.Definition] = true
+					walk(s.Definition.SelectionSet)
 				}
 			}
 		}
@@ -340,7 +337,7 @@ func singleRootField(observers *rule.Events, addError rule.AddErrFunc) {
 			return
 		}
 		responseNames := map[string]bool{}
-		walkSelections(operation.SelectionSet, false, spreadDef, func(s ast.Selection, _ *ast.FragmentDefinition) {
+		walkSelections(operation.SelectionSet, false, func(s ast.Selection) {
 			if f, ok := s.(*ast.Field); ok {
 				if strings.HasPrefix(f.Name, "__") {
 					addError(rule.Message("Subscription %q must not select an introspection top level field.", operation.Name), rule.At(f.Position))
@@ -391,7 +388,7 @@ func describe(definition *ast.OperationDefinition) string {
 		return definition.Description + "\n\n" + partialResult
 	}
 	var lines []string
-	walkSelections(definition.SelectionSet, false, spreadDef, func(s ast.Selection, _ *ast.FragmentDefinition) {
+	walkSelections(definition.SelectionSet, false, func(s ast.Selection) {
 		f, ok := s.(*ast.Field)
 		if !ok || strings.HasPrefix(f.Name, "__") {
 			return
