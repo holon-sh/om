@@ -26,7 +26,7 @@ measure() {
 	"$work/bench" -name "$1" -url "$2" -tool "$3" -cmd "$4" ${5:-} -log "$work/server.log" -spec "$work/stripe.json" \
 		-args '{"customer":"cus_1"}' -body '{"id":"cus_1","object":"customer","created":1700000000,"livemode":false}'
 }
-export OM_BASICAUTH_USERNAME=u OM_BASICAUTH_PASSWORD=p
+export OM_USERNAME=u OM_PASSWORD=p
 for _ in $(seq "${1:-3}"); do
 	measure holon-sh/om http://127.0.0.1:4101/mcp GetCustomersCustomer \
 		"PORT=4101 $work/om serve -search=false \$BENCH_SPEC" -current
