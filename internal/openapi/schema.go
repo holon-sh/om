@@ -22,6 +22,8 @@ type schemaBuilder struct {
 	issuers     map[string]string
 	definitions map[string]any
 	added       *[]string
+	dropped     *int            // how many patterns normalize dropped, counted again for each reference to where it did
+	loosened    map[string]bool // the definitions it dropped one from
 }
 
 func (b schemaBuilder) convert(ref *openapi3.SchemaRef) (any, error) {
@@ -79,12 +81,31 @@ func (b schemaBuilder) normalize(value any) error {
 		_, ecma := schema.CompileRegexp(pattern)
 		if re2 != nil || ecma != nil {
 			delete(fields, "pattern")
+			*b.dropped++
 		}
 	}
-	for _, subschema := range schema.Subschemas(fields) {
+	// Without its pattern a schema accepts more, and these keywords then refuse what the document accepts: they go too.
+	inverting := []string{"not", "if", "contains", "oneOf"}
+	for _, subschema := range schema.Subschemas(fields, inverting...) {
 		if err := b.normalize(subschema); err != nil {
 			return err
 		}
+	}
+	for _, keyword := range inverting {
+		before := *b.dropped
+		for _, subschema := range schema.Subschemas(map[string]any{keyword: fields[keyword]}) {
+			if err := b.normalize(subschema); err != nil {
+				return err
+			}
+		}
+		if *b.dropped == before {
+			continue
+		}
+		if keyword == "oneOf" {
+			all, _ := fields["allOf"].([]any)
+			fields["allOf"] = append(all, map[string]any{"anyOf": fields["oneOf"]})
+		}
+		delete(fields, keyword)
 	}
 	return nil
 }
@@ -130,8 +151,11 @@ func (b schemaBuilder) reference(reference string) (string, error) {
 	if b.doc.Components.Schemas[name] == nil {
 		return "", fmt.Errorf("schema reference targets missing component %q", name)
 	}
+	if b.loosened[name] {
+		*b.dropped++
+	}
 	if _, exists := b.definitions[name]; !exists {
-		mark := len(*b.added)
+		mark, before := len(*b.added), *b.dropped
 		*b.added = append(*b.added, name)
 		b.definitions[name] = nil
 		value, err := b.convert(b.doc.Components.Schemas[name])
@@ -142,7 +166,7 @@ func (b schemaBuilder) reference(reference string) (string, error) {
 			*b.added = (*b.added)[:mark]
 			return "", err
 		}
-		b.definitions[name] = value
+		b.definitions[name], b.loosened[name] = value, *b.dropped != before
 	}
 	return (&url.URL{Fragment: "/$defs/" + fragment}).String(), nil
 }
