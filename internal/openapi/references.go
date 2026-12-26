@@ -30,11 +30,15 @@ type references struct {
 }
 
 // readURI is an openapi3.ReadFromURIFunc. kin-openapi resolves a relative reference before handing it over, except an
-// absolute path, which it hands over without the URI of the document it is in: readURI resolves that against the
-// first document's location instead.
+// absolute path or a network path (//host/path), which it hands over without the URI of the document it is in: readURI
+// resolves that against the first document's location instead. When that location has no host, a network path is read
+// over HTTPS, the only scheme with a host om reads.
 func (r *references) readURI(loader *openapi3.Loader, u *url.URL) ([]byte, error) {
-	if u.Scheme == "" && u.Host == "" {
+	if u.Scheme == "" {
 		u = r.location.ResolveReference(u)
+		if u.Host != "" && r.location.Host == "" {
+			u.Scheme = "https"
+		}
 	}
 	at := *u
 	at.Fragment, at.RawFragment = "", ""
@@ -56,7 +60,7 @@ func (r *references) readURI(loader *openapi3.Loader, u *url.URL) ([]byte, error
 
 func (r *references) get(ctx context.Context, u *url.URL) ([]byte, error) {
 	switch {
-	case u.Scheme == "" && u.Host == "":
+	case u.Scheme == "":
 		return nil, errors.New("a relative reference needs the document's location, which is unknown")
 	case u.Scheme == "https":
 		target, err := discover.ParseTarget(u.String())
