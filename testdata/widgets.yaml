@@ -144,6 +144,7 @@ components:
           maximum: 5 # OpenAPI 3.0 ignores a $ref's siblings
         category:
           type: string
+          pattern: '^(?P<category>.+)$'
           nullable: true
     Identified:
       properties:
