@@ -112,7 +112,8 @@ func TestABIHandleMCPStreamingEvents(t *testing.T) {
 	}{
 		{resumeRequest{Status: 200, Headers: map[string][]string{"Content-Type": {"text/event-stream"}}, More: true}, "write", 200, "notifications/events/active"},
 		{resumeRequest{}, "http_read", 0, ""},
-		{resumeRequest{Body: []byte("id: 1\ndata: {\"msg\":\"hi\"}\n\n"), More: true}, "write", 0, "hi"},
+		{resumeRequest{Body: []byte("data: {\"msg\":\"hi\"}\r"), More: true}, "http_read", 0, ""},
+		{resumeRequest{Body: []byte("\nid: 1\r\r\n"), More: true}, "write", 0, `hi\"}","id":"1"}`},
 		{resumeRequest{}, "http_read", 0, ""},
 		{resumeRequest{}, "write", 0, `"resultType":"complete"`},
 		{resumeRequest{}, "done", 0, ""},
