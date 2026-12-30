@@ -23,7 +23,7 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[dispatc
 	return func(yield func(dispatched, error) bool) {
 		lines := bufio.NewScanner(body)
 		lines.Buffer(nil, limit+2)
-		lines.Split(splitLines)
+		lines.Split(splitLines())
 		var event Item
 		var data strings.Builder
 		size := 0
@@ -75,13 +75,26 @@ func readEvents(body io.Reader, lastEventID string, limit int) iter.Seq2[dispatc
 	}
 }
 
-func splitLines(data []byte, atEOF bool) (int, []byte, error) {
-	i := bytes.IndexAny(data, "\r\n")
-	switch {
-	case i < 0, data[i] == '\r' && i+1 == len(data) && !atEOF:
-		return 0, nil, nil
-	case data[i] == '\r' && i+1 < len(data) && data[i+1] == '\n':
-		return i + 2, data[:i], nil
+func splitLines() bufio.SplitFunc {
+	cr, lf := 0, 0
+	return func(data []byte, atEOF bool) (int, []byte, error) {
+		cr, lf = seek(data, cr, '\r'), seek(data, lf, '\n')
+		i := min(cr, lf)
+		if i == len(data) || i == cr && i+1 == len(data) && !atEOF {
+			return 0, nil, nil
+		}
+		next := i + 1
+		if next == lf && lf < len(data) {
+			next++
+		}
+		cr, lf = max(cr-next, 0), max(lf-next, 0)
+		return next, data[:i], nil
 	}
-	return i + 1, data[:i], nil
+}
+
+func seek(data []byte, from int, end byte) int {
+	if i := bytes.IndexByte(data[from:], end); i >= 0 {
+		return from + i
+	}
+	return len(data)
 }
