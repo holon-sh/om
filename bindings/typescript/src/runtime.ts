@@ -151,9 +151,17 @@ function wasi(memory: () => WebAssembly.Memory, imports: WebAssembly.ModuleImpor
 
 let shared: Promise<Runtime> | undefined;
 
+type Zlib = { gunzipSync(data: Uint8Array, options: { chunkSize: number }): Bytes };
+
+function inflate(gzipped: Uint8Array): Bytes {
+  const { process } = globalThis as { process?: { getBuiltinModule?(id: "node:zlib"): Zlib | undefined } };
+  const native = process?.getBuiltinModule?.("node:zlib")?.gunzipSync;
+  return native ? native(gzipped, { chunkSize: gzipped.length * 5 }) : gunzipSync(gzipped);
+}
+
 export function defaultRuntime(): Promise<Runtime> {
   return (shared ??= import("om:wasm")
-    .then(({ default: gzipped }) => WebAssembly.compile(gunzipSync(gzipped)))
+    .then(({ default: gzipped }) => WebAssembly.compile(inflate(gzipped)))
     .then(Runtime.instantiate));
 }
 
