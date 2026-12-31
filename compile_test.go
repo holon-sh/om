@@ -94,7 +94,7 @@ func TestSwagger(t *testing.T) {
 }
 
 // TestReferences compiles a description split over documents that reference one another by relative URL, by absolute
-// path, and back into the first, and refuses references om may not read.
+// path, by network path, and back into the first, and refuses references om may not read.
 func TestReferences(t *testing.T) {
 	const api = `openapi: 3.0.3
 info: {title: Pets, version: '1'}
@@ -134,7 +134,8 @@ components:
 		t.Fatal(err)
 	}
 	transport := server.Client().Transport
-	compiled := mustCompile(t, om.OpenAPI{Data: []byte(api), Location: location, Transport: transport})
+	networkPath := strings.Replace(api, "common/", strings.TrimPrefix(server.URL, "https:")+"/api/common/", 1)
+	compiled := mustCompile(t, om.OpenAPI{Data: []byte(networkPath), Location: location, Transport: transport})
 	if len(compiled.Omitted) != 0 {
 		t.Fatalf("omitted %v", compiled.Omitted)
 	}
@@ -147,9 +148,12 @@ components:
 	}
 	unlocated := strings.NewReplacer("/v1", "https://api.example.test", "{$ref: schemas/pet.json}", "{$ref: '#/components/schemas/Pet'}",
 		"{$ref: 'common/parameters.yaml#/id'}", "{name: id, in: path, required: true, schema: {type: integer}}",
-		"Name: {type: string}", "Pet: {$ref: '"+server.URL+"/api/schemas/pet.json#/properties/id'}").Replace(api)
-	if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(unlocated), Transport: transport}); err != nil {
-		t.Fatalf("a document of unknown location with absolute references: %v", err)
+		"Name: {type: string}", "Pet: {$ref: '"+server.URL+"/api/common/types.yaml#/Id'}").Replace(api)
+	site["/api/common/types.yaml"] = "Id: {$ref: '" + strings.TrimPrefix(server.URL, "https:") + "/api/schemas/pet.json#/properties/id'}"
+	for _, location := range []*url.URL{nil, {Scheme: "file", Path: "/openapi.yaml"}} {
+		if _, err := om.Compile(t.Context(), om.OpenAPI{Data: []byte(unlocated), Location: location, Transport: transport}); err != nil {
+			t.Fatalf("a document at %v with absolute references: %v", location, err)
+		}
 	}
 	for _, test := range []struct {
 		name      string
@@ -159,6 +163,7 @@ components:
 		says      []string
 	}{
 		{"No location", "common/parameters.yaml#/id", nil, transport, []string{`"common/parameters.yaml#/id"`, "location"}},
+		{"Network path, no location", "//example.test/parameters.yaml#/id", nil, nil, []string{"https://example.test/parameters.yaml", "transport"}},
 		{"No transport", "common/parameters.yaml#/id", location, nil, []string{server.URL + "/api/common/parameters.yaml", "transport"}},
 		{"A file from a URL", "file:///etc/hosts#/id", location, transport, []string{"file:///etc/hosts", "HTTPS"}},
 		{"HTTP", "http://example.test/parameters.yaml#/id", location, transport, []string{"http://example.test/parameters.yaml", "HTTPS"}},
