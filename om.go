@@ -61,8 +61,7 @@ type format struct {
 // protocol is one protocol this version of om compiles and serves.
 type protocol struct {
 	// key is the JSON key that holds a model's format, and it names the protocol, such as "openapi". Each
-	// protocol's versions are its own. A model from an om that predates these keys stores its format under "om"; it
-	// names no protocol here and is refused, and that om refuses these models as format 0.
+	// protocol's versions are its own.
 	key             string
 	name            string
 	version, oldest int
