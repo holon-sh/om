@@ -48,6 +48,7 @@ func Draft(ctx context.Context, data []byte, location *url.URL, transport http.R
 	builder := schemaBuilder{
 		doc: doc, location: location, server: server, short: shortSchemes(doc),
 		issuers: discoverIssuers(ctx, doc, server, transport), definitions: map[string]any{}, added: &[]string{},
+		dropped: new(int), loosened: map[string]bool{},
 	}
 	paths := doc.Paths.Map()
 	for _, path := range slices.Sorted(maps.Keys(paths)) {

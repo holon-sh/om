@@ -68,12 +68,12 @@ func (r *ecmaRegexp) MatchString(s string) bool {
 
 func (r *ecmaRegexp) String() string { return (*regexp2.Regexp)(r).String() }
 
-// compileRegexp compiles patterns with the [ECMA-262] dialect that [JSON Schema 2020-12 §6.4] specifies, bounded by
+// CompileRegexp compiles patterns with the [ECMA-262] dialect that [JSON Schema 2020-12 §6.4] specifies, bounded by
 // MatchTimeout so a backtracking pattern cannot stall validation.
 //
 // [ECMA-262]: https://262.ecma-international.org/
 // [JSON Schema 2020-12 §6.4]: https://json-schema.org/draft/2020-12/json-schema-core#section-6.4
-func compileRegexp(pattern string) (jsonschema.Regexp, error) {
+func CompileRegexp(pattern string) (jsonschema.Regexp, error) {
 	re, err := regexp2.Compile(pattern, regexp2.ECMAScript)
 	if err != nil {
 		return nil, err
@@ -88,6 +88,6 @@ func NewCompiler() *jsonschema.Compiler {
 	compiler := jsonschema.NewCompiler()
 	compiler.DefaultDraft(jsonschema.Draft2020)
 	compiler.UseLoader(jsonschema.SchemeURLLoader{})
-	compiler.UseRegexpEngine(compileRegexp)
+	compiler.UseRegexpEngine(CompileRegexp)
 	return compiler
 }
