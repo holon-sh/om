@@ -60,6 +60,7 @@ claude mcp add --transport http wikipedia http://127.0.0.1:3000/mcp
 ```
 om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
 om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
+om serve [-search[=false]] [-bearer | -header <name>] -descriptors <file> <gRPC endpoint>
 ```
 
 ### OpenAPI
@@ -75,6 +76,15 @@ om serve https://api.example.com
 ```sh
 om serve https://sourcegraph.com/.api/graphql sourcegraph.graphql
 ```
+
+### gRPC
+
+```sh
+buf build -o api.binpb
+om serve -descriptors api.binpb https://orders.example.com
+```
+
+Each unary method is a tool, called as gRPC over HTTP/2 with TLS, with its arguments and result as [ProtoJSON](https://protobuf.dev/programming-guides/json/). The descriptors are a `FileDescriptorSet` with its imports, which `protoc --include_imports --include_source_info -o api.binpb` writes too. A streaming method is skipped.
 
 ### Event streams
 

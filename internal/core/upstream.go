@@ -163,7 +163,7 @@ func (u Upstream) read(response *http.Response, target *url.URL) (Response, erro
 	if response.Request != nil && response.Request.URL != nil {
 		target = response.Request.URL
 	}
-	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: target}, nil
+	return Response{Status: response.StatusCode, Header: response.Header, Body: string(data), URL: target, Trailer: response.Trailer, ProtoMajor: response.ProtoMajor}, nil
 }
 
 // unanswered tells the agent when an exchange ran out of time, whichever timer ended it: this client's 30 seconds, a
@@ -250,6 +250,21 @@ func CheckServer(address *url.URL, hostname, port string) error {
 		return errors.New("has an invalid hostname")
 	}
 	return nil
+}
+
+// Endpoint is raw as the server of a model whose source names one endpoint, such as a GraphQL or gRPC API: an API
+// server om sends to, with a lowercase host. It has no server variables, so it is a plain URL a host may replace. kind
+// names the endpoint in an error, such as "GraphQL".
+func Endpoint(kind, raw string) (*url.URL, error) {
+	address, err := url.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid %s endpoint URL", kind)
+	}
+	address.Host = strings.ToLower(address.Host)
+	if err := CheckServer(address, address.Hostname(), address.Port()); err != nil {
+		return nil, fmt.Errorf("%s endpoint %w", kind, err)
+	}
+	return address, nil
 }
 
 // SetUserAgent names om in header's [User-Agent], unless header already has one. It leaves header alone in a browser,

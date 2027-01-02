@@ -14,7 +14,8 @@ import (
 	"github.com/holon-sh/om/internal/rest"
 )
 
-// Source is what om compiles: an [OpenAPI] document, or a [GraphQL] API and its trusted documents.
+// Source is what om compiles: an [OpenAPI] document, a [GraphQL] API and its trusted documents, or, outside the
+// WebAssembly bindings, a GRPC API and its descriptors.
 type Source interface {
 	draft(ctx context.Context) (core.Draft, protocol, error)
 }
@@ -175,7 +176,7 @@ func Compile(ctx context.Context, source Source) (Compiled, error) {
 //
 // [discover.Get]: https://pkg.go.dev/github.com/holon-sh/om/discover#Get
 func Introspect(ctx context.Context, endpoint string, credential Credential, lookup func(ctx context.Context, name string) (string, bool), transport http.RoundTripper) ([]byte, error) {
-	server, err := graphql.Endpoint(endpoint)
+	server, err := core.Endpoint("GraphQL", endpoint)
 	if err != nil {
 		return nil, err
 	}

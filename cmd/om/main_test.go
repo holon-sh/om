@@ -17,6 +17,8 @@ import (
 
 	"github.com/holon-sh/om"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 // TestCompileURL compiles the URL of an API whose host publishes site, by path: an API catalog's JSON, or the name of
@@ -61,7 +63,7 @@ func TestCompileURL(t *testing.T) {
 			original := http.DefaultTransport
 			defer func() { http.DefaultTransport = original }()
 			http.DefaultTransport = server.Client().Transport // which reaches the server as any host of example.com
-			compiled, err := compile(t.Context(), []string{test.target}, "", false, "")
+			compiled, err := compile(t.Context(), []string{test.target}, "", "", false, "")
 			if test.tool == "" {
 				if err == nil {
 					t.Fatal("compiled a target that names no one document")
@@ -98,7 +100,7 @@ func TestCompileFile(t *testing.T) {
 		}
 	}
 	t.Chdir(directory)
-	compiled, err := compile(t.Context(), []string{"openapi.json"}, "", false, "")
+	compiled, err := compile(t.Context(), []string{"openapi.json"}, "", "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,11 +126,11 @@ func TestCompileGraphQL(t *testing.T) {
 		"a GraphQL flag without operations": {args: []string{"https://api.test/graphql"}, bearer: true},
 		"both credentials":                  {args: []string{"https://api.test/graphql", operations}, bearer: true, header: "X-Api-Key"},
 	} {
-		if _, err := compile(t.Context(), arguments.args, "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
+		if _, err := compile(t.Context(), arguments.args, "", "", arguments.bearer, arguments.header); !errors.Is(err, errUsage) {
 			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	compiled, err := compile(t.Context(), []string{"https://api.test/graphql", operations}, schema, false, "X-Api-Key")
+	compiled, err := compile(t.Context(), []string{"https://api.test/graphql", operations}, schema, "", false, "X-Api-Key")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,4 +233,35 @@ func connect(t *testing.T, document om.Document, search *bool) *mcp.ClientSessio
 	}
 	t.Cleanup(func() { session.Close() })
 	return session
+}
+
+func TestCompileGRPC(t *testing.T) {
+	text, message := descriptorpb.FieldDescriptorProto_TYPE_STRING, ".greeter.v1.Greeting"
+	descriptors, err := proto.Marshal(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{{
+		Name: new("greeter.proto"), Package: new("greeter.v1"), Syntax: new("proto3"),
+		MessageType: []*descriptorpb.DescriptorProto{{Name: new("Greeting"), Field: []*descriptorpb.FieldDescriptorProto{{Name: new("name"), Number: new(int32(1)), Type: &text}}}},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: new("Greeter"), Method: []*descriptorpb.MethodDescriptorProto{
+			{Name: new("Greet"), InputType: &message, OutputType: &message},
+		}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "api.binpb")
+	if err := os.WriteFile(path, descriptors, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{}, {"https://greeter.test", "more"}} {
+		if _, err := compile(t.Context(), args, "", path, false, ""); !errors.Is(err, errUsage) {
+			t.Errorf("-descriptors with arguments %q: %v, want usage", args, err)
+		}
+	}
+	compiled, err := compile(t.Context(), []string{"https://greeter.test"}, "", path, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := compiled.Document.Tools("")
+	if err != nil || len(page.Tools) != 1 || page.Tools[0].Name != "Greeter_Greet" || len(compiled.Document.Inputs) != 1 || compiled.Document.Inputs[0].Name != "OM_TOKEN" {
+		t.Fatalf("compiled %+v with inputs %+v: %v", page, compiled.Document.Inputs, err)
+	}
 }

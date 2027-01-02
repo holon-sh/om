@@ -28,6 +28,9 @@ type Draft struct {
 	Events     []Candidate[Subscription]
 	// Omitted are the operations the protocol could not compile.
 	Omitted []Omission
+	// Shared is what the protocol's operations share beyond Definitions, such as a gRPC API's descriptors. core never
+	// reads it: Finish hands it to the catalog as it is.
+	Shared []byte
 }
 
 // Candidate is one compiled operation and the inputs it needs.
@@ -71,7 +74,7 @@ func Finish(draft Draft) (*Catalog, []Input, []Omission, error) {
 		}
 		return nil, nil, nil, err
 	}
-	catalog, needed := &Catalog{Operations: []Operation{}, events: events}, []Input{}
+	catalog, needed := &Catalog{Operations: []Operation{}, Shared: draft.Shared, events: events}, []Input{}
 	for _, name := range slices.Sorted(maps.Keys(inputs)) {
 		needed = append(needed, inputs[name].Input)
 	}

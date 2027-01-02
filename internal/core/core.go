@@ -92,6 +92,10 @@ type Response struct {
 	Header http.Header
 	Body   string
 	URL    *url.URL
+	// Trailer is the fields the API sent after the body, where gRPC puts a call's status.
+	Trailer http.Header
+	// ProtoMajor is the major version of HTTP the exchange ran over: 2 for HTTP/2, which gRPC needs.
+	ProtoMajor int
 }
 
 // Text is the body as text, which is UTF-8, as JSON is: https://www.rfc-editor.org/rfc/rfc8259.html#section-8.1

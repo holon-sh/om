@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,7 +44,7 @@ type Source struct {
 // The draft's title is the endpoint's host, and its description the schema's. Its version is empty: a schema declares
 // none, and every host that needs one substitutes its own. Its server is the endpoint, so it has no inputs of its own.
 func Draft(source Source) (core.Draft, error) {
-	server, err := Endpoint(source.Endpoint)
+	server, err := core.Endpoint("GraphQL", source.Endpoint)
 	if err != nil {
 		return core.Draft{}, err
 	}
@@ -89,20 +88,6 @@ func Draft(source Source) (core.Draft, error) {
 		draft.Definitions[name] = json.RawMessage(marshal(definition))
 	}
 	return draft, nil
-}
-
-// Endpoint is raw as the server of a model: an API server om sends to, with a lowercase host. It has no server
-// variables, so it is a plain URL a host may replace.
-func Endpoint(raw string) (*url.URL, error) {
-	address, err := url.Parse(raw)
-	if err != nil {
-		return nil, errors.New("invalid GraphQL endpoint URL")
-	}
-	address.Host = strings.ToLower(address.Host)
-	if err := core.CheckServer(address, address.Hostname(), address.Port()); err != nil {
-		return nil, fmt.Errorf("GraphQL endpoint %w", err)
-	}
-	return address, nil
 }
 
 // parseSchema reads schema as SDL, or as the JSON of an introspection result, which om.Introspect fetches: a JSON

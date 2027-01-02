@@ -24,6 +24,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: ./scripts/build-wasm.sh
+      # The bindings cannot speak gRPC, so they must not carry its protobuf runtime.
+      - run: '! GOOS=wasip1 GOARCH=wasm go list -deps ./cmd/wasm | grep google.golang.org/protobuf'
       - uses: actions/upload-artifact@v4
         with:
           name: om-wasm

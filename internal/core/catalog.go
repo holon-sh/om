@@ -28,6 +28,8 @@ type Catalog struct {
 	Definitions map[string]json.RawMessage
 	Operations  []Operation
 	Events      []Subscription
+	// Shared is what the protocol's operations share beyond Definitions, which only the protocol reads.
+	Shared []byte
 
 	once    sync.Once
 	listing *listing

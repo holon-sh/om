@@ -1,5 +1,6 @@
-// Package om serves an API as an MCP server, one tool per operation. [Compile] turns an OpenAPI document, or a GraphQL
-// schema and trusted documents, into a [Document]: a model a host stores as JSON and serves with [Document.Handler].
+// Package om serves an API as an MCP server, one tool per operation. [Compile] turns an OpenAPI document, a GraphQL
+// schema and trusted documents, or a gRPC API's descriptors, into a [Document]: a model a host stores as JSON and
+// serves with [Document.Handler].
 //
 // This package is the whole public surface for compiling and serving. A host never sees an operation's protocol.
 package om
@@ -65,19 +66,26 @@ type protocol struct {
 	key             string
 	name            string
 	version, oldest int
-	decode          func(json.RawMessage) ([]core.Operation, error)
-	decodeEvents    func(json.RawMessage) ([]core.Subscription, error)
-	servers         func(*core.Catalog) []string
+	// decode reads a model's operations, and what they share, which is nil for a protocol whose operations stand
+	// alone.
+	decode       func(operations json.RawMessage, shared []byte) ([]core.Operation, error)
+	decodeEvents func(json.RawMessage) ([]core.Subscription, error)
+	servers      func(*core.Catalog) []string
 	// written is the format a compiled catalog is written in: the oldest that holds it.
 	written func(*core.Catalog) int
 }
 
 var (
-	openAPI = protocol{key: "openapi", name: "OpenAPI", version: rest.Format, oldest: rest.Oldest, decode: rest.Decode, decodeEvents: rest.DecodeEvents,
+	openAPI = protocol{key: "openapi", name: "OpenAPI", version: rest.Format, oldest: rest.Oldest, decode: alone(rest.Decode), decodeEvents: rest.DecodeEvents,
 		servers: rest.Servers, written: rest.Written}
-	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: graphql.Decode, decodeEvents: graphql.DecodeEvents,
+	graphQL = protocol{key: "graphql", name: "GraphQL", version: graphql.Format, oldest: graphql.Format, decode: alone(graphql.Decode), decodeEvents: graphql.DecodeEvents,
 		servers: func(*core.Catalog) []string { return nil }, written: func(*core.Catalog) int { return graphql.Format }}
 )
+
+// alone is decode for a protocol whose operations share nothing beyond definitions.
+func alone(decode func(json.RawMessage) ([]core.Operation, error)) func(json.RawMessage, []byte) ([]core.Operation, error) {
+	return func(operations json.RawMessage, _ []byte) ([]core.Operation, error) { return decode(operations) }
+}
 
 // protocols are every protocol a model may name. A protocol's Source sets its format on compile; a model decodes only
 // through this list, so a protocol missing from it fails every round trip test.
@@ -125,8 +133,10 @@ type fields[O, E any] struct {
 	Server      string                     `json:"server"`
 	Inputs      []Input                    `json:"inputs"`
 	Definitions map[string]json.RawMessage `json:"definitions,omitempty"`
-	Operations  O                          `json:"operations"`
-	Events      E                          `json:"events,omitempty"`
+	// Descriptors are what a gRPC model's operations share: the API's FileDescriptorSet. No other protocol writes it.
+	Descriptors []byte `json:"descriptors,omitempty"`
+	Operations  O      `json:"operations"`
+	Events      E      `json:"events,omitempty"`
 }
 
 // MarshalJSON writes the model: the protocol's key with its format first, then the shared fields, then the operations
@@ -136,7 +146,7 @@ func (d Document) MarshalJSON() ([]byte, error) {
 		return nil, err
 	}
 	model, err := json.Marshal(fields[[]core.Operation, []core.Subscription]{d.Title, d.Version, d.Description, d.Server, d.Inputs,
-		d.catalog.Definitions, d.catalog.Operations, d.catalog.Events})
+		d.catalog.Definitions, d.catalog.Shared, d.catalog.Operations, d.catalog.Events})
 	if err != nil {
 		return nil, err
 	}
@@ -174,8 +184,8 @@ func (d *Document) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return nil
 	}
-	d.catalog.Definitions = model.Definitions
-	if d.catalog.Operations, err = p.decode(model.Operations); err != nil || model.Events == nil {
+	d.catalog.Definitions, d.catalog.Shared = model.Definitions, model.Descriptors
+	if d.catalog.Operations, err = p.decode(model.Operations, model.Descriptors); err != nil || model.Events == nil {
 		return err
 	}
 	d.catalog.Events, err = p.decodeEvents(model.Events)

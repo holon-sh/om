@@ -21,7 +21,8 @@ import (
 
 const usage = `Usage:
   om serve [-search[=false]] <OpenAPI path, or HTTPS URL of an OpenAPI document or an API>
-  om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...`
+  om serve [-search[=false]] [-schema <file>] [-bearer | -header <name>] <GraphQL endpoint> <operations file>...
+  om serve [-search[=false]] [-bearer | -header <name>] -descriptors <file> <gRPC endpoint>`
 
 func main() {
 	flags := flag.NewFlagSet("serve", flag.ExitOnError)
@@ -31,7 +32,7 @@ func main() {
 	}
 	// An empty -schema or -header is refused as it is parsed, so it cannot pass for an unset one: a script whose variable
 	// is empty would otherwise introspect, or send no credential, without a word.
-	var schema, header string
+	var schema, header, descriptors string
 	set := func(value *string) func(string) error {
 		return func(given string) error {
 			if given == "" {
@@ -42,8 +43,9 @@ func main() {
 		}
 	}
 	flags.Func("schema", "the GraphQL schema, as SDL or an introspection result; read by introspection when unset", set(&schema))
-	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL API as a bearer token")
-	flags.Func("header", "send OM_<NAME> to the GraphQL API in this header", set(&header))
+	flags.Func("descriptors", "the gRPC API's FileDescriptorSet, with its imports, as buf build -o writes it", set(&descriptors))
+	bearer := flags.Bool("bearer", false, "send OM_TOKEN to the GraphQL or gRPC API as a bearer token")
+	flags.Func("header", "send OM_<NAME> to the GraphQL or gRPC API in this header", set(&header))
 	var search *bool
 	flags.BoolFunc("search", "list search, describe and call instead of every tool; when unset, only if the tools do not fit on one page of tools/list", func(given string) error {
 		on, err := strconv.ParseBool(given)
@@ -56,7 +58,7 @@ func main() {
 	}
 	flags.Parse(os.Args[2:])
 	ctx := context.Background()
-	compiled, err := compile(ctx, flags.Args(), schema, *bearer, header)
+	compiled, err := compile(ctx, flags.Args(), schema, descriptors, *bearer, header)
 	if errors.Is(err, errUsage) {
 		flags.Usage()
 		os.Exit(2)
@@ -74,10 +76,11 @@ func lookup(_ context.Context, name string) (string, bool) { return os.LookupEnv
 
 var errUsage = errors.New("usage")
 
-// compile compiles the one source the arguments name: an OpenAPI description when there is one argument and no GraphQL
-// flag, and otherwise a GraphQL endpoint followed by its operations files. The GraphQL schema is the -schema file, or
+// compile compiles the one source the arguments name: a gRPC endpoint when -descriptors names its descriptors, an
+// OpenAPI description when there is one argument and no GraphQL flag, and otherwise a GraphQL endpoint followed by its
+// operations files. The GraphQL schema is the -schema file, or
 // the endpoint's answer to introspection, asked with the credential the tools will send.
-func compile(ctx context.Context, args []string, schema string, bearer bool, header string) (om.Compiled, error) {
+func compile(ctx context.Context, args []string, schema, descriptors string, bearer bool, header string) (om.Compiled, error) {
 	var credential om.Credential
 	switch {
 	case bearer && header != "":
@@ -88,6 +91,14 @@ func compile(ctx context.Context, args []string, schema string, bearer bool, hea
 		credential = om.APIKeyHeader{Name: header}
 	}
 	switch {
+	case descriptors != "" && (len(args) != 1 || schema != ""):
+		return om.Compiled{}, errUsage
+	case descriptors != "":
+		data, err := os.ReadFile(descriptors)
+		if err != nil {
+			return om.Compiled{}, err
+		}
+		return om.Compile(ctx, om.GRPC{Endpoint: args[0], Descriptors: data, Credential: credential})
 	case len(args) == 1 && schema == "" && credential == nil:
 		return compileOpenAPI(ctx, args[0])
 	case len(args) < 2:
